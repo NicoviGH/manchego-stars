@@ -259,8 +259,8 @@
 --                            nextPhase play heal every red this way as each begins (healFaction).
 --   mends(u)                 the items that heal `u` itself (a Vulnerary, an Elixir): not a staff
 --                            (IA_STAFF), GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is
---                            short) -- { { slot, amount } }, one per item kind (M.mends); {} when
---                            none.
+--                            short) -- { { slot, amount, uses } }, one per item kind, the one
+--                            with the fewest uses left (M.mends); {} when none.
 --   salve(u)                 whether `u` holds such an item at all, whatever its HP (the
 --                            planner's wear, ADR 0421): mends() offers none at full HP.
 --   obstacles()              every obstacle the Attack command can strike, as
@@ -806,7 +806,7 @@ function M.selfHeals(Board, call, S, u)
 end
 
 -- Every heal `u` may use on itself now (CanUnitUseItem), one per item kind, in bag order:
--- { { slot, amount } }, {} when none; s.mends' read. Each kind, not the first: an Elixir first
+-- { { slot, amount, uses } }, {} when none; s.mends' read. Each kind, not the first: an Elixir first
 -- in the bag hid the Vulnerary behind it (vanilla Ch21, R6), and the planner prices what each
 -- throws away. Two of one kind heal alike, so one stands for both: the one with the fewest uses
 -- left, which a player spends first (it frees its bag slot soonest).
