@@ -52,8 +52,10 @@ beam's step retry, a job's waits and the goal acts.
 
 - **Ch15's stall rule (R6 cause C1).** Once the bot stalls, a die-0 hold is idle and inadmissible,
   and the least-exceed advancing plan is played, even a 0.5-1.0 boss assault. That is ADR 0439 as
-  decided (Nicolas, 2026-11-21: holding still is not a plan once stalled). Changing it is his call.
-  Ch15's win forfeits no feasible goal in those tries, so this rule does not touch them.
+  decided (Nicolas, 2026-11-21: holding still is not a plan once stalled). Ch15's win forfeits no
+  feasible goal in those tries, so this rule does not touch them. **Settled (Nicolas, 2026-11-28):
+  ADR 0439 stays, and R7 decides.** If R7 still shows deaths from forced assaults in Ch15 after
+  #764's items 4-7, it comes back with the count and a concrete change; otherwise it is closed.
 - **Over the cap** (Ch13 s4009 a1 turn 5): with every plan over the cap the lead order is
   `first_game_over`, `idle`, exceed, and forfeits only after. So a win that skips the enemy phase
   (4.9%) beat the plans without it (5.4%). That order is ADR 0384's and stays.

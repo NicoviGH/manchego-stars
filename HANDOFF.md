@@ -21,8 +21,9 @@ Elixir rule (PR #798). One PR per item, then one R set (R7) over the batch.
 - **Item 3, PR #799 (ADR 0492):** a `nowin` plan (was `noseize`) for any win act, built after
   the judge. Ch13's turn-4 win came mostly from Aias dying to counters. Replay `w764d`: Cormag
   recruited, won in 11 turns, Marisa died on turn 10 (item 6's shape, untested).
-- **Waits on Nicolas:** Ch15's stall rule (a die-0 hold is idle once stalled, so a 0.5-1.0
-  assault is played) is ADR 0439 as he decided; item 3 left it alone (ADR 0492 "Not changed").
+- **Settled (Nicolas, 2026-11-28): Ch15's stall rule stays, R7 decides.** Once stalled, a die-0
+  hold is idle (ADR 0439), so a 0.5-1.0 assault is played (R6: 4 tries, 5 deaths). If R7 still
+  shows that in Ch15, bring him the count and a concrete change (ADR 0492, #754 comment).
 - **What R7 must check for today's PRs:** Ch21's blue deaths. The heal PRs were proven by unit
   tests and one replay each (ADR 0430); `x491a` had one death more than `h754a`, read as a
   sacrifice roll both runs took (0.96-0.98). If Ch21's deaths rise in R7, check the heal pricing
@@ -30,7 +31,7 @@ Elixir rule (PR #798). One PR per item, then one R set (R7) over the batch.
   call for Nicolas.
 - **What R7 must check for PR #799:** Ch13's clean count and blue deaths (longer games now that
   the boss waits for Cormag).
-- **Ch15 and Ch21 still stall:** Ch15 on ADR 0439 (above); Ch21's Lyon assault reads game over
+- **Ch15 and Ch21 still stall:** Ch15 on ADR 0439 (above, R7 decides); Ch21's Lyon assault reads game over
   0.82-1.0 on every lord-led plan (item 6, one-phase admission).
 - **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
   --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6's campaigns are
