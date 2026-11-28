@@ -86,7 +86,7 @@
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
 -- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
 -- player units it strikes, sorted),
--- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"unstall"|"mend"|"rest"|"heal"|"spare",
+-- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"nofell"|"unstall"|"mend"|"rest"|"heal"|"spare",
 -- considered = every plan judged, best first: { judged, acts (its key list, M.keysOf), kind, rank,
 -- seizes, extended (it met the lookahead's second phase), lookWin (that phase's win, below),
 -- played (the one played), rejected (why
@@ -182,6 +182,7 @@ M.PER_UNIT = 4     -- a unit's best acts, by their own score, that the beam trie
                    -- hold and retreat, always: the way out survives the cut)
 M.FINAL = 4        -- complete plans judged against the enemy phase
 M.MEND_ROUNDS = 3  -- the mend's rounds; past the first, only while no plan is under the cap
+M.MIRROR_ROUNDS = 3  -- a mirror's builds; past the first, only while one shows a new taker
                    -- or the best still forfeits a theft ("stolen:<id>", ADR 0475) or our
                    -- counter may fell a recruit in it (ADR 0487)
 -- the uncertain kills the judge plays both ways (2^n enemy phases), so a protected unit's death
@@ -3060,64 +3061,56 @@ function M.plan(Bot, board, sight, style, opts)
     end
     for _, f in ipairs(finals) do consider(f.st, f.kind) end
     pick()   -- the plan the mend starts from; once more after the mends
-    -- The mirror of the win (ADR 0405, widened by ADR 0492): while a ledger goal is feasible and
-    -- the plan the rank would play may end the chapter and forfeits a goal, plans that decline
-    -- the win. Every plan judged took
-    -- the Seize (vanilla Ch8, campaign 4001 turn 16: all 6, forfeiting two chests the thief had
-    -- neared every turn), or may kill the boss (vanilla Ch13, #764 After R6 item 3: on turn 4
-    -- every plan judged ended the chapter at 0.86-1.0 before Cormag's Talk, by Seth's strike on
-    -- Aias or by the counters of the units left in his reach), so the rank's first key had
-    -- nothing to choose between. Read after the judge, which alone knows a counter's kill
-    -- (`winStruck`). From the best plan, each unit that takes the win, by an act (the Seize, a
-    -- strike on a unit whose death is the win: winByDeath) or by its counter, stands out of
-    -- reach of every such unit: its own act when that takes no win and ends out of reach, else
-    -- its best act by its own score that does (holding when it has none). Two
-    -- plans: those acts with the best plan's other acts kept where they fit, and those acts
-    -- alone, every other unit holding (the other acts can put the plan over the cap by
-    -- themselves: Ch8, turn 17, unit 16's attack read 63%). A stalled row asks for none: it no
-    -- longer holds the win (ADR 0403). Whether to decline is the rank's call (forfeits first).
-    do
-        local feasible = false
-        for _, r in ipairs(ledger) do feasible = feasible or r.status == "feasible" end
-        local base = feasible and best and material(best.rank.complete)
-            and best.rank.forfeits > 0 and best
-        if base then
-            -- the units whose death is the win, read on the best plan: the boss; on a Rout every
-            -- red that plan kills. Their reach counts though the best plan kills them: the
-            -- mirror leaves those strikes out, so they stand in its enemy phase. On a Rout that
-            -- is wider than the one last kill, and safe: no strike the mirror keeps ends it
-            local ends, reaches = {}, {}
-            for _, id in ipairs(sortedKeys(byId)) do
-                if winByDeath(base, id) then
-                    ends[id] = true
-                    if sight.threat then reaches[#reaches + 1] = sight.threat(byId[id]) end
-                end
+    -- A mirror of the best plan (ADR 0492, #764 After R6 item 4): each unit that takes a death
+    -- the plan should not have (`takes`: its act, the Seize or a strike on one of `ends`; or its
+    -- counter, `struck(st)`: the units whose counter fells one of `ends` in the judged phase)
+    -- stands out of reach of every unit in `ends`: its own act when that takes nothing and ends
+    -- out of reach, else its best act by its own score that does (the same strike from a tile
+    -- out of reach, or its hold or retreat, which every menu keeps); else holding. Two plans:
+    -- those acts with the best plan's other acts kept where they fit, and those acts alone,
+    -- every other unit holding (the other acts can put the plan over the cap by themselves:
+    -- vanilla Ch8, turn 17, unit 16's attack read 63%). A unit in reach strikes one target a
+    -- way: with that one moved out it strikes the next (vanilla Ch10 s4002 a2, R6 turn 7:
+    -- Amelia struck Franz in every way, and Seth's strike from (2,19) was the next in her reach),
+    -- so the units a mirror's own judged phase shows taking it are moved too, and it is built
+    -- again, up to M.MIRROR_ROUNDS times. Whether to play one is the rank's call (forfeits
+    -- first).
+    local function mirror(base, kind, ends, takes, struck)
+        local reaches = {}
+        for _, id in ipairs(sortedKeys(ends)) do
+            if sight.threat then reaches[#reaches + 1] = sight.threat(byId[id]) end
+        end
+        local function inReach(x, y)
+            for _, r in ipairs(reaches) do
+                if r(x, y) > 0 then return true end
             end
-            local function inReach(x, y)
-                for _, r in ipairs(reaches) do
-                    if r(x, y) > 0 then return true end
-                end
-                return false
+            return false
+        end
+        local menuOf = {}
+        for _, m in ipairs(menusFor(base)) do menuOf[m.unit.id] = m.acts end
+        local function away(x)
+            local at = endTile(x)
+            return not takes(x) and not inReach(at.x, at.y)
+        end
+        local mine = {}
+        for _, x in ipairs(base.acts) do mine[x.unitId] = x end
+        local movers = {}
+        -- the units of judged plan `st` that take a death of `ends`, added; whether any is new
+        local function take(st)
+            local more = false
+            for id in pairs(struck(st)) do
+                if not movers[id] then movers[id], more = true, true end
             end
-            local function winAct(x)
-                return x.act == "seize" or (x.act == "attack" and ends[x.targetId] == true)
+            for _, x in ipairs(st.acts) do
+                if takes(x) and not movers[x.unitId] then movers[x.unitId], more = true, true end
             end
-            local movers = {}
-            for id in pairs(base.winStruck or {}) do movers[id] = true end
-            for _, x in ipairs(base.acts) do
-                if winAct(x) then movers[x.unitId] = true end
-            end
-            local menuOf = {}
-            for _, m in ipairs(menusFor(base)) do menuOf[m.unit.id] = m.acts end
-            local function away(x)
-                local at = endTile(x)
-                return not winAct(x) and not inReach(at.x, at.y)
-            end
-            local mine = {}
-            for _, x in ipairs(base.acts) do mine[x.unitId] = x end
-            -- each mover's act: its own in the plan when that takes no win and ends out of
-            -- reach; else its best act by its own score that does (the same strike from a tile
-            -- out of reach, or its hold or retreat, which every menu keeps); else holding
+            return more
+        end
+        local function leaveMovers(x)
+            if movers[x.unitId] then return false end
+        end
+        take(base)
+        for _ = 1, M.MIRROR_ROUNDS do
             local acts = {}
             for _, id in ipairs(sortedKeys(movers)) do
                 local pick = mine[id] and away(mine[id]) and mine[id] or nil
@@ -3128,15 +3121,44 @@ function M.plan(Bot, board, sight, style, opts)
                 end
                 if pick then acts[#acts + 1] = pick end
             end
-            local function leaveMovers(x)
-                if movers[x.unitId] then return false end
-            end
-            local moved = rebuild(start, acts)
+            local moved, more = rebuild(start, acts), false
             for _, st in ipairs({ rebuild(moved, base.acts, leaveMovers), moved }) do
                 st = fresh(st)
-                if st then consider(st, "nowin") end
+                if st then
+                    consider(st, kind)
+                    more = take(st) or more
+                end
             end
-            pick()
+            if not more then break end
+        end
+        pick()
+    end
+    -- The mirror of the win (ADR 0405, widened by ADR 0492): while a ledger goal is feasible and
+    -- the plan the rank would play may end the chapter and forfeits a goal, plans that decline
+    -- the win. Every plan judged took
+    -- the Seize (vanilla Ch8, campaign 4001 turn 16: all 6, forfeiting two chests the thief had
+    -- neared every turn), or may kill the boss (vanilla Ch13, #764 After R6 item 3: on turn 4
+    -- every plan judged ended the chapter at 0.86-1.0 before Cormag's Talk, by Seth's strike on
+    -- Aias or by the counters of the units left in his reach), so the rank's first key had
+    -- nothing to choose between. Read after the judge, which alone knows a counter's kill
+    -- (`winStruck`). The units whose death is the win, read on the best plan: the boss; on a
+    -- Rout every red that plan kills. Their reach counts though the best plan kills them: the
+    -- mirror leaves those strikes out, so they stand in its enemy phase. On a Rout that is wider
+    -- than the one last kill, and safe: no strike the mirror keeps ends it. A stalled row asks
+    -- for none: it no longer holds the win (ADR 0403).
+    do
+        local feasible = false
+        for _, r in ipairs(ledger) do feasible = feasible or r.status == "feasible" end
+        local base = feasible and best and material(best.rank.complete)
+            and best.rank.forfeits > 0 and best
+        if base then
+            local ends = {}
+            for _, id in ipairs(sortedKeys(byId)) do
+                if winByDeath(base, id) then ends[id] = true end
+            end
+            mirror(base, "nowin", ends, function(x)
+                return x.act == "seize" or (x.act == "attack" and ends[x.targetId] == true)
+            end, function(st) return st.winStruck or {} end)
         end
     end
     -- the best plan judged, mended where the judge finds it may lose someone: each such unit,
@@ -3342,6 +3364,44 @@ function M.plan(Bot, board, sight, style, opts)
         end
         pick()
         if best == base then break end   -- no mend outranked the plan it started from
+    end
+    -- The mirror of a recruit's death (#764 After R6 item 4, #730): while the best plan forfeits
+    -- a recruit our own blows may fell (our strike, recruitHit; our counter, the judge's
+    -- `felled`), a plan where every unit that may fell her stands out of her reach. In R6's
+    -- vanilla Ch10, Amelia (charId 18) died to our blows in all 9 unclean tries, never an
+    -- enemy's: on the turn she died no admitted plan kept her, every one leaving Franz, Seth,
+    -- Kyle or Lute where she strikes and dies to the counter; the one try that recruited her
+    -- (s4005 a1) kept everyone out of her reach until her escort thinned, then Talked on turn 11.
+    -- The mend moves one unit a round from the plan the rank puts first, so it stopped: every
+    -- plan forfeited her alike, and the one that killed her for experience ranked first. Read
+    -- after the mend, on the plan it leaves: before it the best can be over the cap and forfeit
+    -- nothing (a Talk into the reds' reach), and the mend's admitted plans forfeit her (replay
+    -- n730a, Ch10 s4002 a1 turn 8: every one kept Seth's strike from (2,18), and Franz killed her).
+    do
+        local ends, forfeits = {}, {}
+        for _, f in ipairs(best and best.forfeited or {}) do forfeits[f] = true end
+        local function forfeited(id)
+            return forfeits["recruit:" .. id] or forfeits["owed:" .. id]
+        end
+        for _, p in ipairs(best and best.predict or {}) do
+            if p.recruit and p.die > M.DUST and forfeited(p.id) then ends[p.id] = true end
+        end
+        for id, p in pairs(best and best.recruitHit or {}) do
+            if p > M.DUST and forfeited(id) then ends[id] = true end
+        end
+        if next(ends) then
+            mirror(best, "nofell", ends, function(x)
+                return x.act == "attack" and ends[x.targetId] == true
+            end, function(st)
+                local out = {}
+                for _, p in ipairs(st.predict or {}) do
+                    if p.recruit and ends[p.id] and p.die > M.DUST then
+                        for _, id in ipairs(p.struck) do out[id] = true end
+                    end
+                end
+                return out
+            end)
+        end
     end
     -- The heal swap (ADR 0408): the best plan with each hurt unit it leaves waiting given its own
     -- heal on the tile the plan gives it (the one of its heals that gains most), judged as one
