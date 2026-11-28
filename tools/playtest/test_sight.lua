@@ -4521,17 +4521,25 @@ end
 -- own death step says, for a unit not on the map yet too. Vanilla Ch15's Ephraim (0x0F) arrives on
 -- turn 2, and his row (any chapter) sets EVFLAG_GAMEOVER; a read over the units on the map missed
 -- him. The fake game answers GetDefeatTalkEntry as eventinfo.c does (the row's chapter is this one
--- or any, its flag not set), and SetPidDefeatedFlag / CheckFlag / ClearFlag over a flag set.
+-- or any, its flag not set), SetPidDefeatedFlag / CheckFlag / ClearFlag over a flag set, and the
+-- Misc list's walk (SearchAvailableEvent) offers one script once EVFLAG_DEFEAT_BOSS is set: its
+-- completion flag EVFLAG_WIN on a map whose boss's death wins (Ch13's DefeatBoss), a TMP flag
+-- on one where it does not (Ch1).
 do
     local bytes = {}
     local m = { u8 = function(a) return bytes[a] or 0 end,
-                u16 = function(a) return (bytes[a] or 0) | ((bytes[a + 1] or 0) << 8) end }
+                u16 = function(a) return (bytes[a] or 0) | ((bytes[a + 1] or 0) << 8) end,
+                u32 = function(a) return bytes[a] or 0 end }
     local function w16(a, v) bytes[a], bytes[a + 1] = v & 0xFF, v >> 8 end
-    local LIST, CHAPTER, ANY = 0x08400000, 15, 0xFF
+    local LIST, CHAPTER, ANY, GROUP, INFO = 0x08400000, 15, 0xFF, 0x08500000, 0x03000000
     local S = { gDefeatTalkList = LIST, GetDefeatTalkEntry = 1, SetPidDefeatedFlag = 2,
-                CheckFlag = 3, ClearFlag = 4 }
-    local function endings(rows, units, kind)
-        for k, r in ipairs(rows) do   -- pid, route, chapter, flag (struct DefeatTalkEnt)
+                CheckFlag = 3, ClearFlag = 4, GetChapterEventDataPointer = 5,
+                SearchAvailableEvent = 6, SearchNextAvailableEvent = 7 }
+    local OVER, BOSS = Sight.EVFLAG_GAMEOVER, Sight.EVFLAG_DEFEAT_BOSS
+    local SCRIPT, TMP7 = 0x08600000, 0x07 + 0x64
+    -- rows: { pid, chapter, flag } (struct DefeatTalkEnt; the route byte is always any here)
+    local function endings(rows, units, kind, onDeath)
+        for k, r in ipairs(rows) do
             local at = LIST + (k - 1) * 12
             w16(at, r[1]); bytes[at + 2] = ANY; bytes[at + 3] = r[2]; w16(at + 4, r[3])
         end
@@ -4552,13 +4560,21 @@ do
             if addr == S.SetPidDefeatedFlag then set[args[2]] = true; return 0 end
             if addr == S.CheckFlag then return set[args[1]] and 1 or 0 end
             if addr == S.ClearFlag then set[args[1]] = nil; return 0 end
+            if addr == S.GetChapterEventDataPointer then return GROUP end
+            if addr == S.SearchAvailableEvent then
+                if not (onDeath and set[BOSS]) then return 0 end
+                bytes[INFO + 4], bytes[INFO + 8] = SCRIPT, onDeath
+                return 1
+            end
+            if addr == S.SearchNextAvailableEvent then return 0 end
         end
-        local api = { SYM = S, mem = m, board = function() return { units = units } end }
-        local r = Sight.endings(api, call, nil, { kind = kind })
+        local api = { SYM = S, mem = m, write32 = function(a, v) bytes[a] = v end,
+                      chapter = function() return CHAPTER end,
+                      board = function() return { units = units } end }
+        local r = Sight.endings(api, call, INFO, { kind = kind })
         table.sort(r.gameOver)
         return table.concat(r.gameOver, ","), r.boss
     end
-    local OVER, BOSS = Sight.EVFLAG_GAMEOVER, Sight.EVFLAG_DEFEAT_BOSS
     local eirika = { charId = 0x01, faction = "blue", onField = true }
     local boss = { charId = 0x40, faction = "red", onField = true }
     local rows = { { 0x01, ANY, OVER }, { 0x0F, ANY, OVER }, { 0x40, CHAPTER, BOSS },
@@ -4570,6 +4586,16 @@ do
     check(b, 0x40, "endings: a boss who arrives later is the boss")
     over, b = endings({ { 0x01, ANY, OVER } }, { eirika, boss }, "boss")
     check(over .. ":" .. tostring(b), "1:nil", "endings: a unit with no row ends nothing")
+    -- a unit with a slot but off the field is asked with its own faction: a blue one is no boss
+    local benched = { charId = 0x40, faction = "blue", onField = false }
+    over, b = endings(rows, { eirika, benched }, "boss")
+    check(tostring(b), "nil", "endings: an off-field blue unit whose row raises the boss flag is no boss")
+    -- a boss who arrives later, on a goal other than Defeat Boss: the boss only if its death
+    -- makes the Misc list offer a new WIN event
+    over, b = endings(rows, { eirika }, "seize", Sight.EVFLAG_WIN)
+    check(b, 0x40, "endings: an arriving boss whose death offers a WIN event is the boss")
+    over, b = endings(rows, { eirika }, "seize", TMP7)
+    check(tostring(b), "nil", "endings: an arriving boss whose death offers no WIN event is not (Ch1)")
 end
 
 -- areaWake (#712): vanilla Ch16 (E_16) has two AREA entries in its Misc list (x 2-21 / y 0-11 and

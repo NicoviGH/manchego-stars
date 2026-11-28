@@ -2179,7 +2179,8 @@ end
 -- skips a row whose flag is set.
 -- The candidates are the units on the map, then every other pid in gDefeatTalkList: a unit that
 -- arrives mid-map has no slot yet when the Sight is built (vanilla Ch15's Ephraim arrives on
--- turn 2, and his row, any chapter, sets EVFLAG_GAMEOVER).
+-- turn 2, and his row, any chapter, sets EVFLAG_GAMEOVER). A unit with a slot but off the field
+-- (hidden, not loaded yet) is asked with its own faction; only a pid with no slot is unknown.
 -- The boss: the red unit whose death raises EVFLAG_DEFEAT_BOSS (its row's flag) -- how the game
 -- itself ends the chapter, not CA_BOSS, which a boss on a cloned generic row (Manchego Stars
 -- ch03's grell) does not carry. A unit on the map is taken before one that arrives; one not on
@@ -2189,13 +2190,15 @@ end
 -- EVFLAG_DEFEAT_BOSS), Main_Code_Helpers.h): a Seize map's boss has the same row (Ch3's Bazba)
 -- and ends nothing, and Ch1's Misc list offers a TMP flag's event, not a WIN (#721).
 -- struct DefeatTalkEnt; ROWS_MAX bounds the walk so a table with no end row fails loudly (vanilla
--- has 80 rows)
+-- has 80 rows). PID_MAX: a row's pid is a u16, but a unit's pid is a u8 (struct CharacterData
+-- +04 number) and SetPidDefeatedFlag takes a u8, so a row above 0xFF names no unit that can die.
 local DEFEAT_TALK_SIZE, DEFEAT_TALK_END, DEFEAT_TALK_ROWS_MAX, PID_MAX = 0x0C, 0xFFFF, 1024, 0xFF
 function M.endings(api, call, info, goal)
     local mem, S = api.mem, api.SYM
     local out, boss, asked = {}, nil, {}
     local before   -- the Misc list's scripts with no death flag set, read at the first candidate
     local function ask(charId, red)
+        assert(charId, "sight: endings: a board unit with no charId")
         asked[charId] = true
         local ent = call(S.GetDefeatTalkEntry, { charId })
         if ent == 0 then return end
@@ -2212,14 +2215,19 @@ function M.endings(api, call, info, goal)
         end
         call(S.ClearFlag, { flag })
     end
-    for _, u in ipairs(api.board().units) do
+    local units, slotted = api.board().units, {}
+    for _, u in ipairs(units) do
         if u.onField then ask(u.charId, u.faction == "red") end
+        if u.charId then slotted[u.charId] = slotted[u.charId] or u.faction == "red" end
     end
     for row = 0, DEFEAT_TALK_ROWS_MAX do
         local pid = mem.u16(S.gDefeatTalkList + row * DEFEAT_TALK_SIZE)
         if pid == DEFEAT_TALK_END then break end
         assert(row < DEFEAT_TALK_ROWS_MAX, "sight: gDefeatTalkList has no end row")
-        if not asked[pid] and pid <= PID_MAX then ask(pid, true) end
+        if not asked[pid] and pid <= PID_MAX then
+            local red = slotted[pid]
+            ask(pid, red == nil or red)
+        end
     end
     return { gameOver = out, boss = boss }
 end

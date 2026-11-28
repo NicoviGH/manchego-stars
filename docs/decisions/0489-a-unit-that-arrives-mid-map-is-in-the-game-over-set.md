@@ -23,7 +23,11 @@ of three tries on turn 7 with Ephraim dead (`r6a15`, an over-cap enemy-phase dea
   its `GetDefeatTalkEntry` row (the game's filter: route, chapter, flag not yet set), then
   `SetPidDefeatedFlag` and `CheckFlag(EVFLAG_GAMEOVER)`, the flag cleared after.
 - **Candidates:** the units on the map first, then every other pid in `gDefeatTalkList` (a new
-  symbol in `gen_symbols.py`). The game decides each one; nothing in Lua repeats its filter.
+  symbol in `gen_symbols.py`). The game decides each one; nothing in Lua repeats its filter. A
+  row's pid above 0xFF is skipped: a unit's pid is a u8 (`CharacterData` +04) and
+  `SetPidDefeatedFlag` takes a u8, so such a row names no unit that can die.
+- A unit with a slot but off the field (hidden, not loaded yet) is asked with its own faction;
+  only a pid with no slot on the board is unknown.
 - **The boss** has the same gap, so it gets the same read: a unit on the map is taken first; one
   not on the map yet whose row raises `EVFLAG_DEFEAT_BOSS` is taken as red (only a boss's row
   raises it), still under ADR 0445/#721's win-event check on a goal other than Defeat Boss.
@@ -45,7 +49,12 @@ tile is named in the code.
 - `test_sight.lua` "endings": a lord who arrives later ends the game too, and a boss who arrives
   later is the boss. Both fail with the table walk removed (got `1`, want `1,15`; got nil, want
   the boss).
-- Cost: `GetDefeatTalkEntry` 58 calls a try in R6's a1, 106 in the replay's: once per Sight.
+- `test_sight.lua` "endings" also pins: an off-field blue unit whose row raises the boss flag is
+  no boss (fails when every off-map pid is asked as red), and an arriving boss on a Seize goal
+  is the boss only when its death offers a WIN event.
+- Cost: `GetDefeatTalkEntry` 58 calls a try in R6's a1, 106 in the replay's. The walk runs once
+  per Sight (each try), not each turn, so it is not timed (ADR 0430): about 50 more game calls
+  in a try that makes over 600,000 (`AiDecideMain` alone, 87,209 in `e764a` a1).
 - Replay `e764a` (vanilla Ch15 s4009, two tries, on R6's campaign `b640e-cs-s4009`):
 
 | Run | Game-over set | Try 1 | Try 2 |
