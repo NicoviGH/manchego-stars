@@ -86,7 +86,7 @@
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
 -- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
 -- player units it strikes, sorted),
--- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"noseize"|"unstall"|"mend"|"rest"|"heal"|"spare",
+-- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"unstall"|"mend"|"rest"|"heal"|"spare",
 -- considered = every plan judged, best first: { judged, acts (its key list, M.keysOf), kind, rank,
 -- seizes, extended (it met the lookahead's second phase), lookWin (that phase's win, below),
 -- played (the one played), rejected (why
@@ -2897,24 +2897,6 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
     end
-    -- and its mirror: while a ledger goal is feasible, plans that do not take the Seize.
-    -- Every plan judged took it (vanilla Ch8, campaign 4001 turn 16: all 6, forfeiting two chests
-    -- the thief had neared every turn), so the rank's first key had nothing to choose between.
-    -- Two are built: the first plan with its Seize left out, that unit holding; and every unit
-    -- holding, since the first plan's other acts can put the wait over the cap by themselves
-    -- (the same start, turn 17: its attack by unit 16 read 63%, and the Seize was played with
-    -- the chests still feasible). A stalled row asks for none: it no longer holds the win
-    -- (ADR 0403).
-    do
-        local feasible, every = false, #finals > 0
-        for _, r in ipairs(ledger) do feasible = feasible or r.status == "feasible" end
-        for _, f in ipairs(finals) do every = every and seizesIn(f.st) end
-        for _, acts in ipairs(feasible and every and { finals[1].st.acts, {} } or {}) do
-            offer(rebuild(start, acts, function(x)
-                if x.act == "seize" then return false end
-            end), "noseize")
-        end
-    end
     if stalled then
         for _, c in ipairs(cands) do
             local pick
@@ -3068,6 +3050,81 @@ function M.plan(Bot, board, sight, style, opts)
     end
     for _, f in ipairs(finals) do consider(f.st, f.kind) end
     pick()   -- the plan the mend starts from; once more after the mends
+    -- The mirror of the win (ADR 0405, widened by ADR 0492): while a ledger goal is feasible and
+    -- the plan the rank would play may end the chapter and forfeits a goal, plans that decline
+    -- the win. Every plan judged took
+    -- the Seize (vanilla Ch8, campaign 4001 turn 16: all 6, forfeiting two chests the thief had
+    -- neared every turn), or may kill the boss (vanilla Ch13, #764 After R6 item 3: on turn 4
+    -- every plan judged ended the chapter at 0.86-1.0 before Cormag's Talk, by Seth's strike on
+    -- Aias or by the counters of the units left in his reach), so the rank's first key had
+    -- nothing to choose between. Read after the judge, which alone knows a counter's kill
+    -- (`winStruck`). From the best plan, each unit that takes the win, by an act (the Seize, a
+    -- strike on a unit whose death is the win: winByDeath) or by its counter, stands out of
+    -- reach of every such unit: holding where its tile is out of reach, else its best act by
+    -- its own score that ends out of reach and is no win act (holding when it has none). Two
+    -- plans: those acts with the best plan's other acts kept where they fit, and those acts
+    -- alone, every other unit holding (the other acts can put the plan over the cap by
+    -- themselves: Ch8, turn 17, unit 16's attack read 63%). A stalled row asks for none: it no
+    -- longer holds the win (ADR 0403). Whether to decline is the rank's call (forfeits first).
+    do
+        local feasible = false
+        for _, r in ipairs(ledger) do feasible = feasible or r.status == "feasible" end
+        local base = feasible and best and material(best.rank.complete)
+            and best.rank.forfeits > 0 and best
+        if base then
+            local ends, reaches = {}, {}
+            for _, id in ipairs(sortedKeys(byId)) do
+                if winByDeath(base, id) then
+                    ends[id] = true
+                    if sight.threat then reaches[#reaches + 1] = sight.threat(byId[id]) end
+                end
+            end
+            local function inReach(x, y)
+                for _, r in ipairs(reaches) do
+                    if r(x, y) > 0 then return true end
+                end
+                return false
+            end
+            local function winAct(x)
+                return x.act == "seize" or (x.act == "attack" and ends[x.targetId] == true)
+            end
+            local movers = {}
+            for id in pairs(base.winStruck or {}) do movers[id] = true end
+            for _, x in ipairs(base.acts) do
+                if winAct(x) then movers[x.unitId] = true end
+            end
+            local menuOf = {}
+            for _, m in ipairs(menusFor(base)) do menuOf[m.unit.id] = m.acts end
+            local away = {}
+            for _, id in ipairs(sortedKeys(movers)) do
+                local u, pick = byId[id], nil
+                if u and inReach(u.x, u.y) then
+                    for _, x in ipairs(menuOf[id] or {}) do
+                        local at = endTile(x)
+                        if not winAct(x) and not inReach(at.x, at.y)
+                                and (not pick or (x.own or 0) > (pick.own or 0)
+                                     or ((x.own or 0) == (pick.own or 0) and key(x) < key(pick))) then
+                            pick = x
+                        end
+                    end
+                end
+                if pick then away[#away + 1] = pick end
+            end
+            local function leaveMovers(x)
+                if movers[x.unitId] then return false end
+            end
+            local moved = rebuild(start, away)
+            for _, st in ipairs({ rebuild(moved, base.acts, leaveMovers), moved }) do
+                st = complete(st)
+                local k = table.concat(keysOf(st), " ")
+                if st ~= start and not have[k] then
+                    have[k] = true
+                    consider(st, "nowin")
+                end
+            end
+            pick()
+        end
+    end
     -- the best plan judged, mended where the judge finds it may lose someone: each such unit,
     -- the likeliest to die first, tries every other act of its menu, the rest of the plan kept
     -- where it still fits. The beam ranks acts by their own score, so a plan where one unit
