@@ -7545,6 +7545,57 @@ do
           "planner: the mend keeps A out of the recruit's reach")
 end
 
+-- test_a_plan_out_of_a_recruits_reach_spares_her (#764 After R6 item 4, #730): R (red) is a
+-- recruit A may Talk over. A and C each march on a village worth 10000 gold, where (0,0) and
+-- (2,0) are 20 from it and (1,0) and (3,0) are 40; (0,0) and (2,0) are in R's reach. R strikes A
+-- when A is there, else C when C is, and the counter fells her (vanilla Ch10 s4002 a2, R6 turn 7:
+-- Amelia struck Franz in every way, with Seth's strike from (2,19) the next in her reach). With
+-- BEAM = 1 the beam keeps both in reach; the mend moves the unit she strikes, A, and she strikes
+-- C, a plan no better by the rank, so the mend stops: every plan forfeits her. The mirror moves
+-- A, judges C taking her, moves C too, and that plan forfeits nothing: it is played.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local C = blue(0x02, 1, 2, 0, { minRange = false })
+    -- R's reach: a lance from (0,1) or (2,1) strikes (0,0) and (2,0), never (1,0) or (3,0)
+    local R = red(0x81, 9, 9, { minRange = 1, maxRange = 1 })
+    local Y = red(0x82, 0, 9, { minRange = false })
+    local o = {
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }), [0x02] = tiles({ 2, 0 }, { 3, 0 }),
+                  [0x81] = tiles({ 9, 9 }, { 0, 1 }, { 2, 1 }) },
+        talk = { [0x01] = { [0x81] = true } },
+        field = function(t)
+            return (t.x ~= 0 or t.y ~= 9) and { [0] = { [0] = 20, [1] = 40, [2] = 20, [3] = 40 } }
+                or nil
+        end,
+        explorable = { { x = 5, y = 0, kind = "visit" } },
+        canExplore = { [0x01] = { ["5,0"] = "visit" }, [0x02] = { ["5,0"] = "visit" } },
+        enemyPhase = function(plan)
+            local where = {}
+            for _, b in ipairs(plan.blues) do where[b.unit.id] = b.x .. "," .. b.y end
+            local target = (where[0x01] == "0,0" and 0x01) or (where[0x02] == "2,0" and 0x02)
+            if not target then return {} end
+            return { { enemy = 0x81, target = target, takenHit = 0, takenDmg = 0, takenHits = 1,
+                       takenCrit = 0, targetHp = 20, felled = 1 } }
+        end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    local _, plan = Planner.plan(B, boardOf(A, C, R, Y), sightOf(o), gifted("careful", 10000))
+    Planner.BEAM = beam
+    local kinds, where = {}, {}
+    for _, c in ipairs(plan and plan.considered or {}) do
+        kinds[#kinds + 1] = c.kind .. ":" .. c.rank.forfeits
+    end
+    kinds = table.concat(kinds, " ")
+    for _, x in ipairs(plan and plan.acts or {}) do where[x.unitId] = at(x) end
+    check(kinds:find("nofell:0", 1, true) ~= nil, true,
+          "spare a recruit: a plan with every unit that fells her out of her reach is judged")
+    check(plan and plan.kind, "nofell", "spare a recruit: and played")
+    check(tostring(where[0x01]) .. " " .. tostring(where[0x02]), "1,0 3,0",
+          "spare a recruit: A and C stand out of R's reach")
+    check(plan and #plan.forfeited, 0, "spare a recruit: it forfeits nothing")
+end
+
 -- test_a_wait_holding_a_sparing_weapon_saves_a_recruit (#730, ADR 0451; vanilla Ch10's Amelia,
 -- charId 18): A (20 HP) waits on a column of tiles, each in reach of the recruit R (20 HP), which
 -- strikes for 5. A's first weapon (slot 0) counters for 30 and fells R. On (0,5), the tile
@@ -9824,6 +9875,54 @@ do
     check(plan and plan.kind, "nowin", "out of reach: and played")
     check(tostring(where[0x01]) .. " " .. tostring(where[0x03]), "4,1:wait 6,2:attack",
           "out of reach: L and M stand out of Z's reach, M's kill made from out of it")
+end
+
+-- test_the_win_mirror_is_built_again_with_the_next_unit_in_reach (ADR 0493): the scene above,
+-- but Z strikes one unit a way, L when L stands in reach, else M (vanilla Ch10 s4002 a2, R6 turn
+-- 7: Amelia struck Franz in every way, and Seth was the next in her reach). The best plan's
+-- judge shows only L taking the win, so the first build moves L alone and Z strikes M. The
+-- mirror is built again with M moved too, and that plan, with no win, is played.
+do
+    local L = blue(0x01, 0, 4, 2)
+    local M = blue(0x03, 2, 6, 2, { minRange = 1, maxRange = 2 })
+    local T = blue(0x02, 1, 0, 9, { minRange = false })
+    local Z = red(0x81, 4, 5, { hp = 8, isBoss = true })
+    local R = red(0x82, 5, 3, { hp = 5, minRange = false })
+    local S = red(0x83, 7, 3, { hp = 5, minRange = false })
+    local sure = fc { hit = 100, dmg = 10, hits = 1, killsTarget = true }
+    local o = {
+        objective = { kind = "boss" },
+        fc = { [0x01] = { [0x82] = { ["4,3"] = sure } },
+               [0x03] = { [0x83] = { ["6,3"] = sure, ["6,2"] = sure } } },
+        reach = { [0x01] = tiles({ 4, 1 }, { 4, 2 }, { 4, 3 }),
+                  [0x03] = tiles({ 6, 1 }, { 6, 2 }, { 6, 3 }),
+                  [0x02] = tiles({ 0, 9 }, { 5, 9 }),
+                  [0x81] = tiles({ 4, 5 }, { 4, 4 }, { 4, 3 }, { 5, 4 }, { 6, 4 }) },
+        explorable = { { x = 10, y = 9, kind = "chest" } },
+        canExplore = { [0x02] = { ["10,9"] = "chest" } },
+        enemyPhase = function(plan)
+            local target
+            for _, b in ipairs(plan.blues) do
+                if b.unit.id == 0x01 and b.y >= 2 then target = 0x01 end
+            end
+            for _, b in ipairs(plan.blues) do
+                if not target and b.unit.id == 0x03 and b.y >= 3 then target = 0x03 end
+            end
+            if not target then return {} end
+            return { { enemy = 0x81, target = target, takenHit = 0, takenDmg = 0, takenHits = 1,
+                       takenCrit = 0, targetHp = 20, felled = 0.5 } }
+        end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    local _, plan = Planner.plan(B, boardOf(L, M, T, Z, R, S), sightOf(o), gifted("careful", 100))
+    Planner.BEAM = beam
+    local where = {}
+    for _, x in ipairs(plan and plan.acts or {}) do where[x.unitId] = at(x) .. ":" .. x.act end
+    check(plan and plan.kind, "nowin", "next in reach: the rebuilt mirror is played")
+    check(plan and #plan.forfeited, 0, "next in reach: it forfeits nothing")
+    check(tostring(where[0x01]) .. " " .. tostring(where[0x03]), "4,1:wait 6,2:attack",
+          "next in reach: L and M both stand out of Z's reach")
 end
 
 -- test_the_plan_names_how_near_each_goal_is (#510 fwd1 item C, the progress record's near half):
