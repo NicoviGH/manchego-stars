@@ -792,13 +792,29 @@ end
 -- { slot, item, amount }. A heal that is no staff (Board.staffRange, IA_STAFF): asking
 -- CanUnitUseStaff instead would let through a staff its holder cannot use (no rank, asleep,
 -- silenced: bmitem.c CanUnitUseStaff), which heals others, never its holder. `call` is a
--- sandbox's, `Board` the bound reader; s.mend and s.salve's one owner.
+-- sandbox's, `Board` the bound reader; s.mends and s.salve's one owner.
 function M.selfHeals(Board, call, S, u)
     local out = {}
     for i, it in ipairs(u.items) do
         local amount = call(S.GetUnitItemHealAmount, { u.addr, itemOf(it) })
         if amount > 0 and Board.staffRange(itemOf(it)) == nil then
             out[#out + 1] = { slot = i - 1, item = itemOf(it), amount = amount }
+        end
+    end
+    return out
+end
+
+-- Every heal `u` may use on itself now (CanUnitUseItem), one per item kind, in bag order:
+-- { { slot, amount } }, {} when none; s.mends' read. Each kind, not the first: an Elixir first
+-- in the bag hid the Vulnerary behind it (vanilla Ch21, R6), and the planner prices what each
+-- throws away. Two of one kind heal alike, so the first stands for both.
+function M.mends(Board, call, S, u)
+    local out, kinds = {}, {}
+    for _, h in ipairs(M.selfHeals(Board, call, S, u)) do
+        local kind = h.item & 0xFF
+        if not kinds[kind] and call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
+            kinds[kind] = true
+            out[#out + 1] = { slot = h.slot, amount = h.amount }
         end
     end
     return out
@@ -5625,18 +5641,13 @@ function M.new(outer)
         return own[k]
     end
 
-    function s.mend(u)
+    function s.mends(u)
         return mine("mend", u, function() return sandbox(function(call)
-            for _, h in ipairs(M.selfHeals(api.Board, call, S, u)) do
-                if call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
-                    return { slot = h.slot, amount = h.amount }
-                end
-            end
-            return nil
+            return M.mends(api.Board, call, S, u)
         end) end)
     end
 
-    -- Whether `u` holds a heal for itself at all, whatever its HP now: the item s.mend offers
+    -- Whether `u` holds a heal for itself at all, whatever its HP now: the items s.mends offers
     -- once it is hurt (CanUnitUseItem refuses one at full HP). One read for every HP.
     function s.salve(u)
         return mine("salve", u, function() return sandbox(function(call)
