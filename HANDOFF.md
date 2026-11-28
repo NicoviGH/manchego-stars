@@ -86,7 +86,13 @@ A job behind a shut door read loss 0, because its field never reached the unit. 
 read along the march's own chain (`chainTo`/`breachFor` take a start). It does not save (2,18):
 replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns), chest still missed.
 
-**2026-11-27 (latest): item 2's second half is merged: PR #795 (fdc70bcf, ADR 0488).** Nicolas: #764's fix PRs may merge after review + CI + proof replay.
+**2026-11-28 (latest): R6 done, 12/34 clean within 3 tries (R5 11/34).** Table and first
+counts of what spoiled each try: #764 comment 7241958823 (tags `r6a<N>`). Ch14 1/5 and Ch16 3/5
+up, Ch13 3/5 down one, Ch19 and Ch21 still 0. **Waiting on Nicolas:** whether a fresh lap from
+the prologue runs before R6's sizing (recommended: the R starts were all saved by `b640e`'s bot,
+2026-11-20, before the #764 redesign). Then size each chapter's blocker (one cheap reader each).
+
+**2026-11-27: item 2's second half is merged: PR #795 (fdc70bcf, ADR 0488).** Nicolas: #764's fix PRs may merge after review + CI + proof replay.
 - **Root cause (#764 comment 7232559830, instrumented replay `d730c`):** in all 34 Talk plans the death over the cap was Amelia's own (0.75 to 0.98), not Franz's. Once Talked she is a 16 HP blue unit beside the ambush Mages, and no job sent the army to kill them first.
 - **The rule:** `Bot.joinsOf`: a Talkable red recruit whose tile reds reach is a release in the door's shape (`join:<id>`); the stage job sends strikers to her. No forfeit: the cap still judges the Talk. A loose recruit is no front.
 - **Replays `j764a`/`j764b` (Ch10 s4005 a1):** Amelia Talked over on turn 11 and lived; won in 17 turns, 0 deaths. Not clean: the Mercenary closed the (11,15) village.
