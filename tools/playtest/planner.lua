@@ -577,10 +577,14 @@ local function score(act, st, W, style, odds, likeliest)
         -- in it counts). FE8 refuses one at full HP (CanUnitUseHealItem), so then it is no act.
         -- The HP it would restore past max is thrown away with a use, and costs what a restored
         -- HP earns: it is offered at any HP below max (bot.lua mends), and a use spent for a
-        -- point or two is a use gone (ADR 0408 has the break-even)
+        -- point or two is a use gone (ADR 0408 has the break-even). What it can throw away is
+        -- counted up to the unit's max HP, the most it could ever restore it (ADR 0491): an
+        -- Elixir's 99 on a 36-HP lord is a full heal, so its waste is the HP the lord still
+        -- has, and it beats a Vulnerary once that is less than what the Vulnerary leaves short
         local hp = st.hp[act.unitId] or act.unitHp
         local gain = math.min(act.amount, act.unitMaxHp - hp)
-        v = v + W.heal * (gain - (act.amount - math.max(gain, 0)))
+        local most = math.min(act.amount, act.unitMaxHp)
+        v = v + W.heal * (gain - (most - math.max(gain, 0)))
         fx.hp = hp + gain
         fx.heals = { id = act.unitId, hp = hp + gain }
         fx.blocked = gain <= 0
@@ -3275,8 +3279,11 @@ function M.plan(Bot, board, sight, style, opts)
     -- other acts only for a unit at risk, so neither judges the heal of a unit held out of
     -- reach. A heal is swapped in where the plan gains by it as the judge reads it, on the
     -- plan's HP so far: its own score (W.heal for each HP restored, the same for each thrown
-    -- away) and the deficit it closes (W.taken for each HP restored, the judge's `short`). The
-    -- rank decides between the plans.
+    -- away, counted up to the unit's max HP, ADR 0491) and the deficit it closes (W.taken for
+    -- each HP restored, the judge's `short`). The deficit term leans the swap further to the
+    -- bigger heal than the score alone: on a 36-HP unit an Elixir beats a 10-HP Vulnerary in the
+    -- score below 13 HP, in the swap below about 17-18 (careful 18.2, even and bold 17.4). The rank
+    -- decides between the plans.
     if best and Bot.mendsAt then
         local st = rebuild(start, best.acts, function(x, now)
             local u = x.act == "wait" and candOf(x.unitId) and candOf(x.unitId).unit or nil

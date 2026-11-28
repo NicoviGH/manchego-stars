@@ -53,5 +53,9 @@ another. (5) Nothing named.
 
   Not clean: both tries stall. Every planned assault on Lyon reads game over 0.82-1.0 in both
   runs and none is played, so the stall's cause is not this one (fix order item 6, one-phase
-  admission, and the lord in every assault, #754). The Elixir is played by no one: its 99 HP
-  thrown away keeps it below the Vulnerary whenever both are held.
+  admission, and the lord in every assault, #754).
+- **Correction (2026-11-28, ADR 0491's trace read):** this record said no one played the
+  Elixir. Eirika (charId 1) played hers on turn 7 of both runs, once her Vulnerary was spent; the
+  first reader looked for the item leaving the bag, and a 3-use Elixir stays after one use.
+  What held is narrower: with both held, the Vulnerary always won, since the Elixir's waste was
+  counted against its 99 (ADR 0491 counts it up to max HP).

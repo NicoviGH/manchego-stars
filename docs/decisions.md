@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-487 decisions. Read this index, then open the two or three you need — the whole
+488 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -329,6 +329,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0488` | [A Talk waits for strikers at its recruit](decisions/0488-a-talk-waits-for-strikers-at-its-recruit.md) | 2026-11-27 | #764 #730 #510 |
 | `0489` | [A unit that arrives mid-map is in the game-over set](decisions/0489-a-unit-that-arrives-mid-map-is-in-the-game-over-set.md) | 2026-11-28 | #764 #510 |
 | `0490` | [Every self-heal a unit holds is offered, and the planner picks](decisions/0490-every-self-heal-a-unit-holds-is-offered.md) | 2026-11-28 | #764 #754 #510 |
+| `0491` | [A heal's thrown-away HP is counted up to the unit's max HP](decisions/0491-a-heals-waste-is-counted-up-to-max-hp.md) | 2026-11-28 | #764 #754 #510 |
 
 ---
 
