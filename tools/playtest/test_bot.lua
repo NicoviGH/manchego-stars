@@ -9701,12 +9701,12 @@ do
         return table.concat(kinds, " "), plan
     end
     local kinds, plan = run()
-    check(kinds:find("noseize:0", 1, true) ~= nil, true,
+    check(kinds:find("nowin:0", 1, true) ~= nil, true,
           "no seize: a plan without the Seize is judged")
     check(plan and plan.seizes, false, "no seize: and played, the chest still to get")
     check(plan and #plan.forfeited, 0, "no seize: it forfeits nothing")
     kinds, plan = run({ quietGoals = { ["chest:10,9"] = true } })
-    check(kinds:find("noseize", 1, true), nil, "no seize: a stalled chest asks for no such plan")
+    check(kinds:find("nowin", 1, true), nil, "no seize: a stalled chest asks for no such plan")
     check(plan and plan.seizes, true, "no seize: and the Seize is played")
     -- T is struck dead at (5,9), where the first plan marches it; at home it is safe
     kinds, plan = run(nil, function(p)
@@ -9722,7 +9722,108 @@ do
     for _, x in ipairs(plan and plan.acts or {}) do acts[#acts + 1] = Planner.key(x) end
     table.sort(acts)
     check(table.concat(acts, " ") .. " " .. tostring(plan and plan.kind),
-          "1>wait@4,3>nil 2>wait@0,9>nil noseize", "no seize: every unit holding is played")
+          "1>wait@4,3>nil 2>wait@0,9>nil nowin", "no seize: every unit holding is played")
+end
+
+-- test_plans_without_the_boss_kill_while_a_goal_is_feasible (#764 After R6 item 3, ADR 0492):
+-- the same mirror for a Defeat-boss map, whose win act is a strike. L kills the boss Z for sure
+-- from (4,3), and the thief T is two turns from a chest only it opens. Every plan judged kills
+-- Z (BEAM = 1, as on vanilla Ch13, R6 turn 4: every plan killed Aias before Cormag's Talk), each
+-- forfeiting the chest. A plan without the kill is judged too, and the rank plays it: no forfeit.
+-- With the chest's row stalled no such plan is built and the kill is played.
+do
+    local function run(opts)
+        local L = blue(0x01, 0, 4, 2, { minRange = false })
+        local T = blue(0x02, 1, 0, 9, { minRange = false })
+        local Z = red(0x81, 4, 4, { hp = 8, isBoss = true, minRange = false })
+        local o = {
+            objective = { kind = "boss" },
+            reach = { [0x01] = tiles({ 4, 2 }, { 4, 3 }), [0x02] = tiles({ 0, 9 }, { 5, 9 }) },
+            fc = { [0x01] = { [0x81] = {
+                ["4,3"] = fc { hit = 100, dmg = 10, hits = 1, killsTarget = true } } } },
+            explorable = { { x = 10, y = 9, kind = "chest" } },
+            canExplore = { [0x02] = { ["10,9"] = "chest" } },
+        }
+        L.minRange, L.maxRange = 1, 1
+        local beam = Planner.BEAM
+        Planner.BEAM = 1
+        local _, plan = Planner.plan(B, boardOf(L, T, Z), sightOf(o), gifted("careful", 100),
+                                     opts)
+        Planner.BEAM = beam
+        local kinds = {}
+        for _, c in ipairs(plan and plan.considered or {}) do
+            kinds[#kinds + 1] = c.kind .. ":" .. c.rank.forfeits .. ":" .. c.rank.complete
+        end
+        table.sort(kinds)
+        return table.concat(kinds, " "), plan
+    end
+    local kinds, plan = run()
+    check(kinds:find("beam:1:1", 1, true) ~= nil, true, "no win: the beam's plan kills the boss")
+    check(kinds:find("nowin:0:0", 1, true) ~= nil, true,
+          "no win: a plan without the boss's kill is judged")
+    check(plan and plan.kind, "nowin", "no win: and played, the chest still to get")
+    check(plan and #plan.forfeited, 0, "no win: it forfeits nothing")
+    kinds, plan = run({ quietGoals = { ["chest:10,9"] = true } })
+    check(kinds:find("nowin", 1, true), nil, "no win: a stalled chest asks for no such plan")
+    check(plan and plan.acts and plan.acts[1] and plan.acts[1].act, "attack",
+          "no win: and the kill is played")
+end
+
+-- test_a_plan_out_of_the_boss_reach_while_a_goal_is_feasible (#764 After R6 item 3, ADR 0492):
+-- the win by a counter. No plan strikes the boss Z, but L kills R from (4,3) and M kills S from
+-- (6,3), both in Z's reach; Z strikes one of them in the enemy phase and dies to its counter
+-- (vanilla Ch13, w764a turn 4: the beam's plans killed Fighters and read the win at 0.90 by the
+-- counters of the units left in Aias's reach). The mend moves one unit a round, from a plan the
+-- rank puts first, so moving L alone (still a win) is no better and it stops. A plan with both
+-- out of Z's reach is judged too, and played: no forfeit. M, a bow's reach, kills S from (6,2)
+-- as well: the mirror keeps that kill, from out of Z's reach.
+do
+    local L = blue(0x01, 0, 4, 2)
+    local M = blue(0x03, 2, 6, 2, { minRange = 1, maxRange = 2 })
+    local T = blue(0x02, 1, 0, 9, { minRange = false })
+    local Z = red(0x81, 4, 5, { hp = 8, isBoss = true })
+    local R = red(0x82, 5, 3, { hp = 5, minRange = false })
+    local S = red(0x83, 7, 3, { hp = 5, minRange = false })
+    local sure = fc { hit = 100, dmg = 10, hits = 1, killsTarget = true }
+    local o = {
+        objective = { kind = "boss" },
+        fc = { [0x01] = { [0x82] = { ["4,3"] = sure } },
+               [0x03] = { [0x83] = { ["6,3"] = sure, ["6,2"] = sure } } },
+        reach = { [0x01] = tiles({ 4, 1 }, { 4, 2 }, { 4, 3 }),
+                  [0x03] = tiles({ 6, 1 }, { 6, 2 }, { 6, 3 }),
+                  [0x02] = tiles({ 0, 9 }, { 5, 9 }),
+                  [0x81] = tiles({ 4, 5 }, { 4, 4 }, { 4, 3 }, { 5, 4 }, { 6, 4 }) },
+        explorable = { { x = 10, y = 9, kind = "chest" } },
+        canExplore = { [0x02] = { ["10,9"] = "chest" } },
+        enemyPhase = function(plan)
+            local out = {}
+            for _, b in ipairs(plan.blues) do
+                if (b.unit.id == 0x01 and b.y >= 2) or (b.unit.id == 0x03 and b.y >= 3) then
+                    out[#out + 1] = { enemy = 0x81, target = b.unit.id, takenHit = 0,
+                                      takenDmg = 0, takenHits = 1, takenCrit = 0, targetHp = 20,
+                                      felled = 0.5 }
+                end
+            end
+            return out
+        end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    local _, plan = Planner.plan(B, boardOf(L, M, T, Z, R, S), sightOf(o), gifted("careful", 100))
+    Planner.BEAM = beam
+    local kinds = {}
+    for _, c in ipairs(plan and plan.considered or {}) do
+        kinds[#kinds + 1] = c.kind .. ":" .. c.rank.forfeits .. ":" .. c.rank.complete
+    end
+    kinds = table.concat(kinds, " ")
+    check(kinds:find("beam:1:", 1, true) ~= nil, true,
+          "out of reach: the beam's plan ends the chapter by a counter")
+    check(kinds:find("nowin:0:0", 1, true) ~= nil, true, "out of reach: a plan without it is judged")
+    local where = {}
+    for _, x in ipairs(plan and plan.acts or {}) do where[x.unitId] = at(x) .. ":" .. x.act end
+    check(plan and plan.kind, "nowin", "out of reach: and played")
+    check(tostring(where[0x01]) .. " " .. tostring(where[0x03]), "4,1:wait 6,2:attack",
+          "out of reach: L and M stand out of Z's reach, M's kill made from out of it")
 end
 
 -- test_the_plan_names_how_near_each_goal_is (#510 fwd1 item C, the progress record's near half):

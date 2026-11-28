@@ -92,6 +92,9 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0492 (#764): the plan without the win is kind "nowin", for any win act; the
+    # bare word stays the harness's own (the action menu offered no Seize: harness.lua, botrun)
+    r'\bkind\s*=\s*"noseize"', r'"noseize"\)', r'\|"noseize"\|',
     # retired by ADR 0490 (#754): a unit's own heals are read one per item kind (sight.mends,
     # Bot.mendsAt, ownHeals), not the first in the bag
     r'\bsight\.mend\b', r'\bs\.mend\b', r'\bmendAt\b', r'\bownHeal\b',

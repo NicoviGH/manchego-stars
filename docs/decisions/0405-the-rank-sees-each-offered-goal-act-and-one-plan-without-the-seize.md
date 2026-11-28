@@ -32,6 +32,9 @@ those. Two decisions on main showed the beam hiding a goal from it:
   plan judged so far seizes. Two: the first plan with its Seize left out, that unit holding; and
   every unit holding, because the first plan's other acts can put the wait over the cap by
   themselves. A `stalled` goal asks for none: it no longer holds the win (ADR 0403).
+  **Superseded by ADR 0492 (2026-11-28):** the plans are kind `nowin`, built after the judge
+  from the best plan when it may end the chapter and forfeits a goal, for any win act (the
+  Seize, a strike on the boss, a counter that kills it).
 - **No enemy phase is judged after the Seize.** The game plays none: the chapter is over. The
   judge played one all the same (older than this ADR), so a unit at risk anywhere on the map
   put the win over the cap. A plan that takes the Seize now meets no enemy phase and no

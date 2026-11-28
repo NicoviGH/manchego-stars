@@ -34,7 +34,7 @@ his Vulnerary on every player phase from 5 to 16 and used it on 16. **Now one mo
 on the same tile, read on the HP the plan has left it so far. A unit is swapped in only where
 the plan gains by it as the judge reads it (the act's score plus the deficit it closes),
 the same break-even as above, and the rank decides. Each act is rebuilt through one helper
-(`rebuild`), which the goal, noseize and mend plans now share. The swap costs one judged plan
+(`rebuild`), which the goal, noseize (now `nowin`, ADR 0492) and mend plans now share. The swap costs one judged plan
 in the decisions where it finds a heal: 3 of 134 judged plans on the rerun of Ch7 (`heal7b`), 6 of 162
 on Ch8, 5 of 179 on Ch9.
 
