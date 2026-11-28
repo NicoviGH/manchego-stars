@@ -13,11 +13,21 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-28, late; main is 85ace952 + HANDOFF commits)
+## Next session starts here (2026-11-28, late; main is dbc2da77 + HANDOFF commits)
 
-**Do next: #764's body, "After R6", item 4** (Ch10's Amelia: the talker ends in her reach before
-the strikers are ready, #730). Items 1-3 are merged today (PRs #796, #797, #799) plus Nicolas's
-Elixir rule (PR #798). One PR per item, then one R set (R7) over the batch.
+**Do next: #764's body, "After R6", item 5** (Ch14's Rennac: the door opens before L'Arachel is
+near, #766; first run #658's owed test, one Ch14 replay with the door's flat `W.breach` at 0).
+Items 1-4 are merged (PRs #796, #797, #799, #800) plus Nicolas's Elixir rule (PR #798). One PR
+per item, then one R set (R7) over the batch.
+- **Item 4, PR #800 (ADR 0493):** the win's mirror is one builder (`mirror`, planner.lua), used
+  for a recruit our blows may fell too (`nofell`, run after the mend), and rebuilt with the units
+  its own judged phase shows taking the death (`M.MIRROR_ROUNDS` 3, the win's mirror too). Cause:
+  in all 9 R6 Ch10 deaths no admitted plan kept Amelia; the mend stopped once moving the unit she
+  struck made her strike the next. Replay `n730b` (Ch10 s4002 a1): Talked on turn 10, **won
+  clean, 15 turns, 0 deaths**. `n730a` (mirror before the mend) still lost her on turn 8.
+- **What R7 must check for PR #800:** Ch10's recruit count over all starts, and that `nofell`
+  does not stall Ch13 (Cormag) or Ch14 (Rennac): units held out of a recruit's reach may march
+  slower.
 - **Item 3, PR #799 (ADR 0492):** a `nowin` plan (was `noseize`) for any win act, built after
   the judge. Ch13's turn-4 win came mostly from Aias dying to counters. Replay `w764d`: Cormag
   recruited, won in 11 turns, Marisa died on turn 10 (item 6's shape, untested).
