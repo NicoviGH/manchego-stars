@@ -3110,13 +3110,11 @@ function M.decide(board, sight, style, opts)
     end
     local a = attacks[u]
     if a then return strikeAct(u, a) end
-    -- decide, which judges no plan, heals only when no HP of the item is thrown away (counted
-    -- up to the unit's max HP, as the planner counts it, ADR 0491): the largest heal that fits
+    -- decide, which judges no plan, heals only when no HP of the item is thrown away: the
+    -- largest heal that fits
     local fit
     for _, m in ipairs(ownHeals(ctx, u)) do
-        if u.maxhp - u.hp >= math.min(m.amount, u.maxhp) and (not fit or m.amount > fit.amount) then
-            fit = m
-        end
+        if u.maxhp - u.hp >= m.amount and (not fit or m.amount > fit.amount) then fit = m end
     end
     local healed = fit and mends(ctx, u, gate, { fit })[1] or nil
     return healed or breach(ctx, u, gate, objective)

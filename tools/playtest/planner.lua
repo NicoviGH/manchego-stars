@@ -3279,8 +3279,11 @@ function M.plan(Bot, board, sight, style, opts)
     -- other acts only for a unit at risk, so neither judges the heal of a unit held out of
     -- reach. A heal is swapped in where the plan gains by it as the judge reads it, on the
     -- plan's HP so far: its own score (W.heal for each HP restored, the same for each thrown
-    -- away) and the deficit it closes (W.taken for each HP restored, the judge's `short`). The
-    -- rank decides between the plans.
+    -- away, counted up to the unit's max HP, ADR 0491) and the deficit it closes (W.taken for
+    -- each HP restored, the judge's `short`). The deficit term leans the swap further to the
+    -- bigger heal than the score alone: on a 36-HP unit an Elixir beats a 10-HP Vulnerary in the
+    -- score below 13 HP, in the swap below about 17-18 (careful 18.2, even and bold 17.4). The rank
+    -- decides between the plans.
     if best and Bot.mendsAt then
         local st = rebuild(start, best.acts, function(x, now)
             local u = x.act == "wait" and candOf(x.unitId) and candOf(x.unitId).unit or nil
