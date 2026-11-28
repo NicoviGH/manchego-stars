@@ -3070,8 +3070,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- nothing to choose between. Read after the judge, which alone knows a counter's kill
     -- (`winStruck`). From the best plan, each unit that takes the win, by an act (the Seize, a
     -- strike on a unit whose death is the win: winByDeath) or by its counter, stands out of
-    -- reach of every such unit: holding where its tile is out of reach, else its best act by
-    -- its own score that ends out of reach and is no win act (holding when it has none). Two
+    -- reach of every such unit: its own act when that takes no win and ends out of reach, else
+    -- its best act by its own score that does (holding when it has none). Two
     -- plans: those acts with the best plan's other acts kept where they fit, and those acts
     -- alone, every other unit holding (the other acts can put the plan over the cap by
     -- themselves: Ch8, turn 17, unit 16's attack read 63%). A stalled row asks for none: it no
