@@ -65,7 +65,7 @@ beam's step retry, a job's waits and the goal acts.
   - `test_a_plan_out_of_the_boss_reach_while_a_goal_is_feasible`: two units' counters. Moving
     one of them is what the mend tries, and that alone does not save the goal.
   - The Seize test (ADR 0405) is unchanged apart from the kind's name.
-- **Replay `w764c`** (Ch13 s4003 a1; R6 `r6a13` lost Cormag to a turn-4 boss kill): on turn 4
+- **Replays `w764c`, and `w764d` after the review's fixes, same result** (Ch13 s4003 a1; R6 `r6a13` lost Cormag to a turn-4 boss kill): on turn 4
   two `nowin` plans were judged, and a plan with no win was played (forfeits 0). Eirika Talked
   Cormag on turn 6. Won in 11 turns (R6: 4) with Cormag, so the recruit is no longer missed.
 - **Not clean:** Marisa died on turn 10. Every turn-8 plan read her at 0.00, and every turn-9
