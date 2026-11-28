@@ -92,11 +92,11 @@ replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns)
   untested, so the growth fixes (#640) and a fresh prologue lap wait (Nicolas agreed, 2026-11-28).
 - **Fix order** (cheap bugs first, then by tries spoiled): 1. the game-over set misses a lord who
   arrives after the Sight's build (Ephraim, Ch15; sight.lua:3688). 2. `s.mend` offers only the
-  first heal (an Elixir hides the Vulnerary; Ch21). 3. a decline-the-win plan for any win act,
+  first heal (an Elixir hides the Vulnerary; Ch21; #754). 3. a decline-the-win plan for any win act,
   not only Seize (Ch13's boss kill; planner.lua:2904). 4. Ch10: the talker ends in Amelia's reach
-  before the strikers are ready. 5. Ch14: the door opens before L'Arachel is near (`talkReady`,
-  attempt-1 memory). 6. one-phase admission (ADR 0470; Ch13/15/21). 7. Ch16 thief and corridor
-  blocker, Ch19 fog, Ch21 chests. Then one R set over the batch.
+  before the strikers are ready (#730). 5. Ch14: the door opens before L'Arachel is near (`talkReady`,
+  attempt-1 memory; #766). 6. one-phase admission (ADR 0470; Ch13/15/21; #743). 7. Ch16 thief and corridor
+  blocker, Ch19 fog (#739, on hold), Ch21 chests (#711). Then one R set over the batch.
 
 **2026-11-27: item 2's second half is merged: PR #795 (fdc70bcf, ADR 0488).** Nicolas: #764's fix PRs may merge after review + CI + proof replay.
 - **Root cause (#764 comment 7232559830, instrumented replay `d730c`):** in all 34 Talk plans the death over the cap was Amelia's own (0.75 to 0.98), not Franz's. Once Talked she is a 16 HP blue unit beside the ambush Mages, and no job sent the army to kill them first.
