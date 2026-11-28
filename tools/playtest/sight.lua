@@ -257,11 +257,12 @@
 --                            (Board.terrainHealSkips). The raw amount: AddUnitHp's clamp to max
 --                            HP (Board.addHp) is the caller's. The phases enemyPhase and
 --                            nextPhase play heal every red this way as each begins (healFaction).
---   mend(u)                  an item that heals `u` itself (a Vulnerary): not a staff (IA_STAFF),
---                            GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is short) --
---                            { slot, amount }, the first in the inventory; nil.
+--   mends(u)                 the items that heal `u` itself (a Vulnerary, an Elixir): not a staff
+--                            (IA_STAFF), GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is
+--                            short) -- { { slot, amount } }, one per item kind (M.mends); {} when
+--                            none.
 --   salve(u)                 whether `u` holds such an item at all, whatever its HP (the
---                            planner's wear, ADR 0421): mend() offers none at full HP.
+--                            planner's wear, ADR 0421): mends() offers none at full HP.
 --   obstacles()              every obstacle the Attack command can strike, as
 --                            TryAddTrapsToTargetList (bmtarget.c) lists them from the trap pool:
 --                            a TRAP_OBSTACLE's damaged wall at its tile, or the tile below where
@@ -807,14 +808,16 @@ end
 -- Every heal `u` may use on itself now (CanUnitUseItem), one per item kind, in bag order:
 -- { { slot, amount } }, {} when none; s.mends' read. Each kind, not the first: an Elixir first
 -- in the bag hid the Vulnerary behind it (vanilla Ch21, R6), and the planner prices what each
--- throws away. Two of one kind heal alike, so the first stands for both.
+-- throws away. Two of one kind heal alike, so one stands for both: the one with the fewest uses
+-- left, which a player spends first (it frees its bag slot soonest).
 function M.mends(Board, call, S, u)
-    local out, kinds = {}, {}
+    local out, at = {}, {}
     for _, h in ipairs(M.selfHeals(Board, call, S, u)) do
-        local kind = h.item & 0xFF
-        if not kinds[kind] and call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
-            kinds[kind] = true
-            out[#out + 1] = { slot = h.slot, amount = h.amount }
+        local kind, uses = h.item & 0xFF, h.item >> 8
+        local i = at[kind]
+        if (not i or uses < out[i].uses) and call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
+            if not i then i = #out + 1; at[kind] = i end
+            out[i] = { slot = h.slot, amount = h.amount, uses = uses }
         end
     end
     return out

@@ -22,7 +22,8 @@ never chose between them.
 
 - **`Sight.mends(Board, call, S, u)`** (read by `s.mends`, which replaces `s.mend`): every heal
   `u` may use on itself now (`M.selfHeals`, then the game's `CanUnitUseItem`), one per item
-  kind, in bag order; two of one kind heal alike, so the first stands for both.
+  kind, in bag order. Two of one kind heal alike, so one stands for both: the one with the
+  fewest uses left, which a player spends first (it frees its bag slot soonest).
 - **The bot** offers one "item" act per heal (`mends`; the heal swap's `Bot.mendsAt`). When a
   unit holds more than one kind, each act is keyed by its slot (`slotKey`, as a strike's spare
   is), so the menu and the planner tell them apart; with one kind the key is unchanged.

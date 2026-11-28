@@ -607,7 +607,8 @@ end
 -- test_every_heal_kind_is_offered (#764 After R6 item 2, #754): Sight.mends lists each heal a unit
 -- may use on itself now, one per item kind. Vanilla Ch21 (R6): an Elixir first in the bag hid
 -- the Vulnerary behind it, so the planner was offered only the Elixir, whose 99 HP read as
--- thrown away. Two Vulneraries are one kind; a heal CanUnitUseItem refuses is none.
+-- thrown away. Two Vulneraries are one kind, and the one with fewer uses left stands for both
+-- (slot 2's 1 use, not slot 1's 3); a heal CanUnitUseItem refuses is none.
 do
     local S = { GetUnitItemHealAmount = 1, CanUnitUseItem = 2 }
     local vul, elixir, refused = 0x6C + 2, 0x6F, 0x70
@@ -623,8 +624,8 @@ do
     local got = Sight.mends(B, call, S, u)
     local seen = {}
     for _, h in ipairs(got) do seen[#seen + 1] = h.slot .. ":" .. h.amount end
-    check(table.concat(seen, " "), "0:99 1:10",
-          "mends: the Elixir and the Vulnerary behind it; a second Vulnerary and a refused heal are not")
+    check(table.concat(seen, " "), "0:99 2:10",
+          "mends: the Elixir and the Vulnerary with the fewest uses; a refused heal is none")
 end
 
 -- test_a_barrier_is_no_heal_staff: Sight.healStaves lists the staves a unit heals one ally with.
