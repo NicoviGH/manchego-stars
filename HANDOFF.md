@@ -13,7 +13,27 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-28; main is fdc70bcf + HANDOFF commits)
+## Next session starts here (2026-11-28, end; main is 043cead0 + HANDOFF commits)
+
+**Do next: #764's body, "After R6", item 3** (Nicolas said carry on, 2026-11-28): a
+decline-the-win plan for any win act, not only Seize (Ch13's boss killed before Cormag;
+`noseize`, planner.lua; it shares a cause with Ch15's stall rule, where a die-0 hold is
+inadmissible and a 0.5-1.0 assault is played; #754, #698). Items 1 and 2 are merged today
+(PRs #796, #797) plus Nicolas's Elixir rule (PR #798). One PR per item, then one R set (R7) over
+the batch.
+- **What R7 must check for today's PRs:** Ch21's blue deaths. The heal PRs were proven by unit
+  tests and one replay each (ADR 0430); `x491a` had one death more than `h754a`, read as a
+  sacrifice roll both runs took (0.96-0.98). If Ch21's deaths rise in R7, check the heal pricing
+  (ADR 0490, 0491) first. Not built, on purpose: an Elixir's scarcity (a use price); a separate
+  call for Nicolas.
+- **Ch15 and Ch21 still stall** after items 1-2: Ch15 is item 3's; Ch21's Lyon assault reads game
+  over 0.82-1.0 on every lord-led plan (item 6, one-phase admission).
+- **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
+  --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6's campaigns are
+  `b640e-cs-s*`, not `cs-s*`, which stop at chapter 7). Traces: `$(PT_VANILLA=1
+  tools/playtest/run.sh --simdir)/traces/`. Self-heals have 3 uses, so a used item stays in the
+  bag: read heals from plan keys (`<id>>item@x,y>nil#<slot>`) and HP from `phase` records.
+
 
 **The work is #764, the bot redesign** (Nicolas, 2026-11-24). Read its body, which is the plan.
 R1 #765 done (PR #769); R2 #766's stage job, route loss and Talk-recruit fix merged (PR #773);
