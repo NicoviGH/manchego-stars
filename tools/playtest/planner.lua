@@ -182,9 +182,9 @@ M.PER_UNIT = 4     -- a unit's best acts, by their own score, that the beam trie
                    -- hold and retreat, always: the way out survives the cut)
 M.FINAL = 4        -- complete plans judged against the enemy phase
 M.MEND_ROUNDS = 3  -- the mend's rounds; past the first, only while no plan is under the cap
-M.MIRROR_ROUNDS = 3  -- a mirror's builds; past the first, only while one shows a new taker
                    -- or the best still forfeits a theft ("stolen:<id>", ADR 0475) or our
                    -- counter may fell a recruit in it (ADR 0487)
+M.MIRROR_ROUNDS = 3  -- a mirror's builds; past the first, only while one shows a new taker
 -- the uncertain kills the judge plays both ways (2^n enemy phases), so a protected unit's death
 -- chance is a sum over the ways the phase can go, never read off an average that keeps a
 -- likely kill gone (FR-009). Even an enemy that reaches no one is played both ways: its death

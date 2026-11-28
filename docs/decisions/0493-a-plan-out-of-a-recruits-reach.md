@@ -48,10 +48,19 @@ No weight changes. A Talk is not a take: a recruit Talked over is not felled.
 
 ## Proof
 
-- **Unit test** `test_a_plan_out_of_a_recruits_reach_spares_her` (fails on main: the beam's plan
-  is played, forfeiting her). A and C both march where R strikes. R strikes A, else C, and the
+- **Unit test** `test_a_plan_out_of_a_recruits_reach_spares_her`, run once against main's
+  `planner.lua`: 4 checks fail there (the beam's plan is played, forfeiting her). A and C both march where R strikes. R strikes A, else C, and the
   counter fells her. The mend moves A and stops. The mirror moves A, judges C taking her, moves C
   too, and that plan is played with no forfeit.
+- **Unit test** `test_the_win_mirror_is_built_again_with_the_next_unit_in_reach` (the win's
+  path): the boss strikes L, else M. With `M.MIRROR_ROUNDS = 1` it fails: the first build moves
+  L alone, and only the "those acts alone" plan spares the win, with M holding. The rebuilt
+  mirror keeps M's kill from out of reach.
+- **Cost:** a mirror is built only when the best plan forfeits a goal to the win or a recruit to
+  our blows, and rebuilt only while a build shows a new taker (at most 2 plans a build, 3
+  builds). It adds no work to a turn without such a forfeit, so it is not timed (ADR 0430).
+- **Not checked here:** `nofell` on the other recruit chapters (Ch13's Cormag, Ch14's Rennac,
+  Ch15). R7 reads them over the batch.
 - **Replay `n730b`** (Ch10 s4002 a1; R6 `r6a10`: Amelia killed on turn 7): `nofell` plans judged
   on turns 7 and 8, every unit kept out of her reach, Franz Talked her over on turn 10. **Won
   clean in 15 turns, 0 deaths.** The first version (`n730a`, mirror before the mend) won in 13
