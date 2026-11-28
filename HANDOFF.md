@@ -91,7 +91,7 @@ replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns)
   not only the units on the map, so Ch15's Ephraim (arrives turn 2) is in it.
 - Replay `e764a` (Ch15 s4009, 2 tries): set `[1, 15]` (R6 `[1]`); try 1 not lost on turn 7 (0
   deaths) but both tries stall, which is item 3.
-- **Next: item 2** on #764's body, "After R6": `s.mend` offers only the first heal it finds (#754).
+- **Next: item 2** on #764's body, "After R6": the heal read offers only the first heal a unit holds (#754).
 
 **2026-11-28: R6 done and sized. Next: the R6 fix order below, one PR each.**
 - **R6: 12/34 clean within 3 tries** (R5 11/34): #764 comment 7241958823, tags `r6a<N>`.
