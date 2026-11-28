@@ -577,10 +577,14 @@ local function score(act, st, W, style, odds, likeliest)
         -- in it counts). FE8 refuses one at full HP (CanUnitUseHealItem), so then it is no act.
         -- The HP it would restore past max is thrown away with a use, and costs what a restored
         -- HP earns: it is offered at any HP below max (bot.lua mends), and a use spent for a
-        -- point or two is a use gone (ADR 0408 has the break-even)
+        -- point or two is a use gone (ADR 0408 has the break-even). What it can throw away is
+        -- counted up to the unit's max HP, the most it could ever restore it (ADR 0491): an
+        -- Elixir's 99 on a 36-HP lord is a full heal, so its waste is the HP the lord still
+        -- has, and it beats a Vulnerary once that is less than what the Vulnerary leaves short
         local hp = st.hp[act.unitId] or act.unitHp
         local gain = math.min(act.amount, act.unitMaxHp - hp)
-        v = v + W.heal * (gain - (act.amount - math.max(gain, 0)))
+        local most = math.min(act.amount, act.unitMaxHp)
+        v = v + W.heal * (gain - (most - math.max(gain, 0)))
         fx.hp = hp + gain
         fx.heals = { id = act.unitId, hp = hp + gain }
         fx.blocked = gain <= 0

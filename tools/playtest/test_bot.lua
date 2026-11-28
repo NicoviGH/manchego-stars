@@ -5078,6 +5078,22 @@ do
     check(d and d.act .. ":" .. tostring(d.slot), "item:1", "every heal: decide takes the Vulnerary")
 end
 
+-- test_an_elixir_is_priced_up_to_max_hp (ADR 0491): A has 36 max HP and holds an Elixir (99 HP,
+-- slot 0) and a Vulnerary (10, slot 1). The Elixir's thrown-away HP is counted up to A's max HP
+-- (a full heal), so it is the HP A still has. At 10 HP the Elixir wastes 10 and the Vulnerary
+-- would leave 16 short: the Elixir. At 20 HP the Elixir wastes 20 and the Vulnerary leaves 6
+-- short: the Vulnerary. Counted against its 99, the Elixir wasted 73 at 10 HP and never won.
+do
+    local X = red(0x81, 9, 9)
+    local o = { mend = { [0x01] = { { slot = 0, amount = 99 }, { slot = 1, amount = 10 } } } }
+    for _, c in ipairs({ { 10, 0 }, { 20, 1 } }) do
+        local A = blue(0x01, 0, 0, 0, { hp = c[1], maxhp = 36 })
+        local played = Planner.plan(B, boardOf(A, X), sightOf(o), style("careful"))
+        check(played and played.act .. ":" .. tostring(played.slot), "item:" .. c[2],
+              "elixir: at " .. c[1] .. " of 36 HP, slot " .. c[2])
+    end
+end
+
 -- test_mend_reads_the_games_max_hp: A's maxHP stat is 20 and it has 12 (8 down), but its
 -- weapon adds 5 HP, so GetUnitMaxHp (sight.maxHps) is 25: 13 down, and the 10-HP Vulnerary
 -- is used.
