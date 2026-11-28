@@ -576,7 +576,7 @@ local function score(act, st, W, style, odds, likeliest)
         -- a Vulnerary on the unit itself: what it is short by now in the plan (a heal earlier
         -- in it counts). FE8 refuses one at full HP (CanUnitUseHealItem), so then it is no act.
         -- The HP it would restore past max is thrown away with a use, and costs what a restored
-        -- HP earns: it is offered at any HP below max (bot.lua mend), and a use spent for a
+        -- HP earns: it is offered at any HP below max (bot.lua mends), and a use spent for a
         -- point or two is a use gone (ADR 0408 has the break-even)
         local hp = st.hp[act.unitId] or act.unitHp
         local gain = math.min(act.amount, act.unitMaxHp - hp)
@@ -3269,24 +3269,29 @@ function M.plan(Bot, board, sight, style, opts)
         if best == base then break end   -- no mend outranked the plan it started from
     end
     -- The heal swap (ADR 0408): the best plan with each hurt unit it leaves waiting given its own
-    -- heal (a Vulnerary) on the tile the plan gives it, judged as one more plan, kind "heal".
+    -- heal on the tile the plan gives it (the one of its heals that gains most), judged as one
+    -- more plan, kind "heal".
     -- The beam keeps the acts that score best on their own (a march first) and the mend tries
     -- other acts only for a unit at risk, so neither judges the heal of a unit held out of
     -- reach. A heal is swapped in where the plan gains by it as the judge reads it, on the
     -- plan's HP so far: its own score (W.heal for each HP restored, the same for each thrown
     -- away) and the deficit it closes (W.taken for each HP restored, the judge's `short`). The
     -- rank decides between the plans.
-    if best and Bot.mendAt then
+    if best and Bot.mendsAt then
         local st = rebuild(start, best.acts, function(x, now)
             local u = x.act == "wait" and candOf(x.unitId) and candOf(x.unitId).unit or nil
-            local h = u and Bot.mendAt(ctx, u, x.move) or nil
-            if not h then return nil end
-            h.why = "mend"
-            -- the board and changes the wait it replaces was read on (menusFor)
-            h.map, h.needs = x.map, x.needs
-            annotate(h, u)
-            local gain = math.min(h.amount, h.unitMaxHp - (now.hp[h.unitId] or h.unitHp))
-            return score(h, now, W, style, odds, likeliest) + W.taken * gain > 0 and h or nil
+            -- each of the unit's heals, read the same way; the one that gains most (first on a tie)
+            local pick, most = nil, 0
+            for _, h in ipairs(u and Bot.mendsAt(ctx, u, x.move) or {}) do
+                h.why = "mend"
+                -- the board and changes the wait it replaces was read on (menusFor)
+                h.map, h.needs = x.map, x.needs
+                annotate(h, u)
+                local gain = math.min(h.amount, h.unitMaxHp - (now.hp[h.unitId] or h.unitHp))
+                local gains = score(h, now, W, style, odds, likeliest) + W.taken * gain
+                if gains > most then pick, most = h, gains end
+            end
+            return pick
         end)
         st = complete(st)
         -- no heal fitted (none scored, or each lost its tile): no new plan to judge

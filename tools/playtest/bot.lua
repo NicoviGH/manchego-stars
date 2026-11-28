@@ -2895,11 +2895,11 @@ local function staffHeal(ctx, gate, only)
     return a
 end
 
--- A unit's own heal (sight.mend: a Vulnerary) as the game allows it, at any HP below max
--- (CanUnitUseItem): { slot, amount }, or nil.
-local function ownHeal(ctx, u)
-    if not (ctx.sight.mend and u.maxhp and u.maxhp > u.hp) then return nil end
-    return ctx.sight.mend(u)
+-- A unit's own heals (sight.mends: a Vulnerary, an Elixir) as the game allows them, at any HP
+-- below max (CanUnitUseItem): { { slot, amount } }, one per item kind; {} when none.
+local function ownHeals(ctx, u)
+    if not (ctx.sight.mends and u.maxhp and u.maxhp > u.hp) then return {} end
+    return ctx.sight.mends(u)
 end
 
 -- `acts` of `u`, each told the ally its act's tile asks to move (`vacate`) and what can strike
@@ -2923,23 +2923,29 @@ local function exposed(ctx, u, acts)
     return acts
 end
 
--- That heal's "item" act on `tile`.
-local function healAct(u, m, tile)
+-- That heal's "item" act on `tile`. `keyed`: the unit holds more than one heal kind, so each
+-- act is told apart by its slot (slotKey, the planner's key, as a strike's spare is); with one
+-- the key is as it always was.
+local function healAct(u, m, tile, keyed)
     local a = action(u, tile, "item", nil)
     a.slot, a.gain, a.amount = m.slot, math.min(u.maxhp - u.hp, m.amount), m.amount
+    if keyed then a.slotKey = true end
     return a
 end
 
--- The planner's offer of a unit's own heal (`m`, ownHeal's, when the caller has read it), on
--- the safest tile the gate allows. Offered whenever the game allows it; the planner prices the
--- HP it throws away (ADR 0408). nil when there is none.
-local function mend(ctx, u, gate, m)
-    m = m or ownHeal(ctx, u)
-    if not m then return nil end
+-- The planner's offer of a unit's own heals (`heals`, ownHeals', when the caller has read
+-- them), each on the safest tile the gate allows: one act per heal. Offered whenever the game
+-- allows it; the planner prices the HP each throws away (ADR 0408) and so picks between them.
+-- {} when there is none.
+local function mends(ctx, u, gate, heals)
+    heals = heals or ownHeals(ctx, u)
+    if #heals == 0 then return {} end
     local allowed = gated(ctx, u, waitTiles(ctx, u), gate)
     -- no tile at all only for a re-listing's unit (M.candidates' opts.tiles)
     local tile = safest(ctx, u, #allowed > 0 and allowed or waitTiles(ctx, u))
-    return tile and healAct(u, m, tile) or nil
+    local out = {}
+    for _, m in ipairs(tile and heals or {}) do out[#out + 1] = healAct(u, m, tile, #heals > 1) end
+    return out
 end
 
 -- One act `a` of `u` the planner builds itself (the heal swap's, the bait's), told its tile's
@@ -2982,10 +2988,14 @@ function M.sparingTwin(ctx, u, a)
     return offeredAt(ctx, u, twin)
 end
 
--- The planner's heal swap: unit `u`'s own heal on `tile` (ctx: M.candidates' second value).
-function M.mendAt(ctx, u, tile)
-    local m = ownHeal(ctx, u)
-    return m and offeredAt(ctx, u, healAct(u, m, tile)) or nil
+-- The planner's heal swap: unit `u`'s own heals on `tile`, one act each, {} when none (ctx:
+-- M.candidates' second value).
+function M.mendsAt(ctx, u, tile)
+    local out, heals = {}, ownHeals(ctx, u)
+    for _, m in ipairs(heals) do
+        out[#out + 1] = offeredAt(ctx, u, healAct(u, m, tile, #heals > 1))
+    end
+    return out
 end
 
 -- The planner's bait (#641): `u`'s wait on `tile` holding the weapon in bag slot `slot` (the
@@ -3100,9 +3110,13 @@ function M.decide(board, sight, style, opts)
     end
     local a = attacks[u]
     if a then return strikeAct(u, a) end
-    -- decide, which judges no plan, heals only when no HP of the item is thrown away
-    local m = ownHeal(ctx, u)
-    local healed = m and u.maxhp - u.hp >= m.amount and mend(ctx, u, gate, m) or nil
+    -- decide, which judges no plan, heals only when no HP of the item is thrown away: the
+    -- largest heal that fits
+    local fit
+    for _, m in ipairs(ownHeals(ctx, u)) do
+        if u.maxhp - u.hp >= m.amount and (not fit or m.amount > fit.amount) then fit = m end
+    end
+    local healed = fit and mends(ctx, u, gate, { fit })[1] or nil
     return healed or breach(ctx, u, gate, objective)
         or action(u, march(ctx, u, gate, objective), "wait")
 end
@@ -4058,6 +4072,7 @@ local function proposeOne(ctx, u)
             .. (a.obstacle and (a.obstacle.x .. "," .. a.obstacle.y) or "")
             .. (a.dropAt and ("/" .. a.dropAt.x .. "," .. a.dropAt.y) or "")
             .. (a.canto and ("~" .. a.canto.x .. "," .. a.canto.y) or "")
+            .. (a.slotKey and ("#" .. tostring(a.slot)) or "")
         if seen[k] then return end
         seen[k] = true
         a.why = why
@@ -4180,7 +4195,7 @@ local function proposeOne(ctx, u)
             end
         end
     end
-    add(mend(ctx, u, open), "mend")
+    for _, a in ipairs(mends(ctx, u, open)) do add(a, "mend") end
     -- a village or chest the game lets `u` use, from the tile itself (whether it is worth
     -- the trip is the planner's: its worth against the unit's risk there, goals.lua)
     if ctx.sight.explorable then

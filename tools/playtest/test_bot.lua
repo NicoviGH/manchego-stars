@@ -477,7 +477,13 @@ local function sightOf(o)
     end
     if o.staves then s.staves = function(u) return o.staves[u.id] or {} end end
     if o.heals then s.heals = function(u, x, y) return (o.heals[u.id] or {})[x .. "," .. y] or {} end end
-    if o.mend then s.mend = function(u) return o.mend[u.id] end end
+    -- o.mend[id]: one heal { slot, amount }, or a list of them (sight.mends' shape)
+    if o.mend then
+        s.mends = function(u)
+            local m = o.mend[u.id]
+            return not m and {} or m[1] and m or { m }
+        end
+    end
     -- who holds a heal of its own, whatever its HP (sight.salve); a fixture that names none
     -- has no read, and the planner reads no wear
     if o.salve then s.salve = function(u) return o.salve[u.id] == true end end
@@ -5047,6 +5053,31 @@ do
     check(B.decide(boardOf(A), sightOf(o), style("careful")).act, "wait", "mend: not for 5 HP")
 end
 
+-- test_every_heal_is_offered (#764 After R6 item 2, #754): A is 15 down holding an Elixir (99 HP,
+-- slot 0) and then a Vulnerary (10 HP, slot 1). Vanilla Ch21 (R6): only the first heal was
+-- offered, the Elixir, whose 84 HP thrown away priced it below nothing, so A never healed. Each
+-- heal is offered; the planner takes the Vulnerary, and decide, which keeps to a heal's whole
+-- amount, the Vulnerary too.
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 25, maxhp = 40 })
+    local X = red(0x81, 9, 9)
+    local o = { mend = { [0x01] = { { slot = 0, amount = 99 }, { slot = 1, amount = 10 } } } }
+    local cands = B.candidates(boardOf(A, X), sightOf(o), style("careful"))
+    local slots = {}
+    for _, c in ipairs(cands) do
+        for _, a in ipairs(c.acts) do
+            if a.act == "item" then slots[#slots + 1] = a.slot end
+        end
+    end
+    table.sort(slots)
+    check(table.concat(slots, ","), "0,1", "every heal: the Elixir and the Vulnerary are offered")
+    local played = Planner.plan(B, boardOf(A, X), sightOf(o), style("careful"))
+    check(played and played.act .. ":" .. tostring(played.slot), "item:1",
+          "every heal: the plan heals A with the Vulnerary")
+    local d = B.decide(boardOf(A, X), sightOf(o), style("careful"))
+    check(d and d.act .. ":" .. tostring(d.slot), "item:1", "every heal: decide takes the Vulnerary")
+end
+
 -- test_mend_reads_the_games_max_hp: A's maxHP stat is 20 and it has 12 (8 down), but its
 -- weapon adds 5 HP, so GetUnitMaxHp (sight.maxHps) is 25: 13 down, and the 10-HP Vulnerary
 -- is used.
@@ -5717,7 +5748,7 @@ do
 end
 
 -- test_the_swapped_heal_names_the_ally_on_its_tile (ADR 0408, 0422): the heal swap asks
--- Bot.mendAt for A's Vulnerary on (1,0), where K, yet to act, stands. The act names K to vacate,
+-- Bot.mendsAt for A's Vulnerary on (1,0), where K, yet to act, stands. The act names K to vacate,
 -- as every offered act on an ally's tile does, so the planner holds it until K has moved; without
 -- it the swap healed A on K's tile first and the harness could not end the move there (vanilla
 -- E_19, 2026-11-16).
@@ -5730,7 +5761,7 @@ do
         mend = { [0x01] = { slot = 1, amount = 10 } },
     }
     local _, ctx = B.candidates(boardOf(A, K, X), sightOf(o), style("careful"))
-    local h = B.mendAt(ctx, A, { x = 1, y = 0 })
+    local h = B.mendsAt(ctx, A, { x = 1, y = 0 })[1]
     check(h and h.act, "item", "swapped heal: A's Vulnerary")
     check(h and h.vacate, K.id, "swapped heal: K, on its tile, is named to vacate")
     check(h and type(h.exposure), "table", "swapped heal: its exposure is read")

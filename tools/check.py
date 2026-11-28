@@ -92,6 +92,9 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0490 (#754): a unit's own heals are read one per item kind (sight.mends,
+    # Bot.mendsAt, ownHeals), not the first in the bag
+    r'\bsight\.mend\b', r'\bs\.mend\b', r'\bmendAt\b', r'\bownHeal\b',
     # retired by ADR 0475 (#730): Goals.forfeited reads `owed` (every owed recruit whose death is
     # not the win), not the loose recruits alone
     r'\bcloses\.loose\b',

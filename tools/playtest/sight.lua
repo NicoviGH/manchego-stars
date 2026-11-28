@@ -257,11 +257,12 @@
 --                            (Board.terrainHealSkips). The raw amount: AddUnitHp's clamp to max
 --                            HP (Board.addHp) is the caller's. The phases enemyPhase and
 --                            nextPhase play heal every red this way as each begins (healFaction).
---   mend(u)                  an item that heals `u` itself (a Vulnerary): not a staff (IA_STAFF),
---                            GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is short) --
---                            { slot, amount }, the first in the inventory; nil.
+--   mends(u)                 the items that heal `u` itself (a Vulnerary, an Elixir): not a staff
+--                            (IA_STAFF), GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is
+--                            short) -- { { slot, amount, uses } }, one per item kind, the one
+--                            with the fewest uses left (M.mends); {} when none.
 --   salve(u)                 whether `u` holds such an item at all, whatever its HP (the
---                            planner's wear, ADR 0421): mend() offers none at full HP.
+--                            planner's wear, ADR 0421): mends() offers none at full HP.
 --   obstacles()              every obstacle the Attack command can strike, as
 --                            TryAddTrapsToTargetList (bmtarget.c) lists them from the trap pool:
 --                            a TRAP_OBSTACLE's damaged wall at its tile, or the tile below where
@@ -792,13 +793,31 @@ end
 -- { slot, item, amount }. A heal that is no staff (Board.staffRange, IA_STAFF): asking
 -- CanUnitUseStaff instead would let through a staff its holder cannot use (no rank, asleep,
 -- silenced: bmitem.c CanUnitUseStaff), which heals others, never its holder. `call` is a
--- sandbox's, `Board` the bound reader; s.mend and s.salve's one owner.
+-- sandbox's, `Board` the bound reader; s.mends and s.salve's one owner.
 function M.selfHeals(Board, call, S, u)
     local out = {}
     for i, it in ipairs(u.items) do
         local amount = call(S.GetUnitItemHealAmount, { u.addr, itemOf(it) })
         if amount > 0 and Board.staffRange(itemOf(it)) == nil then
             out[#out + 1] = { slot = i - 1, item = itemOf(it), amount = amount }
+        end
+    end
+    return out
+end
+
+-- Every heal `u` may use on itself now (CanUnitUseItem), one per item kind, in bag order:
+-- { { slot, amount, uses } }, {} when none; s.mends' read. Each kind, not the first: an Elixir first
+-- in the bag hid the Vulnerary behind it (vanilla Ch21, R6), and the planner prices what each
+-- throws away. Two of one kind heal alike, so one stands for both: the one with the fewest uses
+-- left, which a player spends first (it frees its bag slot soonest).
+function M.mends(Board, call, S, u)
+    local out, at = {}, {}
+    for _, h in ipairs(M.selfHeals(Board, call, S, u)) do
+        local kind, uses = h.item & 0xFF, h.item >> 8
+        local i = at[kind]
+        if (not i or uses < out[i].uses) and call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
+            if not i then i = #out + 1; at[kind] = i end
+            out[i] = { slot = h.slot, amount = h.amount, uses = uses }
         end
     end
     return out
@@ -5625,18 +5644,13 @@ function M.new(outer)
         return own[k]
     end
 
-    function s.mend(u)
+    function s.mends(u)
         return mine("mend", u, function() return sandbox(function(call)
-            for _, h in ipairs(M.selfHeals(api.Board, call, S, u)) do
-                if call(S.CanUnitUseItem, { u.addr, h.item }) ~= 0 then
-                    return { slot = h.slot, amount = h.amount }
-                end
-            end
-            return nil
+            return M.mends(api.Board, call, S, u)
         end) end)
     end
 
-    -- Whether `u` holds a heal for itself at all, whatever its HP now: the item s.mend offers
+    -- Whether `u` holds a heal for itself at all, whatever its HP now: the items s.mends offers
     -- once it is hurt (CanUnitUseItem refuses one at full HP). One read for every HP.
     function s.salve(u)
         return mine("salve", u, function() return sandbox(function(call)

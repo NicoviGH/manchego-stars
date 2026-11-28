@@ -604,6 +604,30 @@ do
     check(#Sight.selfHeals(B, call, S, u), 0, "selfHeals: a staff alone heals its holder never")
 end
 
+-- test_every_heal_kind_is_offered (#764 After R6 item 2, #754): Sight.mends lists each heal a unit
+-- may use on itself now, one per item kind. Vanilla Ch21 (R6): an Elixir first in the bag hid
+-- the Vulnerary behind it, so the planner was offered only the Elixir, whose 99 HP read as
+-- thrown away. Two Vulneraries are one kind, and the one with fewer uses left stands for both
+-- (slot 2's 1 use, not slot 1's 3); a heal CanUnitUseItem refuses is none.
+do
+    local S = { GetUnitItemHealAmount = 1, CanUnitUseItem = 2 }
+    local vul, elixir, refused = 0x6C + 2, 0x6F, 0x70
+    local amount = { [vul] = 10, [elixir] = 99, [refused] = 10 }
+    local B = { staffRange = function() return nil end }
+    local function call(fn, args)
+        if fn == S.GetUnitItemHealAmount then return amount[args[2] & 0xFF] or 0 end
+        if fn == S.CanUnitUseItem then return (args[2] & 0xFF) == refused and 0 or 1 end
+        error("mends: asked " .. tostring(fn))
+    end
+    local u = { addr = 0x200, items = { { id = elixir, uses = 1 }, { id = vul, uses = 3 },
+                                        { id = vul, uses = 1 }, { id = refused, uses = 2 } } }
+    local got = Sight.mends(B, call, S, u)
+    local seen = {}
+    for _, h in ipairs(got) do seen[#seen + 1] = h.slot .. ":" .. h.amount end
+    check(table.concat(seen, " "), "0:99 2:10",
+          "mends: the Elixir and the Vulnerary with the fewest uses; a refused heal is none")
+end
+
 -- test_a_barrier_is_no_heal_staff: Sight.healStaves lists the staves a unit heals one ally with.
 -- GetUnitItemHealAmount adds its holder's power for any staff (bmitem.c), so a Barrier read 5
 -- here and was offered as a heal; the game then opened its own target selection and the run
