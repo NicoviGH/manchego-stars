@@ -666,6 +666,15 @@ local function keysOf(st)
     for _, x in ipairs(st.acts) do out[#out + 1] = key(x) end
     return out
 end
+-- a plan's identity as one string: the dedupe's and the rank's stable key
+local function planKey(st) return table.concat(keysOf(st), " ") end
+
+-- whether act `x` comes before `y` by its own score, its key breaking a tie: the one order the
+-- beam's step retry, a job's waits, the goal acts and the win's mirror (ADR 0492) pick acts by
+local function betterOwn(x, y)
+    if (x.own or 0) ~= (y.own or 0) then return (x.own or 0) > (y.own or 0) end
+    return key(x) < key(y)
+end
 
 -- key(act)'s inverse: the act's identity { unitId, act, move, targetId | obstacle, dropAt, canto,
 -- slot (a spare's: slotKey), terrain (a chest Take's) } read back, for a forced replay's act no
@@ -1691,10 +1700,7 @@ function M.plan(Bot, board, sight, style, opts)
                 order[#order + 1] = b
             end
         end
-        table.sort(order, function(x, y)
-            if (x.own or 0) ~= (y.own or 0) then return (x.own or 0) > (y.own or 0) end
-            return key(x) < key(y)
-        end)
+        table.sort(order, betterOwn)
         for _, b in ipairs(order) do
             local n = extendFn(st, b, a.vacate, true)   -- one step deep
             if n then return n end
@@ -2003,8 +2009,7 @@ function M.plan(Bot, board, sight, style, opts)
             end
             table.sort(ranked, function(x, y)
                 if math.abs(x.g - y.g) > M.DUST then return x.g > y.g end
-                if (x.a.own or 0) ~= (y.a.own or 0) then return (x.a.own or 0) > (y.a.own or 0) end
-                return key(x.a) < key(y.a)
+                return betterOwn(x.a, y.a)
             end)
             if #ranked > 0 then waiting[#waiting + 1] = { uid = c.unit.id, ranked = ranked } end
         end
@@ -2022,7 +2027,7 @@ function M.plan(Bot, board, sight, style, opts)
         until not placed or #waiting == 0
         if not moved then return nil end
         st = complete(st)
-        if have[table.concat(keysOf(st), " ")] then return nil end
+        if have[planKey(st)] then return nil end
         return st
     end
 
@@ -2803,15 +2808,21 @@ function M.plan(Bot, board, sight, style, opts)
     local a, bait = assault()
     if a then finals[#finals + 1] = { st = a, kind = "assault" } end
     local have = {}
-    for _, f in ipairs(finals) do have[table.concat(keysOf(f.st), " ")] = true end
-    -- one more plan for the rank to judge: `st` completed (every unit it leaves holding), as
-    -- `kind`, unless a plan with the same acts is there already or no unit took an act
-    local function offer(st, kind)
+    for _, f in ipairs(finals) do have[planKey(f.st)] = true end
+    -- `st` completed (every unit it leaves holding) and marked had, or nil when a plan with the
+    -- same acts is had already or no unit took an act: offer()'s step, and the win's mirror's
+    -- (ADR 0492), which judges its plans at once
+    local function fresh(st)
         st = complete(st)
-        local k = table.concat(keysOf(st), " ")
-        if st == start or have[k] then return end
+        local k = planKey(st)
+        if st == start or have[k] then return nil end
         have[k] = true
-        finals[#finals + 1] = { st = st, kind = kind }
+        return st
+    end
+    -- one more plan for the rank to judge: `st` as `kind`, when fresh
+    local function offer(st, kind)
+        st = fresh(st)
+        if st then finals[#finals + 1] = { st = st, kind = kind } end
     end
     if bait then offer(bait, "bait") end
     local adv = advance(have)
@@ -2872,8 +2883,7 @@ function M.plan(Bot, board, sight, style, opts)
                 if id and open[id] and not held[id] then
                     local b = bestFor[id]
                     if not b then ids[#ids + 1] = id end
-                    if not b or (x.own or 0) > (b.a.own or 0)
-                            or ((x.own or 0) == (b.a.own or 0) and key(x) < key(b.a)) then
+                    if not b or betterOwn(x, b.a) then
                         bestFor[id] = { a = x, uid = c.unit.id }
                     end
                 end
@@ -3072,6 +3082,10 @@ function M.plan(Bot, board, sight, style, opts)
         local base = feasible and best and material(best.rank.complete)
             and best.rank.forfeits > 0 and best
         if base then
+            -- the units whose death is the win, read on the best plan: the boss; on a Rout every
+            -- red that plan kills. Their reach counts though the best plan kills them: the
+            -- mirror leaves those strikes out, so they stand in its enemy phase. On a Rout that
+            -- is wider than the one last kill, and safe: no strike the mirror keeps ends it
             local ends, reaches = {}, {}
             for _, id in ipairs(sortedKeys(byId)) do
                 if winByDeath(base, id) then
@@ -3095,32 +3109,32 @@ function M.plan(Bot, board, sight, style, opts)
             end
             local menuOf = {}
             for _, m in ipairs(menusFor(base)) do menuOf[m.unit.id] = m.acts end
-            local away = {}
+            local function away(x)
+                local at = endTile(x)
+                return not winAct(x) and not inReach(at.x, at.y)
+            end
+            local mine = {}
+            for _, x in ipairs(base.acts) do mine[x.unitId] = x end
+            -- each mover's act: its own in the plan when that takes no win and ends out of
+            -- reach; else its best act by its own score that does (the same strike from a tile
+            -- out of reach, or its hold or retreat, which every menu keeps); else holding
+            local acts = {}
             for _, id in ipairs(sortedKeys(movers)) do
-                local u, pick = byId[id], nil
-                if u and inReach(u.x, u.y) then
+                local pick = mine[id] and away(mine[id]) and mine[id] or nil
+                if not pick then
                     for _, x in ipairs(menuOf[id] or {}) do
-                        local at = endTile(x)
-                        if not winAct(x) and not inReach(at.x, at.y)
-                                and (not pick or (x.own or 0) > (pick.own or 0)
-                                     or ((x.own or 0) == (pick.own or 0) and key(x) < key(pick))) then
-                            pick = x
-                        end
+                        if away(x) and (not pick or betterOwn(x, pick)) then pick = x end
                     end
                 end
-                if pick then away[#away + 1] = pick end
+                if pick then acts[#acts + 1] = pick end
             end
             local function leaveMovers(x)
                 if movers[x.unitId] then return false end
             end
-            local moved = rebuild(start, away)
+            local moved = rebuild(start, acts)
             for _, st in ipairs({ rebuild(moved, base.acts, leaveMovers), moved }) do
-                st = complete(st)
-                local k = table.concat(keysOf(st), " ")
-                if st ~= start and not have[k] then
-                    have[k] = true
-                    consider(st, "nowin")
-                end
+                st = fresh(st)
+                if st then consider(st, "nowin") end
             end
             pick()
         end
@@ -3359,7 +3373,7 @@ function M.plan(Bot, board, sight, style, opts)
         end)
         st = complete(st)
         -- no heal fitted (none scored, or each lost its tile): no new plan to judge
-        if table.concat(keysOf(st), " ") ~= table.concat(keysOf(best), " ") then
+        if planKey(st) ~= planKey(best) then
             consider(st, "heal")
             pick()
         end
@@ -3382,14 +3396,14 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
         if swapped > 1 then swaps[#swaps + 1] = all end
-        local was = table.concat(keysOf(best), " ")
+        local was = planKey(best)
         for _, sw in ipairs(swaps) do
             local i = 0
             local st = complete(rebuild(start, best.acts, function()
                 i = i + 1
                 return sw[i]
             end))
-            if table.concat(keysOf(st), " ") ~= was then consider(st, "spare") end
+            if planKey(st) ~= was then consider(st, "spare") end
         end
         if #swaps > 0 then pick() end
     end

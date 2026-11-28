@@ -32,16 +32,21 @@ After the first judge pass, while a ledger goal is `feasible` and the plan the r
 
 - **The win's units.** Every unit that takes the win by an act (the Seize, or a strike on a unit
   whose death is the win: `winByDeath`), or by its counter (`winStruck`).
-- **Out of reach.** Each one holds where its tile is out of reach of every unit whose death is the
-  win (`sight.threat`). Otherwise it takes its best act by its own score that ends out of that
-  reach and is no win act. With no such act, it holds.
+- **Out of reach** of every unit whose death is the win (`sight.threat`). Each one keeps its own
+  act in the plan when that takes no win and ends out of reach. Otherwise it takes its best act
+  by its own score that does (the same strike from a tile out of reach, or its hold or retreat,
+  which every menu keeps). With no such act, it holds. On a Rout the units whose death is the win
+  are every red the best plan kills, so the reach read is wider than the one last kill: safe, as
+  no strike the mirror keeps ends the chapter.
 - **Two plans** (kind `nowin`, was `noseize`): those acts with the best plan's other acts kept
   where they fit, and those acts alone, every other unit holding. They are judged, and the rank
   picks (forfeits first). A stalled row asks for none (ADR 0403).
 
-On a Seize map no unit's death is the win, so the Seize's taker holds, as ADR 0405 had it. The
-plans now come from the judged best rather than the beam's first, and only when that best
-forfeits. No weight changes.
+On a Seize map no unit's death is the win, so the Seize's taker takes its best other act. The
+plans now come from the judged best rather than the beam's first, and only when that best wins
+and forfeits: when it does not win, there is no win to decline. No weight changes. The order an
+act is picked by (own score, its key breaking a tie) is one helper, `betterOwn`, shared with the
+beam's step retry, a job's waits and the goal acts.
 
 ## Not changed here
 

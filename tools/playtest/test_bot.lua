@@ -9775,10 +9775,11 @@ end
 -- (vanilla Ch13, w764a turn 4: the beam's plans killed Fighters and read the win at 0.90 by the
 -- counters of the units left in Aias's reach). The mend moves one unit a round, from a plan the
 -- rank puts first, so moving L alone (still a win) is no better and it stops. A plan with both
--- out of Z's reach is judged too, and played: no forfeit.
+-- out of Z's reach is judged too, and played: no forfeit. M, a bow's reach, kills S from (6,2)
+-- as well: the mirror keeps that kill, from out of Z's reach.
 do
     local L = blue(0x01, 0, 4, 2)
-    local M = blue(0x03, 2, 6, 2)
+    local M = blue(0x03, 2, 6, 2, { minRange = 1, maxRange = 2 })
     local T = blue(0x02, 1, 0, 9, { minRange = false })
     local Z = red(0x81, 4, 5, { hp = 8, isBoss = true })
     local R = red(0x82, 5, 3, { hp = 5, minRange = false })
@@ -9786,7 +9787,8 @@ do
     local sure = fc { hit = 100, dmg = 10, hits = 1, killsTarget = true }
     local o = {
         objective = { kind = "boss" },
-        fc = { [0x01] = { [0x82] = { ["4,3"] = sure } }, [0x03] = { [0x83] = { ["6,3"] = sure } } },
+        fc = { [0x01] = { [0x82] = { ["4,3"] = sure } },
+               [0x03] = { [0x83] = { ["6,3"] = sure, ["6,2"] = sure } } },
         reach = { [0x01] = tiles({ 4, 1 }, { 4, 2 }, { 4, 3 }),
                   [0x03] = tiles({ 6, 1 }, { 6, 2 }, { 6, 3 }),
                   [0x02] = tiles({ 0, 9 }, { 5, 9 }),
@@ -9794,13 +9796,15 @@ do
         explorable = { { x = 10, y = 9, kind = "chest" } },
         canExplore = { [0x02] = { ["10,9"] = "chest" } },
         enemyPhase = function(plan)
+            local out = {}
             for _, b in ipairs(plan.blues) do
                 if (b.unit.id == 0x01 and b.y >= 2) or (b.unit.id == 0x03 and b.y >= 3) then
-                    return { { enemy = 0x81, target = b.unit.id, takenHit = 0, takenDmg = 0,
-                               takenHits = 1, takenCrit = 0, targetHp = 20, felled = 1 } }
+                    out[#out + 1] = { enemy = 0x81, target = b.unit.id, takenHit = 0,
+                                      takenDmg = 0, takenHits = 1, takenCrit = 0, targetHp = 20,
+                                      felled = 0.5 }
                 end
             end
-            return {}
+            return out
         end,
     }
     local beam = Planner.BEAM
@@ -9812,14 +9816,14 @@ do
         kinds[#kinds + 1] = c.kind .. ":" .. c.rank.forfeits .. ":" .. c.rank.complete
     end
     kinds = table.concat(kinds, " ")
-    check(kinds:find("beam:1:1", 1, true) ~= nil, true,
+    check(kinds:find("beam:1:", 1, true) ~= nil, true,
           "out of reach: the beam's plan ends the chapter by a counter")
     check(kinds:find("nowin:0:0", 1, true) ~= nil, true, "out of reach: a plan without it is judged")
     local where = {}
-    for _, x in ipairs(plan and plan.acts or {}) do where[x.unitId] = at(x) end
+    for _, x in ipairs(plan and plan.acts or {}) do where[x.unitId] = at(x) .. ":" .. x.act end
     check(plan and plan.kind, "nowin", "out of reach: and played")
-    check(tostring(where[0x01]) .. " " .. tostring(where[0x03]), "4,1 6,2",
-          "out of reach: L and M stand out of Z's reach")
+    check(tostring(where[0x01]) .. " " .. tostring(where[0x03]), "4,1:wait 6,2:attack",
+          "out of reach: L and M stand out of Z's reach, M's kill made from out of it")
 end
 
 -- test_the_plan_names_how_near_each_goal_is (#510 fwd1 item C, the progress record's near half):
