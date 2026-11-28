@@ -90,6 +90,10 @@ replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns)
 - Each self-heal kind a unit holds is offered (`Sight.mends`), not the first in the bag; the
   planner's price picks. Replay `h754a` (Ch21 s4005 a1): the unit whose Elixir hid its Vulnerary
   heals three times (R6: never); 1 death vs 2; still stuck on the Lyon assault (item 6).
+- **PR #798 merged (ADR 0491, Nicolas's rule):** a heal's thrown-away HP is counted up to the
+  unit's max HP, so an Elixir beats a Vulnerary once its overheal is less than what the
+  Vulnerary leaves short (36-HP unit: below 13 HP). Replay `x491a`: Elixir used on turn 4; still
+  stuck; one more death, a turn-8 sacrifice both runs made (0.96-0.98 read), lost on the roll.
 - **Next: item 3** on #764's body, "After R6": a decline-the-win plan for any win act (#754).
 
 **2026-11-28: R6 fix order item 1 is merged: PR #796 (34be69fd, ADR 0489).**
