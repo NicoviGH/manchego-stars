@@ -86,7 +86,14 @@ A job behind a shut door read loss 0, because its field never reached the unit. 
 read along the march's own chain (`chainTo`/`breachFor` take a start). It does not save (2,18):
 replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns), chest still missed.
 
-**2026-11-28 (latest): R6 done and sized. Next: the R6 fix order below, one PR each.**
+**2026-11-28 (latest): R6 fix order item 1 is merged: PR #796 (34be69fd, ADR 0489). Next: item 2.**
+- The game-over set and the boss are read over every row of `gDefeatTalkList` (`Sight.endings`),
+  not only the units on the map, so Ch15's Ephraim (arrives turn 2) is in it.
+- Replay `e764a` (Ch15 s4009, 2 tries): set `[1, 15]` (R6 `[1]`); try 1 not lost on turn 7 (0
+  deaths) but both tries stall, which is item 3.
+- **Next: item 2** on #764's body, "After R6": `s.mend` offers only the first heal it finds (#754).
+
+**2026-11-28: R6 done and sized. Next: the R6 fix order below, one PR each.**
 - **R6: 12/34 clean within 3 tries** (R5 11/34): #764 comment 7241958823, tags `r6a<N>`.
 - **Sizing: #764 comment 7242561523.** Of 120 blue deaths, 11 are strength, 90 planning and 19
   untested, so the growth fixes (#640) and a fresh prologue lap wait (Nicolas agreed, 2026-11-28).
