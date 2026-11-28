@@ -166,7 +166,8 @@
 --                            a Misc DefeatBoss event beside another goal), the charId whose death
 --                            quote raises EVFLAG_DEFEAT_BOSS (GetDefeatTalkEntry), read at the start;
 --                            gameOver = the charIds, on any side, whose death sets
---                            EVFLAG_GAMEOVER (SetPidDefeatedFlag: a lord's), read at the start.
+--                            EVFLAG_GAMEOVER (SetPidDefeatedFlag: a lord's), read at the start,
+--                            a unit that arrives later too (M.endings).
 --   march(unit, goal)       dist[y][x] = the movement cost from `goal` to (x, y), FE8's
 --                            GenerateExtendedMovementMap with `unit`'s own costs (its march
 --                            distance); nil = unreached.
@@ -2168,6 +2169,61 @@ function M.turnScripts(api, call, info, turn, phase)
     return availableScripts(api, call, info, CHAPTER_TURNS)
 end
 
+-- Inside a sandbox: how the chapter can end by a death, as the game's own death step says.
+-- { gameOver = the charIds, on any side (an escort's too), whose death ends the game,
+--   boss = the red charId whose death wins the chapter, or nil }.
+-- Each candidate's GetDefeatTalkEntry row (the game's filter: route, chapter, flag not yet set)
+-- gives the flag its death sets; SetPidDefeatedFlag sets it -- but never EVFLAG_GAMEOVER for the
+-- chapter's protected unit on a non-story map -- and that flag is what RunWaitEvents ends the
+-- game on. Each flag is cleared after (ClearFlag) before the next is read: GetDefeatTalkEntry
+-- skips a row whose flag is set.
+-- The candidates are the units on the map, then every other pid in gDefeatTalkList: a unit that
+-- arrives mid-map has no slot yet when the Sight is built (vanilla Ch15's Ephraim arrives on
+-- turn 2, and his row, any chapter, sets EVFLAG_GAMEOVER).
+-- The boss: the red unit whose death raises EVFLAG_DEFEAT_BOSS (its row's flag) -- how the game
+-- itself ends the chapter, not CA_BOSS, which a boss on a cloned generic row (Manchego Stars
+-- ch03's grell) does not carry. A unit on the map is taken before one that arrives; one not on
+-- the map yet is taken as red (only a boss's row raises that flag). On a Defeat Boss goal that
+-- flag is the win. On any other goal it is the win only when the flag makes the Misc list offer a
+-- new WIN event (M.winEvent: vanilla Ch13's `DefeatBoss(scr)` = AFEV(EVFLAG_WIN, scr,
+-- EVFLAG_DEFEAT_BOSS), Main_Code_Helpers.h): a Seize map's boss has the same row (Ch3's Bazba)
+-- and ends nothing, and Ch1's Misc list offers a TMP flag's event, not a WIN (#721).
+-- struct DefeatTalkEnt; ROWS_MAX bounds the walk so a table with no end row fails loudly (vanilla
+-- has 80 rows)
+local DEFEAT_TALK_SIZE, DEFEAT_TALK_END, DEFEAT_TALK_ROWS_MAX, PID_MAX = 0x0C, 0xFFFF, 1024, 0xFF
+function M.endings(api, call, info, goal)
+    local mem, S = api.mem, api.SYM
+    local out, boss, asked = {}, nil, {}
+    local before   -- the Misc list's scripts with no death flag set, read at the first candidate
+    local function ask(charId, red)
+        asked[charId] = true
+        local ent = call(S.GetDefeatTalkEntry, { charId })
+        if ent == 0 then return end
+        local flag = mem.u16(ent + M.DEFEAT_TALK_FLAG)
+        local candidate = not boss and red and flag == M.EVFLAG_DEFEAT_BOSS
+        if candidate and goal.kind ~= "boss" then
+            before = before or availableScripts(api, call, info, CHAPTER_MISC)
+        end
+        call(S.SetPidDefeatedFlag, { charId, flag })
+        if call(S.CheckFlag, { M.EVFLAG_GAMEOVER }) & 0xFF ~= 0 then out[#out + 1] = charId end
+        if candidate and (goal.kind == "boss"
+                or M.winEvent(before, availableScripts(api, call, info, CHAPTER_MISC))) then
+            boss = charId
+        end
+        call(S.ClearFlag, { flag })
+    end
+    for _, u in ipairs(api.board().units) do
+        if u.onField then ask(u.charId, u.faction == "red") end
+    end
+    for row = 0, DEFEAT_TALK_ROWS_MAX do
+        local pid = mem.u16(S.gDefeatTalkList + row * DEFEAT_TALK_SIZE)
+        if pid == DEFEAT_TALK_END then break end
+        assert(row < DEFEAT_TALK_ROWS_MAX, "sight: gDefeatTalkList has no end row")
+        if not asked[pid] and pid <= PID_MAX then ask(pid, true) end
+    end
+    return { gameOver = out, boss = boss }
+end
+
 -- ChangeUnitAi (eventscr3.c:33-58), inside a sandbox: `e`'s AI scripts switched, as an event's
 -- CHAI does. A hidden or dead unit is left; an ai1 of AI_A_INVALID (0x15, the enumerator after
 -- AI_A_14, cp_common.h:110) or an ai2 of AI_B_INVALID (0x13, after AI_B_12, :135) leaves that
@@ -3667,49 +3723,7 @@ function M.new(outer)
         return g
     end)
     s.objective = { kind = goal.kind, tile = goal.tile }
-    -- Inside a sandbox: the flag unit `charId`'s death sets, its GetDefeatTalkEntry row's (quote
-    -- text or none); nil when it has no row. Read at the start: the rows are the chapter's.
-    local function defeatFlag(call, charId)
-        local ent = call(S.GetDefeatTalkEntry, { charId })
-        return ent ~= 0 and mem.u16(ent + M.DEFEAT_TALK_FLAG) or nil
-    end
-    -- The units whose death ends the game, on any side (an escort's too): the game's own death
-    -- step, run in one sandbox. SetPidDefeatedFlag sets the unit's flag -- but never
-    -- EVFLAG_GAMEOVER for the chapter's protected unit on a non-story map -- and that flag is
-    -- what RunWaitEvents ends the game on. Each unit's flag is cleared after (ClearFlag) before
-    -- the next is read: GetDefeatTalkEntry skips a row whose flag is set.
-    -- The same pass finds the boss: the red unit whose death raises EVFLAG_DEFEAT_BOSS (its
-    -- row's flag) -- how the game itself ends the chapter, not CA_BOSS, which a boss on a cloned
-    -- generic row (Manchego Stars ch03's grell) does not carry. On a Defeat Boss goal that flag
-    -- is the win. On any other goal it is the win only when the flag makes the Misc list offer a
-    -- new WIN event (M.winEvent: vanilla Ch13's `DefeatBoss(scr)` = AFEV(EVFLAG_WIN, scr,
-    -- EVFLAG_DEFEAT_BOSS), Main_Code_Helpers.h): a Seize map's boss has the same row (Ch3's
-    -- Bazba) and ends nothing, and Ch1's Misc list offers a TMP flag's event, not a WIN (#721).
-    local read = sandbox(function(call, info)
-        local out, boss = {}, nil
-        local before   -- the Misc list's scripts with no death flag set, read at the first candidate
-        for _, u in ipairs(api.board().units) do
-            local flag = u.onField and defeatFlag(call, u.charId)
-            if flag then
-                local candidate = not boss and u.faction == "red" and flag == M.EVFLAG_DEFEAT_BOSS
-                if candidate and goal.kind ~= "boss" then
-                    before = before or availableScripts(api, call, info, CHAPTER_MISC)
-                end
-                call(S.SetPidDefeatedFlag, { u.charId, flag })
-                if call(S.CheckFlag, { M.EVFLAG_GAMEOVER }) & 0xFF ~= 0 then
-                    out[#out + 1] = u.charId
-                end
-                if candidate then
-                    if goal.kind == "boss"
-                            or M.winEvent(before, availableScripts(api, call, info, CHAPTER_MISC)) then
-                        boss = u.charId
-                    end
-                end
-                call(S.ClearFlag, { flag })
-            end
-        end
-        return { gameOver = out, boss = boss }
-    end)
+    local read = sandbox(function(call, info) return M.endings(api, call, info, goal) end)
     s.objective.gameOver, s.objective.boss = read.gameOver, read.boss
 
     -- The chapter's recruit talks, searched once per Sight (the search runs the game's event

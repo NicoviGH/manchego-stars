@@ -65,6 +65,17 @@ local function bmUnitMap(m, W, H, extra)
     end
 end
 
+-- Sight.new walks the game's death-quote rows (Sight.endings, gDefeatTalkList): a fake game here
+-- has none, only the end row. `S` gets the table's address; the mem returned answers its end row.
+local NO_DEFEAT_ROWS = 0x0BAD0000
+local function noDefeatRows(S, mem)
+    rawset(S, "gDefeatTalkList", NO_DEFEAT_ROWS)
+    return setmetatable({ u16 = function(a)
+        if a == NO_DEFEAT_ROWS then return 0xFFFF end
+        return mem.u16(a)
+    end }, { __index = mem })
+end
+
 -- A CPU whose "game function" at 0x08001000 returns r0 + r1 after `cost` frames (to the
 -- loop lr names), and at 0x08002000 never returns.
 local function fakeCpu(cost)
@@ -4153,7 +4164,7 @@ do
     local function locksOf(units)
         local cpu = setmetatable({ breakpoint = function() return 1 end, unbreak = nop },
                                  { __index = fakeCpu(1) })
-        local sight = Sight.new({ cpu = cpu, mem = m, write8 = m.w8, write16 = m.w16,
+        local sight = Sight.new({ cpu = cpu, mem = noDefeatRows(S, m), write8 = m.w8, write16 = m.w16,
                                   write32 = m.w32, SYM = S, Board = Board,
                                   map = function() return 21, 1 end,
                                   chapter = function() return 1 end, turn = function() return 1 end,
@@ -4202,13 +4213,13 @@ do
     end, breakpoint = function() searches = searches + 1; return 1 end, unbreak = function() end }, { __index = cpu })
     local S = setmetatable({}, { __index = function() return GAME end })
     local boardReads = 0
-    local sight = Sight.new({ cpu = counted, mem = mem, write8 = nop, write16 = nop,
+    local sight = Sight.new({ cpu = counted, mem = noDefeatRows(S, mem), write8 = nop, write16 = nop,
                               write32 = nop, SYM = S, Board = Board,
                               map = function() return 1, 1 end,
                               chapter = function() return 1 end, turn = function() return 1 end,
                               board = function()
                                   boardReads = boardReads + 1
-                                  return { units = { { id = 1, addr = 0x100, x = 0, y = 0, onField = true } } }
+                                  return { units = { { id = 1, charId = 1, addr = 0x100, x = 0, y = 0, onField = true } } }
                               end })
     local function dangerReads(change)
         sight.danger(0, 0)   -- the live board's read, kept
@@ -4218,7 +4229,7 @@ do
     end
     check(dangerReads({ gone = { [1] = true } }), 0,
           "changed: a kill-only change keeps the danger grid (no new read)")
-    sight.remember({ { id = 1 } })
+    sight.remember({ { id = 1, charId = 1 } })
     check(dangerReads({ gone = { [1] = true } }) > 0, true,
           "changed: a remembered enemy's death rebuilds the danger grid")
     -- chestItem (#775, PR #777 review): the forecast's replay reads a chest's item from the memo
@@ -4284,7 +4295,7 @@ do
         m.w8(addr + 0x10, 1); m.w8(addr + 0x11, 0); m.w8(addr + 0x13, hp); m.w32(addr + 0x0C, state or 0)
         return { id = addr, faction = "red", x = 1, y = 0, addr = addr, state = state or 0 }
     end
-    local sight = Sight.new({ cpu = fakeCpu(1), mem = m, write8 = m.w8, write16 = m.w16, write32 = m.w32,
+    local sight = Sight.new({ cpu = fakeCpu(1), mem = noDefeatRows(S2, m), write8 = m.w8, write16 = m.w16, write32 = m.w32,
         SYM = S2, Board = Board.bind(m, S2), map = function() return 3, 2 end, chapter = function() return 1 end,
         turn = function() return 1 end, board = function() return { units = {} } end })
     check(sight.terrainHeal(red(99, 30)), 20, "terrainHeal: the fort's 20% of the unit's max HP of 100")
@@ -4365,8 +4376,9 @@ do
     local seenRed = { id = 9, charId = 5, classId = 9, faction = "red", onField = true, addr = SEEN }
     at(ghost, 0, 0); at(blue, 1, 1); at(hidden, 2, 1); at(seenRed, 0, 2)
     local board = { units = { ghost, blue, hidden, seenRed } }
-    sight = Sight.new({ cpu = counted, mem = mem, write8 = write8, write16 = nop, write32 = nop,
-                              SYM = setmetatable({}, { __index = function() return GAME end }),
+    local S3 = setmetatable({}, { __index = function() return GAME end })
+    sight = Sight.new({ cpu = counted, mem = noDefeatRows(S3, mem), write8 = write8, write16 = nop, write32 = nop,
+                              SYM = S3,
                               Board = Board, map = function() return 3, 3 end,
                               chapter = function() return 1 end, turn = function() return 1 end,
                               board = function() return board end })
@@ -4465,7 +4477,7 @@ do
     local nop = function() end
     local S2 = setmetatable({ gpAi1Table = 0x500, gpAi2Table = 0x520 },
                             { __index = function() return 0x08001000 end })
-    local sight = Sight.new({ cpu = fakeCpu(1), mem = mem, write8 = nop, write16 = nop, write32 = nop,
+    local sight = Sight.new({ cpu = fakeCpu(1), mem = noDefeatRows(S2, mem), write8 = nop, write16 = nop, write32 = nop,
         SYM = S2, Board = B2,
         map = function() return 1, 1 end, chapter = function() return 1 end,
         turn = function() return 1 end, board = function() return { units = {} } end })
@@ -4503,6 +4515,61 @@ do
     check(Sight.winEvent({ [0xA] = WIN }, { [0xA] = WIN }), false, "winEvent: a WIN script offered all along is no change")
     check(Sight.winEvent({}, { [0xB] = 0 }), false, "winEvent: a new flag-0 script is no win")
     check(Sight.winEvent({}, {}), false, "winEvent: nothing offered")
+end
+
+-- endings (#764 After R6 item 1): the units whose death ends the game, and the boss, as the game's
+-- own death step says, for a unit not on the map yet too. Vanilla Ch15's Ephraim (0x0F) arrives on
+-- turn 2, and his row (any chapter) sets EVFLAG_GAMEOVER; a read over the units on the map missed
+-- him. The fake game answers GetDefeatTalkEntry as eventinfo.c does (the row's chapter is this one
+-- or any, its flag not set), and SetPidDefeatedFlag / CheckFlag / ClearFlag over a flag set.
+do
+    local bytes = {}
+    local m = { u8 = function(a) return bytes[a] or 0 end,
+                u16 = function(a) return (bytes[a] or 0) | ((bytes[a + 1] or 0) << 8) end }
+    local function w16(a, v) bytes[a], bytes[a + 1] = v & 0xFF, v >> 8 end
+    local LIST, CHAPTER, ANY = 0x08400000, 15, 0xFF
+    local S = { gDefeatTalkList = LIST, GetDefeatTalkEntry = 1, SetPidDefeatedFlag = 2,
+                CheckFlag = 3, ClearFlag = 4 }
+    local function endings(rows, units, kind)
+        for k, r in ipairs(rows) do   -- pid, route, chapter, flag (struct DefeatTalkEnt)
+            local at = LIST + (k - 1) * 12
+            w16(at, r[1]); bytes[at + 2] = ANY; bytes[at + 3] = r[2]; w16(at + 4, r[3])
+        end
+        w16(LIST + #rows * 12, 0xFFFF)
+        local set = {}
+        local function call(addr, args)
+            if addr == S.GetDefeatTalkEntry then
+                for k = 0, #rows - 1 do
+                    local at = LIST + k * 12
+                    local chapter = m.u8(at + 3)
+                    if (chapter == ANY or chapter == CHAPTER) and not set[m.u16(at + 4)]
+                            and m.u16(at) == args[1] then
+                        return at
+                    end
+                end
+                return 0
+            end
+            if addr == S.SetPidDefeatedFlag then set[args[2]] = true; return 0 end
+            if addr == S.CheckFlag then return set[args[1]] and 1 or 0 end
+            if addr == S.ClearFlag then set[args[1]] = nil; return 0 end
+        end
+        local api = { SYM = S, mem = m, board = function() return { units = units } end }
+        local r = Sight.endings(api, call, nil, { kind = kind })
+        table.sort(r.gameOver)
+        return table.concat(r.gameOver, ","), r.boss
+    end
+    local OVER, BOSS = Sight.EVFLAG_GAMEOVER, Sight.EVFLAG_DEFEAT_BOSS
+    local eirika = { charId = 0x01, faction = "blue", onField = true }
+    local boss = { charId = 0x40, faction = "red", onField = true }
+    local rows = { { 0x01, ANY, OVER }, { 0x0F, ANY, OVER }, { 0x40, CHAPTER, BOSS },
+                   { 0x22, CHAPTER + 1, OVER } }
+    local over, b = endings(rows, { eirika, boss }, "boss")
+    check(over, "1,15", "endings: a lord who arrives later (Ch15's Ephraim) ends the game too")
+    check(b, 0x40, "endings: the boss on the map")
+    over, b = endings(rows, { eirika }, "boss")
+    check(b, 0x40, "endings: a boss who arrives later is the boss")
+    over, b = endings({ { 0x01, ANY, OVER } }, { eirika, boss }, "boss")
+    check(over .. ":" .. tostring(b), "1:nil", "endings: a unit with no row ends nothing")
 end
 
 -- areaWake (#712): vanilla Ch16 (E_16) has two AREA entries in its Misc list (x 2-21 / y 0-11 and
