@@ -371,6 +371,7 @@ WANTED = [
     'AttackCommandUsability',   # Attack: a weapon above with a target (bmmenu.c; the clear loop)
     'CanMoveActiveUnitTo',      # a move's end tile: a ballista's rider ends on no other ballista (playerphase.c)
     'InitObstacleBattleUnit',   # a wall as gBattleTarget, for its strike's forecast (bmbattle.c)
+    'gDefeatTalkList',          # the death-quote rows: a unit not on the map yet is asked too (data_battlequotes.c)
     'GetDefeatTalkEntry',       # a unit's death quote for this chapter; flag 2 = the Defeat Boss goal (eventinfo.c)
     'SetPidDefeatedFlag',       # sets the flag a unit's death raises (its entry's; 0x65 = game over) (eventinfo.c)
     'CheckFlag',                # whether an event flag is set (eventinfo.c)
