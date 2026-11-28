@@ -86,12 +86,17 @@ A job behind a shut door read loss 0, because its field never reached the unit. 
 read along the march's own chain (`chainTo`/`breachFor` take a start). It does not save (2,18):
 replays `r688a`/`r688b` won in 38 turns with 0 deaths (main's `c688m`: 30 turns), chest still missed.
 
-**2026-11-28 (latest): R6 fix order item 1 is merged: PR #796 (34be69fd, ADR 0489). Next: item 2.**
+**2026-11-28 (latest): R6 fix order item 2 is merged: PR #797 (8a748ee2, ADR 0490). Next: item 3.**
+- Each self-heal kind a unit holds is offered (`Sight.mends`), not the first in the bag; the
+  planner's price picks. Replay `h754a` (Ch21 s4005 a1): the unit whose Elixir hid its Vulnerary
+  heals three times (R6: never); 1 death vs 2; still stuck on the Lyon assault (item 6).
+- **Next: item 3** on #764's body, "After R6": a decline-the-win plan for any win act (#754).
+
+**2026-11-28: R6 fix order item 1 is merged: PR #796 (34be69fd, ADR 0489).**
 - The game-over set and the boss are read over every row of `gDefeatTalkList` (`Sight.endings`),
   not only the units on the map, so Ch15's Ephraim (arrives turn 2) is in it.
 - Replay `e764a` (Ch15 s4009, 2 tries): set `[1, 15]` (R6 `[1]`); try 1 not lost on turn 7 (0
   deaths) but both tries stall, which is item 3.
-- **Next: item 2** on #764's body, "After R6": the heal read offers only the first heal a unit holds (#754).
 
 **2026-11-28: R6 done and sized. Next: the R6 fix order below, one PR each.**
 - **R6: 12/34 clean within 3 tries** (R5 11/34): #764 comment 7241958823, tags `r6a<N>`.
