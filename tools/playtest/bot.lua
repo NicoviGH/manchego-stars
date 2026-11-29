@@ -1786,7 +1786,7 @@ end
 -- opener (vanilla Ch10 on Eirika's route: the only key holder walked to the door alone while
 -- every other unit read no way, and died there). nil with no opener who has a way to it.
 local function escortTurns(ctx, u, d, from)
-    local walk = ctx.sight.turnsTo and ctx.sight.turnsTo(u, d, from)
+    local walk = ctx.sight.turnsTo and ctx.sight.turnsTo(u, d, from, ctx.cleared)
     local soonest = walk and mateTurns(ctx, u, d)
     return soonest and math.max(walk, soonest) or nil
 end
@@ -1952,7 +1952,7 @@ obstacleTurns = function(ctx, u, from, seeking)
             local e = escortTurns(ctx, u, o, from)
             if e and (not n or e < n) then n = e end
         else
-            n = past(o, s.turnsTo and s.turnsTo(u, o, from))
+            n = past(o, s.turnsTo and s.turnsTo(u, o, from, ctx.cleared))
         end
         turns[obstacleKey(o)] = n
     end
@@ -2201,7 +2201,7 @@ local function wallsOnWays(ctx, objective)
         local field = s.turnsTo and fieldFor(ctx, to, h)
         local now = field and turnsFor(ctx, h, to)
         for _, o in ipairs(field and s.obstacles and s.obstacles() or {}) do
-            local walk = isWall(o) and not seen[tileKey(o.x, o.y)] and s.turnsTo(h, o, h)
+            local walk = isWall(o) and not seen[tileKey(o.x, o.y)] and s.turnsTo(h, o, h, ctx.cleared)
             local steps = walk and stepsOnto(ctx, to, field, o, h)
             if steps and (not now or walk + steps / s.mov(h) < now - Goals.DUST) then put(o) end
         end
@@ -3505,14 +3505,16 @@ end
 -- one striker needed at its tile, and no stake, talkers or opener (planner's `released` never
 -- matches), so the stage job (sendStagers) sends the nearest free striker. Due while it bars a
 -- tile: once it falls or the tile closes it is no release. Never a recruit (his Talk is a job of
--- its own). The kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
+-- its own), nor a boss (on a boss map his death is the win, which forfeits the tile: ADR 0492's
+-- plan without the win refuses that kill, so a striker sent there is a wasted trip). The kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
 function M.blockersOf(ctx, out)
     local s = ctx.sight
     if not (s.holders and s.canExplore and s.explorable) then return end
     local reds = s.holders()
     if #reds == 0 then return end
-    local all, takers = {}, {}
+    local all, takers, byId = {}, {}, {}
     for _, r in ipairs(reds) do all[r.id] = true end
+    for _, o in ipairs(ctx.board and ctx.board.units or {}) do byId[o.id] = o end
     for _, t in ipairs(openTiles(ctx)) do
         for _, u in ipairs(ctx.blues) do
             if s.canExplore(u, t.x, t.y, t.kind) then
@@ -3532,9 +3534,9 @@ function M.blockersOf(ctx, out)
             local alone = s.turnsTo(p.u, p.t, p.u, others)
             if alone and alone > p.free + Goals.DUST then bars = p.t; break end
         end
-        if bars and not (ctx.recruits and ctx.recruits[r.id]) then
+        local e = byId[r.id]
+        if bars and not (ctx.recruits and ctx.recruits[r.id]) and not (e and e.isBoss) then
             local rel = M.newRelease(r.x, r.y, "block:" .. r.id, 1, { { x = r.x, y = r.y } })
-            rel.blocker, rel.bars = r.id, bars.id
             local _, ready = M.markStrikers(ctx, rel)
             rel.due, rel.full, rel.staged = true, false, ready >= rel.need
             out[#out + 1] = rel

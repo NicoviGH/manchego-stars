@@ -1246,7 +1246,9 @@ do
     -- sandboxed game calls cannot run here; the campaign rerun is their proof, ADR 0399)
     local src = sightSrc
     local _, asks = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.knows%(e%)%)", "")
-    check(asks, 3, "playsAsSeen: closings' looters, keySources and holders ask knows (no ghost: #713)")
+    check(asks, 2, "playsAsSeen: closings' looters and s.seenRed ask knows (no ghost: #713)")
+    local _, reds = src:gsub("[^n] s%.seenRed%(e%)", "")
+    check(reds, 2, "playsAsSeen: keySources and holders read s.seenRed")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
     check(plays, 3, "playsAsSeen: decides, the army's reply and the danger lift ask plays")
     local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
@@ -2389,7 +2391,8 @@ end
 -- scriptReadsReds: whether an AI script can decide on a red outside the unit's own reach (the bot's
 -- strike memo, ADR 0431). Each script is a list of { cmd, chance, label id } at 0x300 + 0x10 * i.
 do
-    local function readsReds(script)
+    -- the script's memory: table 0x100 -> 0x200 -> script 0 at 0x300
+    local function scriptMem(script)
         local ram = {}
         local mem = { u32 = function(a) return ram[a] or 0 end, u8 = function(a) return ram[a] or 0 end }
         ram[0x100], ram[0x200] = 0x200, 0x300
@@ -2397,8 +2400,9 @@ do
             local at = 0x300 + (i - 1) * 0x10
             ram[at], ram[at + 1], ram[at + 3] = c[1], c[2] or 0, c[3] or 0
         end
-        return Sight.scriptReadsReds(mem, 0x100, 0)
+        return mem
     end
+    local function readsReds(script) return Sight.scriptReadsReds(scriptMem(script), 0x100, 0) end
     local ACTION, MOVE, GOTO, LABEL, COND = 0x05, 0x12, 0x03, 0x1C, 0x00
     check(readsReds({ { ACTION, 100 }, { GOTO } }), false, "scriptReadsReds: a plain attack script reads none")
     check(readsReds({ { ACTION, 100 }, { MOVE }, { GOTO } }), false,
@@ -2418,25 +2422,13 @@ do
           true, "scriptReadsReds: a label that is not there is unreadable")
     -- scriptStaysPut (#767): a unit whose scripts never move it (vanilla's AI_A_03-05,
     -- gAiScript_ActionStanding: AI_ACTION_IN_PLACE), on the same script layout
-    local function staysPut(script)
-        local ram = {}
-        local mem = { u32 = function(a) return ram[a] or 0 end, u8 = function(a) return ram[a] or 0 end }
-        ram[0x100], ram[0x200] = 0x200, 0x300
-        for i, c in ipairs(script) do
-            local at = 0x300 + (i - 1) * 0x10
-            ram[at], ram[at + 1], ram[at + 3] = c[1], c[2] or 0, c[3] or 0
-        end
-        return Sight.scriptStaysPut(mem, 0x100, 0)
-    end
+    local function staysPut(script, strikes) return Sight.scriptStaysPut(scriptMem(script), 0x100, 0, strikes) end
     local IN_PLACE, NOP, STAFF = 0x07, 0x06, 0x09
     check(staysPut({ { IN_PLACE, 100 }, { GOTO } }), true, "scriptStaysPut: an action in place stays")
     check(staysPut({ { NOP }, { GOTO } }), true, "scriptStaysPut: doing nothing stays")
     check(staysPut({ { ACTION, 100 }, { GOTO } }), false, "scriptStaysPut: an action in range walks to it")
-    check(Sight.scriptStaysPut and (function()
-        local ram = { [0x100] = 0x200, [0x200] = 0x300, [0x300] = ACTION, [0x301] = 100, [0x310] = GOTO }
-        local mem = { u32 = function(a) return ram[a] or 0 end, u8 = function(a) return ram[a] or 0 end }
-        return Sight.scriptStaysPut(mem, 0x100, 0, true)
-    end)(), true, "scriptStaysPut: with `strikes`, an action in range holds the tile (AI_A_00)")
+    check(staysPut({ { ACTION, 100 }, { GOTO } }, true), true,
+          "scriptStaysPut: with `strikes`, an action in range holds the tile (AI_A_00)")
     check(staysPut({ { IN_PLACE, 80 }, { MOVE }, { GOTO } }), false, "scriptStaysPut: a move it can reach")
     check(staysPut({ { STAFF }, { GOTO } }), false, "scriptStaysPut: a staff action walks to its target")
     check(staysPut({ { 0x02 }, { IN_PLACE, 100 }, { GOTO } }), false, "scriptStaysPut: a script change")
@@ -2444,6 +2436,20 @@ do
           false, "scriptStaysPut: a move behind a conditional's jump")
     check(staysPut({ { COND, 1, 8 }, { IN_PLACE, 100 }, { GOTO } }), false,
           "scriptStaysPut: a label that is not there is unreadable")
+end
+
+-- solidFor / walkTurns (#767): the walk's holders and its answer past them
+do
+    local holders = { { id = 7, x = 2, y = 15 }, { id = 9, x = 4, y = 4 } }
+    local sol = Sight.solidFor(holders, { x = 3, y = 12 })
+    check(sol and sol.key, "#2,15;4,4", "solidFor: every holder, keyed by its tile")
+    sol = Sight.solidFor(holders, { x = 2, y = 15 })
+    check(sol and sol.key, "#4,4", "solidFor: a holder on the goal tile is the goal, not its way")
+    check(Sight.solidFor(holders, { x = 3, y = 12 }, { [7] = true, [9] = true }), nil,
+          "solidFor: every holder cleared leaves none")
+    check(Sight.walkTurns(10, nil, 5), 2, "walkTurns: reached on the barred map")
+    check(Sight.walkTurns(nil, 5, 5), 1 + Sight.BLOCKER_FALL, "walkTurns: reached only past a holder")
+    check(Sight.walkTurns(nil, nil, 5), nil, "walkTurns: reached by neither")
 end
 
 -- opensChests: AiGetChestUnlockItemSlot's rule -- a Chest Key, or a Lockpick on a CA_STEAL

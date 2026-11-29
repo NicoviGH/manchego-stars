@@ -41,7 +41,12 @@ unit in its reach: AI_A_00's `AI_ACTION` moves only for the strike, and AI_B_03 
   in `releasesOf`). It is a holder in the way of a village or chest a unit may use, whose walk
   there is longer with that holder standing alone (every other holder cleared, so two in a row
   are each a blocker). It needs one striker and has no stake, talkers or opener. So
-  `sendStagers` sends the nearest free striker that is not a lord. A recruit is never a blocker.
+  `sendStagers` sends the nearest free striker that is not a lord. A recruit is never a blocker,
+  and neither is a boss: on a boss map his death is the win, which forfeits the tile, and the
+  plan without the win (ADR 0492) refuses that kill.
+- **Every walk read inside a plan** clears the plan's kills: the goals' walk, the way to a door or
+  wall and its escort, and the wall-strike read (`ctx.cleared`). The healer-reach read
+  (`planner.lua`) goes round the holders too, as the game's move map does.
 
 ## Proof
 

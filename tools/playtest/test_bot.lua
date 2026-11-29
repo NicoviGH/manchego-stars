@@ -2807,13 +2807,17 @@ do
     local function case(opt)
         opt = opt or {}
         local C = blue(0x01, 0, 1, 0, { minRange = false })
-        local K = blue(0x02, 1, 6, 3, { weapons = { { slot = 0, min = 1, max = 1 } } })
-        local R = red(0x88, 2, 0, {})
-        local E = red(0x81, 9, 3, { isBoss = true, minRange = false })
+        local kx, ky = opt.beside and 2 or 6, opt.beside and 1 or 3
+        local K = blue(0x02, 1, kx, ky, { weapons = { { slot = 0, min = 1, max = 1 } } })
+        local R = red(0x88, 2, 0, { isBoss = opt.boss or nil })
+        local E = red(0x81, 9, 3, { isBoss = not opt.boss or nil, minRange = false })
         local chest = { x = 3, y = 0 }
         local o = {
             objective = { kind = "boss" },
-            reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ 6, 3 }) },
+            reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ kx, ky }) },
+            -- K beside R kills it (the planner's st.gone)
+            fc = opt.beside and { [0x02] = { [0x88] = { ["2,1"] = fc { hit = 100, dmg = 99, hits = 1,
+                                                                          killsTarget = true } } } } or nil,
             -- R's tile's field (the striker's walk to it, strikeGap's)
             field = fieldsOf({ ["2,0"] = { ["2,0"] = 0, ["1,0"] = 1, ["2,1"] = 1, ["3,0"] = 1,
                                            ["6,3"] = 7 } }),
@@ -2822,6 +2826,10 @@ do
             canExplore = { [0x01] = { ["3,0"] = "chest" } },
             holders = not opt.moves and { { id = 0x88, x = 2, y = 0 } } or nil,
             turnsTo = function(u, tile, from, cleared)
+                -- a plan's read (from a plan position, no unit id; blockersOf's is from the unit)
+                if cleared and cleared[0x88] and opt.asked and from and from.id == nil then
+                    opt.asked.cleared = true
+                end
                 local d = Board.distance(from.x, from.y, tile.x, tile.y)
                 if tile.x == chest.x and tile.y == chest.y and u.id == 0x01 and not opt.moves
                     and not (cleared and cleared[0x88] and (not opt.two or cleared[0x89])) then
@@ -2838,6 +2846,10 @@ do
         end
         local board = boardOf(table.unpack(units))
         board.turn = 2
+        if opt.plan then
+            Planner.plan(B, board, sightOf(o), style("careful"))
+            return
+        end
         local _, ctx = B.candidates(board, sightOf(o), style("careful"))
         return ctx, C
     end
@@ -2846,7 +2858,7 @@ do
     for _, x in ipairs(ctx.releases or {}) do
         if x.key == "block:" .. 0x88 then r = x end
     end
-    check(r and r.need .. " " .. r.bars, "1 chest:3,0", "blocker: a red holding the chest's way is a release")
+    check(r and r.need .. " " .. r.x .. "," .. r.y, "1 2,0", "blocker: a red holding the chest's way is a release")
     local g = ctx.exploreGoal[0x02]
     check(g and tostring(g.stage) .. " " .. g.x .. "," .. g.y, "true 2,0", "blocker: the free striker is sent to it")
     local pos = { [0x01] = { x = 1, y = 0 } }
@@ -2858,6 +2870,11 @@ do
     local any = false
     for _, x in ipairs(ctx.releases or {}) do any = any or x.key:match("^block:") ~= nil end
     check(any, false, "blocker: a red that moves bars nothing")
+    -- a boss holding the way is no release (his death is the win)
+    ctx = case({ boss = true })
+    any = false
+    for _, x in ipairs(ctx.releases or {}) do any = any or x.key:match("^block:") ~= nil end
+    check(any, false, "blocker: a boss holding the way gets no striker")
     -- two holders in a row: each bars the way by itself, so each is a release
     ctx = case({ two = true })
     local keys = {}
@@ -2866,6 +2883,11 @@ do
     end
     table.sort(keys)
     check(table.concat(keys, " "), "block:136 block:137", "blocker: two holders in a row are each a release")
+    -- the planner hands its kills to the walk: a plan where K kills R asks the chest's way with
+    -- R cleared (planner's turnsOn, st.gone)
+    local asked = {}
+    case({ beside = true, plan = true, asked = asked })
+    check(asked.cleared, true, "blocker: a plan that kills it reads the walk with it cleared")
 end
 
 -- test_a_door_memory_says_brings_reds_waits_for_its_strikers (#766): an earlier attempt opened the
