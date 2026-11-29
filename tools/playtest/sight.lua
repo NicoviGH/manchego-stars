@@ -1198,6 +1198,34 @@ function M.leastLeft(dists, hp)
     return most and hp - most
 end
 
+-- A strike's blow (`t`: takenDist, targetHp, and the window's takenDmg, takenCrit, takenHits),
+-- read at more HP than the target had when it came: the game's simulation stops at a kill, so
+-- every way that killed shows as the targetHp it took. Each such way is given the least the
+-- blow's hits can deal at or past it (each hit takenDmg, or three times it when it can crit),
+-- a bound that never reads more than the blow dealt: the planner's wear carries a struck unit's
+-- HP into a phase played on the copy's likeliest way, so a kill at 2 HP read on 12 HP was a
+-- scratch (vanilla Ch21 s4007 a1, run w495j; ADR 0495). The distribution as it was when
+-- nothing is capped or the window is missing. Pure.
+function M.uncapped(t)
+    local hp, dist, dmg = t.targetHp, t.takenDist, t.takenDmg or 0
+    if not hp or not dist or dmg <= 0 or (dist[hp] or 0) <= 0 then return dist end
+    local least
+    local crits = (t.takenCrit or 0) > 0
+    for n = 1, math.max(1, t.takenHits or 1) do
+        for c = 0, crits and n or 0 do
+            local d = (n - c) * dmg + c * 3 * dmg
+            if d >= hp and (not least or d < least) then least = d end
+        end
+    end
+    if not least or least == hp then return dist end
+    local out = {}
+    for d, p in pairs(dist) do
+        local to = d >= hp and least or d
+        out[to] = (out[to] or 0) + p
+    end
+    return out
+end
+
 -- The HP a judged phase's strike `t` (M.strikeAt's, t.berserk set) leaves its target at, given
 -- `split` (M.deathSplit's of t, or nil): the HP it lives at (aliveHp), or 0 when it surely
 -- dies; with no split, the likeliest HP (M.likeliestLeft). A berserk strike is never split: it
@@ -3748,7 +3776,7 @@ function M.new(outer)
     -- outer.strikeCheck (PT_STRIKECHECK=1): the run's log for the bot's strike-memo guard
     -- (bot.lua strike), which reads it as s.strikeCheck
     local s = { cache = {}, odds = M.odds, jointAt = M.jointAt, likeliestLeft = M.likeliestLeft,
-                leastLeft = M.leastLeft, splitFloor = M.SPLIT_FLOOR, strikeCheck = outer.strikeCheck }
+                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR, strikeCheck = outer.strikeCheck }
     -- Every read `fn` makes, in ONE save and load (see sandbox above).
     function s.batch(fn) return sandbox(function() return fn() end) end
     -- watch() is asked before every game call from now on (nil: no longer): M.watched.

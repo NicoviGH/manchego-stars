@@ -628,6 +628,7 @@ local function sightOf(o)
     s.jointAt = Sight.jointAt
     s.likeliestLeft = Sight.likeliestLeft
     s.leastLeft = Sight.leastLeft
+    s.uncapped = Sight.uncapped
     s.splitFloor = Sight.SPLIT_FLOOR
     -- each strike played on its target at the HP the plan gives it; the lookahead's second
     -- phase (o.nextPhase, sight.nextPhase) also says each unit's HP when it begins, the plan's
@@ -12411,6 +12412,25 @@ do
     check(cost.look.wear > 0, true, "wear: a heal short of the blow is read on the later phases")
     board, sight, st = wears(27, { salve = { [0x01] = 3 } })
     check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: a heal of 3 a turn, the third blow kills: A stays out")
+    -- test_a_kill_in_the_copy_is_read_as_one_on_more_hp (ADR 0495, run w495j): a sure blow of
+    -- 20 leaves 27 at 7, the Vulnerary brings it to 17, and the next blow of 20 kills. The copy
+    -- plays that second phase at 7 HP, so its blow shows as 7 taken; read as it is on 17 HP the
+    -- unit lived. The least the blow deals at or past 7 is 20: A stays out
+    local function sure20(plan, targetHp)
+        for _, b in ipairs(plan.blues) do
+            if b.x == 1 and b.unit.id == 0x01 then
+                return { { target = b.unit.id, takenHit = 100, takenDmg = 20, takenHits = 1,
+                           takenCrit = 0, targetHp = targetHp } }
+            end
+        end
+        return {}
+    end
+    board, sight, st = wears(27, { salve = { [0x01] = 10 },
+                                   enemyPhase = function(plan) return sure20(plan) end,
+                                   nextPhase = function(plan) return sure20(plan, 7) end })
+    check(at(Planner.plan(B, board, sight, st)), "0,0",
+          "wear: a kill the copy read at 7 HP still kills on the 17 the heal leaves")
+
     -- its uses: one use of 10 heals once (27, 15, 25, 13, 13, 1), a second blow of 12 still
     -- lives; with a blow of 12 and 1 HP left by the third, so the march goes, read on its HP
     board, sight, st = wears(27, { salve = { [0x01] = { amount = 10, uses = 1 } } })

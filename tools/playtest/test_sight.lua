@@ -2736,6 +2736,18 @@ do
           "damage: a heal revives no one")
     check(dist(Sight.damage({ { [5] = 1 }, { heal = 0, maxhp = 27 } }, 27)), "5=1",
           "damage: a heal of 0 changes nothing")
+    -- Sight.uncapped: a blow of 20 that killed a unit at 7 is read as 20, its miss kept
+    check(dist(Sight.uncapped({ targetHp = 7, takenDist = { [0] = 0.4, [7] = 0.6 }, takenDmg = 20,
+                                takenHits = 1, takenCrit = 0 })), "0=0.4 20=0.6",
+          "uncapped: a kill at 7 HP is the blow's 20")
+    -- two hits of 6 at 10 HP: the least past 10 is 12; a crit could deal 18, never less than 12
+    check(dist(Sight.uncapped({ targetHp = 10, takenDist = { [0] = 0.2, [6] = 0.3, [10] = 0.5 },
+                                takenDmg = 6, takenHits = 2, takenCrit = 5 })), "0=0.2 12=0.5 6=0.3",
+          "uncapped: the least the hits deal at or past the HP")
+    local t = { targetHp = 30, takenDist = { [0] = 0.5, [12] = 0.5 }, takenDmg = 12, takenHits = 1 }
+    check(Sight.uncapped(t), t.takenDist, "uncapped: no kill, the distribution as it was")
+    t = { targetHp = 12, takenDist = { [12] = 1 }, takenDmg = 12, takenHits = 1 }
+    check(Sight.uncapped(t), t.takenDist, "uncapped: a blow of exactly its HP is no cap")
     check(Sight.leastLeft({ { [0] = 0.3, [10] = 0.6, [30] = 0.1 } }, 25), 15,
           "leastLeft: the least HP it lives at, a death aside")
     check(Sight.leastLeft({ { [30] = 1 } }, 25), nil, "leastLeft: nil when it never lives")

@@ -2173,6 +2173,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- `low`: the least HP the unit can be left alive at, over every way (the wear's gate, ADR
     -- 0495); nil when it is struck by nothing or lives in no way.
     local leastLeft = sight.leastLeft
+    local uncapped = sight.uncapped or function(t) return t.takenDist end
     local function lower(a, b) return b == nil and a or Goals.lowest(a, b) end
     local function struckIn(strikes, units)
         local onUnit, res, none = blowsOn(strikes), {}, 1
@@ -3048,8 +3049,13 @@ function M.plan(Bot, board, sight, style, opts)
                                               takenDist = { heal = heals[turn], maxhp = u.maxhp } }
                         end
                     end
+                    -- read on this way's HP and heals, not the copy's: a blow that killed in
+                    -- the copy is its least killing damage (sight.uncapped)
                     for _, s in ipairs(o2.strikes) do
-                        if s.target == u.id then again[#again + 1] = s end
+                        if s.target == u.id then
+                            again[#again + 1] = { target = s.target, felled = s.felled,
+                                                  takenDist = uncapped(s) }
+                        end
                     end
                     for phase = 2, st.wearFor[u.id] do
                         healed(phase - 1)
