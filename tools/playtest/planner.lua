@@ -2517,8 +2517,12 @@ function M.plan(Bot, board, sight, style, opts)
         -- whether its HP carries: a heal that holds it at what it has now in every way leaves
         -- the next phase as its reading, one that falls short (a Vulnerary's 10 after a blow of
         -- 25) is carried into the phases after.
-        local plannedBy, healsOf = {}, {}
+        -- A use the plan itself spends this turn is gone by then: the unit's own heal it drinks
+        -- (a self-heal of its best amount) and the staff a healer casts (run w495d29: charId 29
+        -- drank his last Vulnerary in the plan, and the wear healed him with it next turn too).
+        local plannedBy, healsOf, actOf = {}, {}, {}
         for _, p in ipairs(planned) do plannedBy[p.unit.id] = p end
+        for _, a in ipairs(st.acts) do actOf[a.unitId] = a end
         -- -> { [turn] = HP healed }, or nil when the wear has no read (no salve or move read)
         local function healsFor(id)
             if healsOf[id] ~= nil then return healsOf[id] or nil end
@@ -2527,15 +2531,22 @@ function M.plan(Bot, board, sight, style, opts)
                 local own, staff, staffUses = sight.salve(p.unit), 0, 0
                 for _, q in ipairs(planned) do
                     if q ~= p then
+                        local qa = actOf[q.unit.id]
                         for _, sv in ipairs(sight.staves and sight.staves(q.unit) or {}) do
-                            if (sv.amount or 0) > staff and healsNext(q, p, sv.range or 1) then
-                                staff, staffUses = sv.amount, sv.uses or M.WEAR
+                            local left = (sv.uses or M.WEAR)
+                                - ((qa and qa.act == "staff" and qa.slot == sv.slot) and 1 or 0)
+                            if left > 0 and (sv.amount or 0) > staff and healsNext(q, p, sv.range or 1) then
+                                staff, staffUses = sv.amount, left
                             end
                         end
                     end
                 end
                 out = {}
                 local uses = own and own.uses or 0
+                local mine = actOf[id]
+                if own and mine and mine.act == "item" and mine.amount == own.amount then
+                    uses = uses - 1
+                end
                 for i = 1, M.WEAR - 1 do
                     local s = staffUses > 0 and staff or 0
                     if uses > 0 and own.amount > s then
@@ -2989,7 +3000,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- heal back to the HP it has now (judge's st.worn) is read on M.WEAR enemy phases, its HP
     -- carried from each into the next, with what the army can heal it by each turn between
     -- (st.wearHeals). The second is played by the game's AI after our army's
-    -- reply (sight.nextPhase); each one past it is taken as the second again. The second
+    -- reply (sight.nextPhase), in which the worn units make no kill and step out of reach as
+    -- the bot's own turn would retreat them (ADR 0496); each one past it is taken as the
+    -- second again. The second
     -- phase's AI chooses on the unhealed HP: the heal is counted on its strikes, not played. Its
     -- chance to die is that of dying in any of them: each way the next phase went (judge's
     -- st.outcomes, on that way's HP: st.hitOf), the same ways its own death is read over, then
@@ -3015,15 +3028,16 @@ function M.plan(Bot, board, sight, style, opts)
             return
         end
         local clock = os.clock()
-        local r = sight.nextPhase(M.staged(st), replyOn)
+        local worn = {}
+        for _, id in ipairs(st.worn) do worn[id] = true end
+        -- the worn units make no kill in the army's reply: they step out of reach (ADR 0496)
+        local r = sight.nextPhase(M.staged(st), replyOn, worn)
         wearCalls = wearCalls + 1
         cost.area_positional = cost.area_positional + (r.areaPositional or 0)
         cost.area_truncated = cost.area_truncated + (r.areaTruncated or 0)
         cost.unjoined = math.max(cost.unjoined, r.unjoined or 0)
         -- the lookahead's second phase for this plan is this same call: kept for it
         st.wearNext = r
-        local worn = {}
-        for _, id in ipairs(st.worn) do worn[id] = true end
         st.wornRead = worn
         local seconds = r.outcomes or { { p = 1, strikes = r } }
         -- per unit, its death in the next phase (one) and in all M.WEAR (all3), each way's

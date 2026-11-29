@@ -661,10 +661,13 @@ local function sightOf(o)
     if o.nextPhase then
         local next, replied = phaseOf(o.nextPhase), phaseOf(o.replyPhase or o.nextPhase)
         -- `reply`: the second phase after the army's reply, o.replyPhase's (o.nextPhase's when
-        -- none); every call is in `asked`, the reply's counted in `replied` too
-        s.nextPhase = function(plan, reply)
+        -- none); every call is in `asked`, the reply's counted in `replied` too, and the units
+        -- each call names safe in it (ADR 0496) in `safe`
+        s.nextPhase = function(plan, reply, safe)
             s.asked = s.asked or {}
             s.asked[#s.asked + 1] = plan
+            s.safe = s.safe or {}
+            s.safe[#s.safe + 1] = safe or false
             if reply then
                 s.replied = (s.replied or 0) + 1
                 return replied(plan)
@@ -12391,6 +12394,15 @@ do
     check(cost.look.calls, 0, "wear: outside the lookahead's budget")
     check(plan.lookahead.calls, 0, "wear: the plan's lookahead made no call")
 
+    -- test_the_worn_unit_makes_no_kill_in_the_reply (ADR 0496, run wl1): the wear's second
+    -- phase is asked with its worn units named, so the army's reply steps them out of reach
+    -- instead of sending them to a kill (a kill there read 13.6 deaths where 2 came)
+    board, sight, st = wears()
+    Planner.plan(B, board, sight, st)
+    local named = false
+    for _, safe in ipairs(sight.safe or {}) do named = named or (safe and safe[0x01]) or false end
+    check(named, true, "wear: the worn unit is named to the reply as safe")
+
     -- 40 HP outlasts three blows: no death in them, the march goes
     board, sight, st = wears(40)
     check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: 40 HP outlasts three blows of 12")
@@ -12430,6 +12442,37 @@ do
                                    nextPhase = function(plan) return sure20(plan, 7) end })
     check(at(Planner.plan(B, board, sight, st)), "0,0",
           "wear: a kill the copy read at 7 HP still kills on the 17 the heal leaves")
+
+    -- test_a_heal_the_plan_drinks_is_gone_next_turn (ADR 0495 review, run w495d29): A stands in
+    -- reach on 17 HP of 40 and drinks its last Vulnerary there (27); the blow of 12 leaves 15,
+    -- and with no use left the next two blows kill it. Counted again next turn, the spent use
+    -- read 25, 13, 1: it lived, and the drink in reach read safe
+    board, sight, st = wears(17, { salve = { [0x01] = { amount = 10, uses = 1 } },
+                                   mend = { [0x01] = { slot = 0, amount = 10 } } })
+    board.units[1].x, board.units[1].maxhp = 1, 40
+    a, plan = Planner.plan(B, board, sight, st)
+    local drink
+    for _, c in ipairs(plan.considered) do
+        if c.acts[1] == "1>item@1,0>nil" then drink = c end
+    end
+    check(drink and drink.rank.max_die, 1, "wear: the Vulnerary the plan drinks heals no later turn")
+
+    -- the same for a staff (ADR 0495 review): H casts its last use on A this turn (17 to 27),
+    -- so it has none to cast next turn, and the blows of 12 kill A by the third
+    local H1 = blue(0x02, 1, 0, 1, { minRange = false })
+    board, sight, st = wears(17, { staves = { [0x02] = { { slot = 0, amount = 10, uses = 1 } } },
+                                   heals = { [0x02] = { ["0,1"] = { { slot = 0, amount = 10,
+                                                                     targets = { 0x01 }, exp = 0 } } } },
+                                   reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
+                                             [0x02] = tiles({ 0, 1 }) } }, H1)
+    board.units[1].x, board.units[1].maxhp = 1, 40
+    a, plan = Planner.plan(B, board, sight, st)
+    local cast
+    for _, c in ipairs(plan.considered) do
+        local keys = table.concat(c.acts, " ")
+        if keys:find("1>wait@1,0>nil", 1, true) and keys:find("2>staff@", 1, true) then cast = c end
+    end
+    check(cast and cast.rank.max_die, 1, "wear: the staff use the plan casts heals no later turn")
 
     -- its uses: one use of 10 heals once (27, 15, 25, 13, 13, 1), a second blow of 12 still
     -- lives; with a blow of 12 and 1 HP left by the third, so the march goes, read on its HP

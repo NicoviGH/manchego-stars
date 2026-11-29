@@ -2990,7 +2990,7 @@ do
     end
     check(bodyOf("function s.enemyPhase(plan)"):find("learningAs(true,", 1, true) ~= nil, true,
           "learning: the judged phase counts")
-    check(bodyOf("function s.nextPhase(plan, reply)"):find("learningAs(false,", 1, true) ~= nil,
+    check(bodyOf("function s.nextPhase(plan, reply, safe)"):find("learningAs(false,", 1, true) ~= nil,
           true,
           "learning: the lookahead's phase does not")
     check(bodyOf("function s.strike(u, e, x, y, slot, from)"):find("learningAs(false,", 1, true) ~= nil,
@@ -3280,10 +3280,17 @@ do
     check(t.x .. "," .. t.y, "1,1", "safest: its own tile when no tile is safer")
     check(Sight.safest({}, danger, { x = 1, y = 1 }), nil, "safest: no tile, no step")
     -- the reply is read only beside the hold: nextPhase plays it only when asked
-    local at = sightSrc:find("function s.nextPhase(plan, reply)", 1, true)
+    local at = sightSrc:find("function s.nextPhase(plan, reply, safe)", 1, true)
     local body = at and sightSrc:sub(at, sightSrc:find("\n    end\n", at, true)) or ""
     check(body:find("reply and armyReply(", 1, true) ~= nil, true,
           "nextPhase: the army's reply only when asked")
+    -- a worn unit makes no kill in the reply (ADR 0496): its options read no red, so it steps
+    check(body:find("armyReply(call, proc, byId, remove, wearing, safe)", 1, true) ~= nil, true,
+          "nextPhase: the wear's safe units reach the reply")
+    local replyAt = sightSrc:find("local function armyReply(call, proc, byId, remove, wearing, safe)", 1, true)
+    local replyBody = replyAt and sightSrc:sub(replyAt, sightSrc:find("\n    end\n", replyAt, true)) or ""
+    check(replyBody:find("ipairs((safe or {})[u.id] and {} or reds)", 1, true) ~= nil, true,
+          "armyReply: a safe unit is offered no kill")
     -- the reply's emulator-side fixes (PR 637 review; the runs are their proof, no fake CPU
     -- plays them): the faction put back after the danger read, the killer's weapon equipped,
     -- and the remembered reds lifted where they stand now
@@ -4403,7 +4410,7 @@ do
     -- a plan's Trade whose item is not where it names raises (ADR 0483 review): never skipped
     check(stage ~= nil and stage:find("if not %(slot and %(back or not t%.back%)%) then%s+error%(") ~= nil,
           true, "stagePhase: a plan's Trade that cannot be staged raises")
-    local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply%).-\n    end\n")
+    local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply, safe%).-\n    end\n")
     check(nextPhase ~= nil and nextPhase:find("healFaction%(call, byId, \"green\"%)%s+healFaction%(call, byId, \"blue\"%)%s+local played = reply and armyReply") ~= nil
           and nextPhase:find("armyReply%(call.-healFaction%(call, byId, \"red\"%).-playPhase%(call, proc, byId, berserkFirst, 1,") ~= nil,
           true, "healFaction: our units heal before the army's reply, the reds after it and before the second phase plays")

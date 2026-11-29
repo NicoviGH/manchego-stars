@@ -11,6 +11,10 @@ issues: [743, 764, 510]
 **Decided (2026-11-28, #764 "After R6" item 6, #743).** Amends ADR 0421 (the wear). ADR 0470
 (the cap reads the next enemy phase and the wear) stands unchanged.
 
+**Amended by ADR 0496 (2026-11-29):** in the wear's second phase the worn units make no kill in
+the army's reply and step out of reach (a reply kill there read 13.6 deaths where 2 came), and a
+heal the plan itself spends this turn is not counted again on the turns after.
+
 **Why.** R6's sizing (#764 comment 7242561523) put one-phase admission (ADR 0470) behind deaths
 in Ch13, Ch15 and Ch21: a unit is wounded by a plan read at die 0 for the next enemy phase, and
 the turn after no plan keeps it under the cap. ADR 0470 kept the wear in the cap for exactly

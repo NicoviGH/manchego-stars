@@ -154,9 +154,10 @@
 --                            (M.joinUs); .joined = { [recruit id] = its blue id }, the id
 --                            the strikes on it carry; .unjoined = the recruits no blue slot was
 --                            free for (taken off, no death read).
---   nextPhase(plan, reply)   the enemy phase AFTER the next (the planner's lookahead, FR-017),
---                            our units holding between, or with `reply` playing armyReply's
---                            turn: plan as enemyPhase's; the next phase
+--   nextPhase(plan, reply, safe)  the enemy phase AFTER the next (the planner's lookahead,
+--                            FR-017), our units holding between, or with `reply` playing
+--                            armyReply's turn (`safe`'s units making no kill there): plan as
+--                            enemyPhase's; the next phase
 --                            played along its expected way, every enemy moving, then the turn
 --                            advanced, the fog refreshed and the second played as enemyPhase
 --                            plays one. -> as enemyPhase, plus .hp (each blue and green unit's
@@ -4821,8 +4822,11 @@ function M.new(outer)
     -- written for the danger read is put back, so the turn after reads the phase as the hold's.
     -- A killer's weapon loses the uses its kill is expected to spend (#644 review), on
     -- `wearing.base`, stagePhase's ledger, which the second phase then starts from.
+    -- A unit of `safe` (ids -> true: the wear's worn units, ADR 0496) makes no kill and steps
+    -- as one that killed nothing: the bot's own turn retreats a unit its cap reads in danger, and
+    -- a kill there read 13.6 deaths where 2 came (Ch21 x 4 starts, run wl1).
     -- -> { kills = { { unit, enemy, x, y, p, lost } }, steps = { { unit, x, y } } }
-    local function armyReply(call, proc, byId, remove, wearing)
+    local function armyReply(call, proc, byId, remove, wearing, safe)
         local ours, reds = {}, {}
         for _, o in pairs(byId) do
             local st = mem.u32(o.addr + UNIT_STATE)
@@ -4852,7 +4856,7 @@ function M.new(outer)
         local options = {}
         for _, u in ipairs(ours) do
             local weapons, tiles, uhp = s.weapons(u) or {}, reach(u), mem.u8(u.addr + UNIT_HP)
-            for _, e in ipairs(reds) do
+            for _, e in ipairs((safe or {})[u.id] and {} or reds) do
                 local ex, ey = at(e)
                 local ehp, read = mem.u8(e.addr + UNIT_HP), {}
                 for _, t in ipairs(tiles) do
@@ -4933,7 +4937,7 @@ function M.new(outer)
     -- `reply` (#510 comment 6906859807, ADR 0389's amendment of 2026-11-17): our units play
     -- armyReply's turn between the two phases in place of the hold; .reply = what they played.
     -- The planner asks it on every second phase but PT_REPLY=hold's.
-    function s.nextPhase(plan, reply)
+    function s.nextPhase(plan, reply, safe)
         return learningAs(false, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, wearing, berserkFirst, cast, pilfer, area,
                   joined, unjoined = stagePhase(call, proc, plan)
@@ -4999,7 +5003,7 @@ function M.new(outer)
             -- (and `hp` below)
             healFaction(call, byId, "green")
             healFaction(call, byId, "blue")
-            local played = reply and armyReply(call, proc, byId, remove, wearing) or nil
+            local played = reply and armyReply(call, proc, byId, remove, wearing, safe) or nil
             -- player units and the greens: a green whose death ends the game is protected too
             local hp = {}
             for id, o in pairs(byId) do
