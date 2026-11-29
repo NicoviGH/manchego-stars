@@ -33,7 +33,10 @@ sent a unit after the thief. The planner's `chanceOf` kept a tile only for a loo
   - One goal per unit: its fall gives one item, so a second chest it emptied of the same item
     waits for the first's drop. The record counts the same way: one drop wins back one chest.
   - Never a recruit (owed, loose or Talkable: vanilla Ch3's Colm comes back with his chest when
-    he joins) and never a boss, for the blocker's reasons (ADR 0497).
+    he joins) and never a boss, for the blocker's reasons (ADR 0497). `Goals.isRecruit` is now
+    the one test of a recruit to spare, read by the sparing menus and both releases. So a
+    blocker that is an owed recruit no one may Talk yet no longer gets a striker either (ADR
+    0497 spared only a Talkable one).
   - Read once per board, since three callers ask it.
 - **A loot goal** (`Goals.LOOT`, id `loot:<chest x,y>`) for each looter. It stands at the
   looter's tile, and every blue is its taker. It is met beside the thief, as a Talk is, and
