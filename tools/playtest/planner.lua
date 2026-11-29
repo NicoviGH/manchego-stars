@@ -2513,15 +2513,14 @@ function M.plan(Bot, board, sight, style, opts)
         -- best heal (sight.salve) and the best staff of a healer of the army that gets within
         -- that staff's reach of it next turn (healsNext; as the healer stays by), each while its
         -- uses last, a healer's staff for one struck unit only (`healerOf`). The judged phase
-        -- then decides (`worn`, below)
-        -- whether its HP carries: a heal that holds it at what it has now in every way leaves
-        -- the next phase as its reading, one that falls short (a Vulnerary's 10 after a blow of
-        -- 25) is carried into the phases after.
+        -- then decides (`worn`, below) whether its HP carries: a heal that holds it at what it
+        -- has now in every way leaves the next phase as its reading, one that falls short (a
+        -- Vulnerary's 10 after a blow of 25) is carried into the phases after.
         -- A use the plan itself spends this turn is gone by then: the unit's own heal it drinks
         -- (a self-heal of its best amount) and the staff a healer casts (run w495d29: charId 29
         -- drank his last Vulnerary in the plan, and the wear healed him with it next turn too).
         -- A healer casts once a turn, so its staff is read for one struck unit only, the first
-        -- that asks (planned order; `healerOf`, healer id -> that unit's id), through every turn
+        -- it heals (planned order; `healerOf`, healer id -> that unit's id), through every turn
         -- the wear reads: two units in one healer's reach read as both healed hid the wear of
         -- the one it cannot reach in time (PR #802 review).
         local plannedBy, healsOf, actOf, healerOf = {}, {}, {}, {}
@@ -2546,21 +2545,27 @@ function M.plan(Bot, board, sight, style, opts)
                         end
                     end
                 end
-                if healer then healerOf[healer] = id end
                 out = {}
                 local uses = own and own.uses or 0
                 local mine = actOf[id]
                 if own and mine and mine.act == "item" and mine.amount == own.amount then
                     uses = uses - 1
                 end
+                local cast = false
                 for i = 1, M.WEAR - 1 do
                     local s = staffUses > 0 and staff or 0
                     if uses > 0 and own.amount > s then
                         out[i], uses = own.amount, uses - 1
                     else
                         out[i] = s
-                        if s > 0 then staffUses = staffUses - 1 end
+                        if s > 0 then staffUses, cast = staffUses - 1, true end
                     end
+                end
+                -- the healer is this unit's only when its staff heals it on some turn and the
+                -- phase leaves it hurt: one whose own heal is the larger, or no blow lands on,
+                -- leaves it to the next (PR #802 re-review)
+                if healer and cast and low[id] ~= nil and low[id] < p.unit.hp then
+                    healerOf[healer] = id
                 end
             end
             healsOf[id] = out

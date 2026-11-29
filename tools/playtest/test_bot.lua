@@ -12477,12 +12477,13 @@ do
     -- one healer, two struck units in its staff's reach (PR #802 review): it casts once a turn,
     -- so A (first in order) gets the staff and C none; C's three blows of 12 kill it (27, 15, 3,
     -- dead). Read as both healed, C lived (15, 25, 13, 23, 11)
+    local aHit = 100
     local function both12(plan)
         local out = {}
         for _, b in ipairs(plan.blues) do
             if (b.unit.id == 0x01 and b.x == 1) or (b.unit.id == 0x03 and b.x == 2) then
-                out[#out + 1] = { target = b.unit.id, takenHit = 100, takenDmg = 12, takenHits = 1,
-                                  takenCrit = 0 }
+                out[#out + 1] = { target = b.unit.id, takenHit = b.unit.id == 0x01 and aHit or 100,
+                                  takenDmg = 12, takenHits = 1, takenCrit = 0 }
             end
         end
         return out
@@ -12497,6 +12498,17 @@ do
     a, plan = Planner.plan(B, board, sight, st)
     check(plan.considered[1] and plan.considered[1].rank.max_die, 1,
           "wear: one healer's staff is read for one struck unit, the other dies")
+    -- the staff is the first unit's only once it heals it (PR #802 re-review): A's blow never
+    -- lands, so A is left whole and the healer is C's, whose blows it heals back (lives)
+    aHit = 0
+    board, sight, st = wears(27, { enemyPhase = both12, nextPhase = both12,
+                                   staves = { [0x02] = { { slot = 0, amount = 10, range = 2 } } },
+                                   reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ 1, 1 }),
+                                             [0x03] = tiles({ 2, 0 }) } }, H2, C)
+    board.units[1].x = 1
+    a, plan = Planner.plan(B, board, sight, st)
+    check(plan.considered[1] and plan.considered[1].rank.max_die, 0,
+          "wear: a struck unit no blow hurts leaves the healer to the next")
 
     -- its uses: one use of 10 heals once (27, 15, 25, 13, 13, 1), a second blow of 12 still
     -- lives; with a blow of 12 and 1 HP left by the third, so the march goes, read on its HP
