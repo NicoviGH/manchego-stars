@@ -43,6 +43,11 @@ Board.STATUS_SLEEP, Board.STATUS_SILENCED, Board.STATUS_BERSERK = 2, 3, 4   -- i
 function Board.statusHeld(status)
     return status == Board.STATUS_SLEEP or status == Board.STATUS_BERSERK
 end
+-- Whether blue unit `u` may still act this phase: not acted, and not asleep or berserked
+-- (`held`, Board.statusHeld). The one test for every act a plan gives a unit, or
+-- counts on a unit making: one that cannot act cannot be moved (the harness's move fails:
+-- vanilla Ch16 s4005, R7 a3, "could not perform trade").
+function Board.canAct(u) return not u.acted and not u.held end
 -- The +30 byte split as the struct's bitfields: statusIndex (low nibble), statusDuration (high)
 function Board.statusOf(byte) return byte & 0xF, byte >> 4 end
 -- The status the +30 `byte` leaves once `after` more of its faction's phase starts tick it
@@ -725,7 +730,7 @@ function Board.bind(mem, SYM)
         freeBeside = Board.freeBeside, memoryKey = Board.memoryKey, playsAsSeen = Board.playsAsSeen,
         terrainHealSkips = Board.terrainHealSkips, addHp = Board.addHp,
         sortedKeys = Board.sortedKeys,
-        unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld,
+        unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
         statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
         statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
         STATUS_TURNS = Board.STATUS_TURNS, AI_ACTION_STAFF = Board.AI_ACTION_STAFF,

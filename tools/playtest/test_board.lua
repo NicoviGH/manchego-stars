@@ -496,6 +496,16 @@ do
     end
 end
 
+-- test_can_act (PR #805): a unit acts while it has not acted and is not asleep or berserked;
+-- the harness reads it through bind (its LLM board export offers only such units)
+do
+    local bound = Board.bind({}, {})
+    check(Board.canAct({}), true, "canAct: a fresh unit acts")
+    check(Board.canAct({ acted = true }), false, "canAct: an acted unit does not")
+    check(Board.canAct({ held = true }), false, "canAct: an asleep or berserked unit does not")
+    check(bound.canAct and bound.canAct({ held = true }), false, "bind: canAct")
+end
+
 -- test_convoy_fault (#617): a give or take refuses a convoy the game would not make. A packed
 -- convoy of real items passes; a gap before an item, an item with no id, and an id past the
 -- item table (what RemoveItemFromConvoy's scratch-buffer copy left: about 40 garbage items)

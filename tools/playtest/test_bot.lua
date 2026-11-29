@@ -2973,7 +2973,8 @@ do
             arrivals[#arrivals + 1] = { charId = 0x1C, classId = 13, x = 4, y = 0, turn = 2, by = door,
                                         timed = false, gone = { how = "left", boardTurn = 4, x = 4, y = 0 } }
             if opt.farRecruit then arrivals[#arrivals].x = 9 end
-            L = blue(0x04, 3, opt.talker[1], opt.talker[2], { minRange = false, acted = opt.talkerActed })
+            L = blue(0x04, 3, opt.talker[1], opt.talker[2], { minRange = false, acted = opt.talkerActed,
+                                                               held = opt.talkerHeld })
             pending = { { charId = 0x1C, x = arrivals[#arrivals].x, y = 0, turn = 2, boardTurn = 3, by = door } }
             if opt.second then
                 -- a second recruit it took, at the Fighter's tile; M alone Talks him, from (1,1)
@@ -3137,6 +3138,12 @@ do
     check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "false false",
           "release: a talker that has acted is not ready, and the release is not staged")
     check(a and a.act ~= "door", true, "release: the talker acted, the door waits")
+    -- nor one asleep or berserked (board.lua's `held`): it cannot Talk the door's turn
+    a, ctx = case(1, { talker = { 1, 1 }, talkerHeld = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "false false",
+          "release: a talker asleep or berserked is not ready, and the release is not staged")
+    check(a and a.act ~= "door", true, "release: the talker asleep, the door waits")
     -- every plan the search keeps opens the unstaged door (a beam of one): the plan with the door
     -- left shut is judged too, and played, the opener waiting on its tile (vanilla Ch14 s4007 a3,
     -- `i766d` turn 4: every plan judged opened it, and the forfeit had nothing to choose between)
@@ -6636,6 +6643,41 @@ do
     end
     check(saved and #(saved.forfeited or { 1 }) == 0 and traded ~= nil, true,
           "hand-off: the holder hands the stolen item to the teammate beside it and forfeits nothing")
+    -- a unit that has acted makes no Trade (vanilla Ch16 s4005, R7 `r7a16` a3, turn 14: Marisa
+    -- struck, then the mend's hand-off had her take a robbed unit's item, and the harness could
+    -- not move her: "could not perform trade: the move failed")
+    local function tradersWith(acted, held)
+        local H2 = blue(0x02, 1, 5, 5, { minRange = false, acted = acted == 0x02 or nil,
+                                         held = held == 0x02 or nil,
+                                         items = { { id = 0x6E, uses = 1 }, { id = 0x6D, uses = 1 } } })
+        local T2 = blue(0x03, 2, 5, 6, { minRange = false, items = {}, acted = acted == 0x03 or nil,
+                                         held = held == 0x03 or nil })
+        local o = {
+            reach = { [0x02] = tiles({ 5, 5 }), [0x03] = tiles({ 5, 6 }, { 6, 6 }, { 4, 6 }) },
+            enemyPhase = function(p)
+                for _, t in ipairs(p.trades or {}) do
+                    if t.holder == 0x02 and t.item == 0x6D then return {} end
+                end
+                return { thefts = { { thief = 0x81, target = 0x02, item = 0x6D, lock = false,
+                                      spoils = true } } }
+            end,
+        }
+        local _, p = Planner.plan(B, boardOf(H2, T2, X), sightOf(o), gifted("careful", 500))
+        local by = {}
+        for _, c in ipairs(p and p.considered or {}) do
+            for _, a in ipairs(c.acts or {}) do
+                local id = a:match("^(%d+)>trade@")
+                if id then by[tonumber(id)] = true end
+            end
+        end
+        return by
+    end
+    check(tradersWith(0x03)[0x03], nil, "hand-off: a teammate that has acted takes nothing")
+    check(tradersWith(0x02)[0x02], nil, "hand-off: a robbed unit that has acted gives nothing")
+    check(tradersWith(0x03)[0x02], true, "hand-off: the robbed unit still gives to an acted teammate")
+    check(tradersWith(0x02)[0x03], true, "hand-off: a teammate still takes from an acted robbed unit")
+    -- nor one asleep or berserked (board.lua's `held`): the game moves it, never the cursor
+    check(tradersWith(nil, 0x03)[0x03], nil, "hand-off: a teammate asleep or berserked takes nothing")
     -- the hand-off is the mend's, for a unit its judged phase robs: no board menu offers it, so a
     -- quiet turn trades nothing (replay l764d: Trades passed crests back and forth all game)
     local offered = 0
@@ -7540,6 +7582,8 @@ do
     check(S(plan(), 1, before, fogged), nil, "surprise: an enemy still in fog is no news")
     check(S(plan(), 1, before, after(A { acted = true }, C { acted = true }, red(0x81, 2, 0, { hp = 10 }))),
           "the next unit cannot act", "surprise: the next act is gone")
+    check(S(plan(), 1, before, after(A { acted = true }, C { held = true }, red(0x81, 2, 0, { hp = 10 }))),
+          "the next unit cannot act", "surprise: the next unit fell asleep")
     check(S(plan(), 2, before, before), "the plan is played out", "surprise: nothing left to play")
     -- C's act is played on the game's word: sight.legal is asked of it, with C's live record
     -- (vanilla Ch3: a wall an earlier blow broke, a heal whose counter missed, each crashed)

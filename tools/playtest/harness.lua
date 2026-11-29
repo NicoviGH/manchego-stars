@@ -5845,7 +5845,8 @@ local function llmExportBoard(objective, maxx, maxy)
     local board, units = BOARD.read(), {}
     for _, u in ipairs(BOARD.live(board, "blue")) do
         if u.onField then
-            local canAct = not u.acted
+            -- asleep or berserked, the game moves it: never offered to the player (Board.canAct)
+            local canAct = BOARD.canAct(u)
             local reach = {}
             if canAct then
                 local r = selectAndReach(u, maxx, maxy)
