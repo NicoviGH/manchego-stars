@@ -415,8 +415,12 @@ local function sightOf(o)
         march = function(u, tile) return o.field and o.field(tile, u) or nil end,
         -- The game's march cost to a goal over MOV (sight.turnsTo, not rounded): the test's
         -- field when it gives one, else Manhattan; MOV 5 unless the unit says.
-        turnsTo = function(u, tile, from)
+        -- the reds that hold their tile (sight.holders), the test's
+        holders = o.holders and function() return o.holders end,
+        turnsTo = function(u, tile, from, cleared)
             from = from or u
+            -- a test's own walk, which reads the holders it bars (sight.solidFor's `cleared`)
+            if o.turnsTo then return o.turnsTo(u, tile, from, cleared) end
             local f = o.field and o.field(tile, u)
             local d = f and f[from.y] and f[from.y][from.x]
             if f and not d then return nil end
@@ -2791,6 +2795,77 @@ do
     local a = Planner.plan(B, boardOf(A, E), sightOf(o), style("careful"))
     check(a and a.act, "door", "opened: the plan opens the door")
     check(seen["2,0"], true, "opened: its enemy phase is judged with the door open")
+end
+
+-- test_a_red_holding_a_tiles_way_gets_a_striker (#767): C opens the chest at (3,0), and the
+-- red R (0x88), whose scripts move it only to strike (sight.holders), stands on (2,0), the one tile of
+-- the way in: C's walk reads 3 turns while R stands and 1 once it falls. K, armed and with no job,
+-- is sent to strike R (the stage job: a release at R's tile); a plan that kills R (the planner's
+-- st.gone, through ctx.turnsOn) reads the chest 1 turn off. Vanilla Ch16 R6 s4002 a2: Colm waited
+-- below the Armor Knight on (2,15) for 13 turns and no unit struck it.
+do
+    local function case(opt)
+        opt = opt or {}
+        local C = blue(0x01, 0, 1, 0, { minRange = false })
+        local K = blue(0x02, 1, 6, 3, { weapons = { { slot = 0, min = 1, max = 1 } } })
+        local R = red(0x88, 2, 0, {})
+        local E = red(0x81, 9, 3, { isBoss = true, minRange = false })
+        local chest = { x = 3, y = 0 }
+        local o = {
+            objective = { kind = "boss" },
+            reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ 6, 3 }) },
+            -- R's tile's field (the striker's walk to it, strikeGap's)
+            field = fieldsOf({ ["2,0"] = { ["2,0"] = 0, ["1,0"] = 1, ["2,1"] = 1, ["3,0"] = 1,
+                                           ["6,3"] = 7 } }),
+            obstacles = {}, doors = {},
+            explorable = { { x = 3, y = 0, kind = "chest" } },
+            canExplore = { [0x01] = { ["3,0"] = "chest" } },
+            holders = not opt.moves and { { id = 0x88, x = 2, y = 0 } } or nil,
+            turnsTo = function(u, tile, from, cleared)
+                local d = Board.distance(from.x, from.y, tile.x, tile.y)
+                if tile.x == chest.x and tile.y == chest.y and u.id == 0x01 and not opt.moves
+                    and not (cleared and cleared[0x88] and (not opt.two or cleared[0x89])) then
+                    return 3
+                end
+                return d / (u.mov or 5)
+            end,
+        }
+        local units = { C, K, R, E }
+        if opt.two then
+            -- a second holder behind the first on the same way: (2,0) then (2,1)
+            units[#units + 1] = red(0x89, 2, 1, {})
+            o.holders[2] = { id = 0x89, x = 2, y = 1 }
+        end
+        local board = boardOf(table.unpack(units))
+        board.turn = 2
+        local _, ctx = B.candidates(board, sightOf(o), style("careful"))
+        return ctx, C
+    end
+    local ctx, C = case()
+    local r
+    for _, x in ipairs(ctx.releases or {}) do
+        if x.key == "block:" .. 0x88 then r = x end
+    end
+    check(r and r.need .. " " .. r.bars, "1 chest:3,0", "blocker: a red holding the chest's way is a release")
+    local g = ctx.exploreGoal[0x02]
+    check(g and tostring(g.stage) .. " " .. g.x .. "," .. g.y, "true 2,0", "blocker: the free striker is sent to it")
+    local pos = { [0x01] = { x = 1, y = 0 } }
+    check(ctx.turnsOn({}, pos, { [0x88] = true })(C, { x = 3, y = 0 }), 0.4,
+          "blocker: a plan that kills it reads the chest past it")
+    check(ctx.turnsOn({}, pos, {})(C, { x = 3, y = 0 }), 3, "blocker: a plan that does not reads it barred")
+    -- a red that moves is no blocker: no release, K free
+    ctx = case({ moves = true })
+    local any = false
+    for _, x in ipairs(ctx.releases or {}) do any = any or x.key:match("^block:") ~= nil end
+    check(any, false, "blocker: a red that moves bars nothing")
+    -- two holders in a row: each bars the way by itself, so each is a release
+    ctx = case({ two = true })
+    local keys = {}
+    for _, x in ipairs(ctx.releases or {}) do
+        if x.key:match("^block:") then keys[#keys + 1] = x.key end
+    end
+    table.sort(keys)
+    check(table.concat(keys, " "), "block:136 block:137", "blocker: two holders in a row are each a release")
 end
 
 -- test_a_door_memory_says_brings_reds_waits_for_its_strikers (#766): an earlier attempt opened the

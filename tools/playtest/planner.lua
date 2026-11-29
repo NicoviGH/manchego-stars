@@ -1075,9 +1075,10 @@ function M.plan(Bot, board, sight, style, opts)
     -- struck has the HP the plan leaves it (st.walls), and each unit that can strike a wall
     -- stands where the plan puts it, so a strike, or a striker brought into reach, is worth the
     -- turns it takes off every way through that wall, and a striker led away costs them (#655;
-    -- bot.lua's ctx.turnsOn)
+    -- bot.lua's ctx.turnsOn). So is a kill of a red that never moves (st.gone): its tile, which
+    -- barred the walk, reads open (#767)
     local function turnsOn(st, pos)
-        return ctx.turnsOn and ctx.turnsOn(st.walls, pos) or turnsTo
+        return ctx.turnsOn and ctx.turnsOn(st.walls, pos, st.gone) or turnsTo
     end
     local function positions(st, alive)
         local pos = {}

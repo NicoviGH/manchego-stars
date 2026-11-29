@@ -1246,7 +1246,7 @@ do
     -- sandboxed game calls cannot run here; the campaign rerun is their proof, ADR 0399)
     local src = sightSrc
     local _, asks = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.knows%(e%)%)", "")
-    check(asks, 2, "playsAsSeen: closings' looters and keySources ask knows (no ghost: #713)")
+    check(asks, 3, "playsAsSeen: closings' looters, keySources and holders ask knows (no ghost: #713)")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
     check(plays, 3, "playsAsSeen: decides, the army's reply and the danger lift ask plays")
     local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
@@ -2416,6 +2416,34 @@ do
           true, "scriptReadsReds: a conditional that jumps to a march before an action")
     check(readsReds({ { COND, 1, 7 }, { ACTION, 100 }, { GOTO }, { LABEL, 0, 8 }, { ACTION, 100 }, { GOTO } }),
           true, "scriptReadsReds: a label that is not there is unreadable")
+    -- scriptStaysPut (#767): a unit whose scripts never move it (vanilla's AI_A_03-05,
+    -- gAiScript_ActionStanding: AI_ACTION_IN_PLACE), on the same script layout
+    local function staysPut(script)
+        local ram = {}
+        local mem = { u32 = function(a) return ram[a] or 0 end, u8 = function(a) return ram[a] or 0 end }
+        ram[0x100], ram[0x200] = 0x200, 0x300
+        for i, c in ipairs(script) do
+            local at = 0x300 + (i - 1) * 0x10
+            ram[at], ram[at + 1], ram[at + 3] = c[1], c[2] or 0, c[3] or 0
+        end
+        return Sight.scriptStaysPut(mem, 0x100, 0)
+    end
+    local IN_PLACE, NOP, STAFF = 0x07, 0x06, 0x09
+    check(staysPut({ { IN_PLACE, 100 }, { GOTO } }), true, "scriptStaysPut: an action in place stays")
+    check(staysPut({ { NOP }, { GOTO } }), true, "scriptStaysPut: doing nothing stays")
+    check(staysPut({ { ACTION, 100 }, { GOTO } }), false, "scriptStaysPut: an action in range walks to it")
+    check(Sight.scriptStaysPut and (function()
+        local ram = { [0x100] = 0x200, [0x200] = 0x300, [0x300] = ACTION, [0x301] = 100, [0x310] = GOTO }
+        local mem = { u32 = function(a) return ram[a] or 0 end, u8 = function(a) return ram[a] or 0 end }
+        return Sight.scriptStaysPut(mem, 0x100, 0, true)
+    end)(), true, "scriptStaysPut: with `strikes`, an action in range holds the tile (AI_A_00)")
+    check(staysPut({ { IN_PLACE, 80 }, { MOVE }, { GOTO } }), false, "scriptStaysPut: a move it can reach")
+    check(staysPut({ { STAFF }, { GOTO } }), false, "scriptStaysPut: a staff action walks to its target")
+    check(staysPut({ { 0x02 }, { IN_PLACE, 100 }, { GOTO } }), false, "scriptStaysPut: a script change")
+    check(staysPut({ { COND, 1, 7 }, { IN_PLACE, 100 }, { GOTO }, { LABEL, 0, 7 }, { MOVE }, { GOTO } }),
+          false, "scriptStaysPut: a move behind a conditional's jump")
+    check(staysPut({ { COND, 1, 8 }, { IN_PLACE, 100 }, { GOTO } }), false,
+          "scriptStaysPut: a label that is not there is unreadable")
 end
 
 -- opensChests: AiGetChestUnlockItemSlot's rule -- a Chest Key, or a Lockpick on a CA_STEAL
