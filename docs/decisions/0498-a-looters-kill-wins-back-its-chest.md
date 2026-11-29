@@ -30,6 +30,11 @@ sent a unit after the thief. The planner's `chanceOf` kept a tile only for a loo
   its item. That red is alive, of the closer's character, marked US_DROP_ITEM, and holds the item
   as its last (the item the game gives back). A thief that has escaped, or whose last item is
   another, holds nothing.
+  - One goal per unit: its fall gives one item, so a second chest it emptied of the same item
+    waits for the first's drop. The record counts the same way: one drop wins back one chest.
+  - Never a recruit (owed, loose or Talkable: vanilla Ch3's Colm comes back with his chest when
+    he joins) and never a boss, for the blocker's reasons (ADR 0497).
+  - Read once per board, since three callers ask it.
 - **A loot goal** (`Goals.LOOT`, id `loot:<chest x,y>`) for each looter. It stands at the
   looter's tile, and every blue is its taker. It is met beside the thief, as a Talk is, and
   worth what its chest was (the chest prior, and a reward's share as the chest had it). It
@@ -41,7 +46,8 @@ sent a unit after the thief. The planner's `chanceOf` kept a tile only for a loo
   goal of its target (`st.loots`, `fx.took`), as a Talk takes its recruit's. So the goals' term
   pays the chest's worth and `Goals.forfeited` counts the goal lost when the thief escapes after
   this phase, or when the win closes it first. A strike on a looter is its goal's offered act,
-  so a plan gets one when no plan has it.
+  so a plan gets one when no plan has it. The march's progress read (botrun's lows and quiet
+  count) measures the way to the looter, as it does a recruit's.
 - **A looter is a release** (`Bot.lootersOf`, beside the blockers in `releasesOf`). It has one
   striker at its tile, as a blocker does (`Bot.redRelease`, now the two's one builder). So the
   stage job sends the nearest free unit that is not a lord. It is read each decision at the

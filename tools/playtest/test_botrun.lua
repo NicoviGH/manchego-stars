@@ -267,6 +267,16 @@ do
     log.dropped({ from = 0x65, to = 0x01, item = 0x6D })
     l = log.looted()
     check(#l == 1 and l[1].x, 1, "looted: a chest won back is no longer listed")
+    -- one drop wins back one chest: a thief that emptied two chests of the same item gives
+    -- back one of them per drop (#804 review)
+    log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" }, { x = 2, y = 2, kind = "chest" } }, 1)
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D)
+    log.closedBy(2, 2, 0x64, 0x6C, 4, 0x0D)
+    log.dropped({ from = 0x64, to = 0x01, item = 0x6C })
+    l = log.looted()
+    check(#l == 1 and (l[1].x .. "," .. l[1].y), "2,2", "looted: one drop, one chest back")
+    check(#log.missing(), 1, "looted: and the other is still missing from the clean clear")
 end
 
 -- test_explore_left_open: a tile still open at the last player phase that a unit could use

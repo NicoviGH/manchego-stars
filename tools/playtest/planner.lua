@@ -1198,7 +1198,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         for _, r in ipairs(ledger) do
             local g = (r.status == "feasible" or r.status == "stalled") and goalById[r.id]
-            if g and g.tile and (r.kind == "visit" or r.kind == "chest" or r.kind == "recruit") then
+            if g and g.tile and (r.kind == "visit" or r.kind == "chest" or r.kind == "recruit"
+                    or r.kind == Goals.LOOT) then
                 out[r.id] = least(g)
             end
         end

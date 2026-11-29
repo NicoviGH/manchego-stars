@@ -793,12 +793,30 @@ do
     local reward
     for _, r in ipairs(ledger) do if r.kind == "reward" then reward = r end end
     check(reward and reward.needs[1], "loot:3,12", "loot: the reward needs it in the chest's place")
+    -- one goal per looter: a second chest it emptied of the same item waits for the first's drop
+    ctx.looted[2] = { x = 9, y = 9, charId = 0x64, item = 0x6C }
+    ctx.goalRead, ctx.looterRead = nil, nil
+    local n = 0
+    for _, x in ipairs(Goals.list(board, sight, style, ctx)) do
+        if x.kind == Goals.LOOT then n = n + 1 end
+    end
+    check(n, 1, "loot: one goal per looter")
+    ctx.looted[2] = nil
+    -- a recruit (Talkable, owed) or a boss holding the item is no looter to kill
+    for _, set in ipairs({ "recruits", "looseRecruits", "recruitTalkers" }) do
+        ctx[set], ctx.goalRead, ctx.looterRead = { [131] = set == "recruitTalkers" and {} or true }, nil, nil
+        check(#Goals.looters(board, ctx), 0, "loot: a recruit is none (" .. set .. ")")
+        ctx[set] = nil
+    end
+    thief.isBoss, ctx.looterRead = true, nil
+    check(#Goals.looters(board, ctx), 0, "loot: a boss is none")
+    thief.isBoss = nil
     -- the item given on (not its last) or no drop flag: no goal, and the reward stays void
     thief.state = 0
-    ctx.goalRead = nil
+    ctx.goalRead, ctx.looterRead = nil, nil
     check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: no US_DROP_ITEM, none")
     thief.state, thief.items = US_DROP, { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 20 } }
-    ctx.goalRead = nil
+    ctx.goalRead, ctx.looterRead = nil, nil
     check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: not its last item, none")
 end
 

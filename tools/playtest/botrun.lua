@@ -534,11 +534,25 @@ function M.exploreLog()
     function log.fell(charId) felled[charId] = true end
     local party = {}
     function log.joined(p) party = p end
+    -- Whether chest entry `e` came back to us: its thief joined us, or a drop from its thief of
+    -- its item. A drop gives one item, so it wins back one chest: two chests one thief emptied of
+    -- the same item (two Vulneraries) take two drops, the first seen first (#804 review)
     local function wonBack(e)
         if e.kind ~= "chest" or not e.closedBy or not e.loot then return false end
         if party[e.closedBy] then return true end
-        for _, d in ipairs(drops) do
-            if d.from == e.closedBy and d.item == e.loot then return true end
+        local used = {}
+        for _, k in ipairs(order) do
+            local o = tiles[k]
+            if o.kind == "chest" and o.closedBy == e.closedBy and o.loot == e.loot then
+                local got = false
+                for i, d in ipairs(drops) do
+                    if not used[i] and d.from == o.closedBy and d.item == o.loot then
+                        used[i], got = true, true
+                        break
+                    end
+                end
+                if o == e then return got end
+            end
         end
         return false
     end

@@ -171,19 +171,32 @@ end
 -- character, marked US_DROP_ITEM, and that item its last (popup.c's chest loot sets the flag and
 -- UnitAddItem puts the item last; bmmind.c gives the last item to the blue unit that downs it).
 -- -> { { unit, chest = { x, y }, item } }, in ctx.looted's order. A thief that has given the
--- item on (traded, used up) or escaped holds nothing and is none.
+-- item on (traded, used up) or escaped holds nothing and is none. One goal a unit: its fall gives
+-- one item, so a second chest it emptied of the same item waits for the first's drop. Never a
+-- recruit, owed or Talkable (ctx.recruits, ctx.looseRecruits, ctx.recruitTalkers: vanilla
+-- Ch3's Colm, whose join is the chest's way back), nor a boss (Bot.blockersOf's reasons). Read
+-- once per board (ctx.looterRead): Goals.closings, M.list and Bot.lootersOf all ask it.
 function M.looters(board, ctx)
-    local out = {}
+    local r = ctx.looterRead
+    if r and r.board == board then return r.out end
+    local out, taken = {}, {}
+    local function spared(u)
+        return (ctx.recruits or {})[u.id] or (ctx.looseRecruits or {})[u.id]
+            or (ctx.recruitTalkers or {})[u.id] or u.isBoss
+    end
     for _, l in ipairs(ctx.looted or {}) do
         for _, u in ipairs(board and board.units or {}) do
             local last = u.items and u.items[#u.items]
-            if u.faction == "red" and not u.dead and u.charId == l.charId and last
-                    and last.id == l.item and (u.state or 0) & Board.US_DROP_ITEM ~= 0 then
+            if u.faction == "red" and not u.dead and not taken[u.id] and u.charId == l.charId
+                    and last and last.id == l.item and (u.state or 0) & Board.US_DROP_ITEM ~= 0
+                    and not spared(u) then
                 out[#out + 1] = { unit = u, chest = { x = l.x, y = l.y }, item = l.item }
+                taken[u.id] = true
                 break
             end
         end
     end
+    ctx.looterRead = { board = board, out = out }
     return out
 end
 

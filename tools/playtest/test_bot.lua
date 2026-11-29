@@ -6836,12 +6836,19 @@ do
         }
         local beam, final = Planner.BEAM, Planner.FINAL
         Planner.BEAM, Planner.FINAL = 1, 1
-        local a = Planner.plan(B, boardOf(D, X, Y), sightOf(o), gifted("careful", 5000),
-                               { looted = looted })
+        local a, plan = Planner.plan(B, boardOf(D, X, Y), sightOf(o), gifted("careful", 5000),
+                                     { looted = looted })
         Planner.BEAM, Planner.FINAL = beam, final
-        return a and a.act == "attack" and a.targetId
+        return a and a.act == "attack" and a.targetId, plan
     end
     local looted = { { x = 0, y = 9, charId = 0x40, item = 0x6C } }
+    -- the march's progress read (botrun's lows and quiet count) reads the loot goal's taker
+    local _, plan = target(looted)
+    local near
+    for _, n in ipairs(plan and plan.nearest or {}) do
+        if n.id == "loot:0,9" then near = n.turns end
+    end
+    check(near ~= nil, true, "loot: the progress read measures the way to the looter")
     check(target(nil), 0x82, "loot: with no chest looted, D takes the bigger kill")
     check(target(looted), 0x81, "loot: D kills the looter that holds the chest's item")
     check(target(looted, { state = 0 }), 0x82, "loot: not a looter the game will not make drop it")
