@@ -13,93 +13,47 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is 251db2de + HANDOFF commits; R7 running)
+## Next session starts here (2026-11-29; main is 9a920ebc + HANDOFF commits)
 
-**Do next: R7 is running (started 2026-11-29 on main 0931b663, tags `r7a<N>`, R6's 34 starts,
-same command; log in the session scratchpad `r7.log`). When it ends: count clean clears within 3
-tries per chapter against R6 (8 of 34), then size every chapter with the "What R7 must check"
-lines below, one Sonnet trace reader per chapter, and post it on #764.**
-- **Ch19's fog (#739): reopen condition not met, stays on hold** (comment 7261185380). R6's 19
-  read-0 deaths are fog-hidden killers (15 `fog`, 4 `unrevealed_killer`); no victim beside a
-  carrier. R7 checks whether retries die to killers an earlier attempt saw (s4003 a2-a3, s4007
-  a2-a3 did in R6).
-- **Ch21's chest rows (#711): not reproduced on main** (comment 7261362052). R6's "chosen
-  10-40%" read the re-solve flag, not the held job; its stall was the (4,19) door never opened.
-  Replay `c711a` (Ch21 s4003 a1, main): both doors turns 2/4, both chests turn 5; still `stuck`
-  at 51 turns on the Lyon assault.
-- **Item 7's second half is merged: PR #804 (ADR 0498).** A chest a thief emptied and kept the
-  item of (`exploreLog.looted`) is a loot goal on the red still holding it (`Goals.looters`:
-  alive, US_DROP_ITEM, the item last; never a recruit or a boss; one goal per unit). It is worth
-  the chest's worth, closes on the escape the forecast plays (the looter is watched), and is
-  taken by a plan's kill (`st.loots`). The stage job sends it a striker (`Bot.lootersOf`,
-  `Bot.redRelease`). `Goals.isRecruit` is now the one "recruit to spare" test. The record's
-  `wonBack` spends one drop per chest.
-- **What R7 must check for PR #804:** no replay reached a looting. In `l767a`/`l767b`/`l767c`
-  (Ch16 s4003 a1-a2, s4009 a1) a unit opened (3,12) before the thief could; s4003 a2 won clean
-  in 18 turns. So R7 is the goal's first in-game test: on any try where a thief loots, check a
-  `loot:` row is read, a striker is sent, and the chest comes back or the escape is forfeited.
-- **Item 7's first half is merged: PR #803 (ADR 0497).** A red that holds its tile (AI2 never
-  moves it, and AI1 moves it only to strike: `sight.holders`) is impassable to the goals' walk
-  and the march field. A tile reached only past one reads `BLOCKER_FALL` (1) turn farther, and a
-  plan's kills clear it (`st.gone` through `ctx.turnsOn`). A holder that bars a village or chest
-  is a release, so the stage job sends it a striker (never a lord, a recruit or a boss). Replay
-  `b767c` (Ch16 s4002 a1): won clean, 19 turns, all 4 chests. On the merged head (`t767h`) the
-  same start opened (3,12) but ran out of openers for the (20,y) chests; main's control skipped
-  them too. Under 3% added CPU (in-run profile).
-- **To check in R7 (Ch16 s4002 a1, #767 comment):** the merged PR #803 (`t767h`) took 1 of 4 chests, not 4 as the draft did (`b767c`). Turn 9 sent the spare Chest Key to the convoy, and turn 12's east thief stole Colm's Lockpick. Untested whether the draft-to-merge change did it. If R7's Ch16 still loses the (20,y) chests this way, replay that start with the change off.
-- **What R7 must check for PR #803:** holders are common (Ch16 has 15, mostly guards with
-  AI_A_00/03 and AI_B_03), so every walk now goes round them. Check turn counts and stalls on
-  castle maps with one-tile corridors, and that no chapter's march stops behind a holder.
-- **Item 6 is merged: PR #802 (ADR 0495, ADR 0496).** The wear reads a unit whose heal falls
-  short of the blow (it skipped every Vulnerary holder), and in its second phase a worn unit
-  steps out of reach in the army's reply instead of being sent to a kill. That kill was the
-  over-read (run `wl1`: 29 reads, 13.6 deaths read, 2 came; stepped or held: 5.6 read, 5 came).
-  The wear's heal no longer counts a use the plan itself spends, and a healer's staff is read
-  for one worn unit. Ch21 × 4 starts (`ws1` vs `h0s`): over-cap wear reads 50 → 11, blue deaths
-  12 → 8; witness s4007 a1 (`ws4`): won, 25 turns, 1 death (main 40, 4). Refuted on the way:
-  fewer wear phases, a reply kill from the least-reached tile (PR #802 comments).
-- **What R7 must check for PR #802:** blue deaths on Ch13, Ch15 and Ch21 against R6, and that
-  the wear's over-cap reads come true about as often as they are read (the scratchpad scripts
-  are gone; the count is `protected[].wear` on plans with `die > cap` vs deaths within
-  `phases` turns). Still open on #743: a unit an Elixir heals back is read on the next phase
-  alone (Ch13 s4007's Eirika).
-- **Branches cleaned (2026-11-29):** local branches are `main`, `feat/27-ch07-scenes` (draft
-  PR #485), `feat/767-clear-blocked-job`, `feat/510-w1-look-shadow` (cited by ADR 0401). Every
-  other old branch with commits not on main is a local tag `archive/<branch>` (32, not
-  pushed), so the commits #510 and #743 cite still resolve.
-- **Item 5 is merged: PR #801 (ADR 0494).** Rennac is recruited on the door's turn or not at all
-  (lowering the chase's loss cost a unit a try and recruited no one, `i766c`). The talker waits on
-  her spot (least Talk gap, never beside the door); an acted talker or one beside the door is not
-  ready; a `shut` plan is judged when the best plan opens an unstaged release's door. Ch14 × 5
-  starts (`k766e` vs R6 `r6a14`): Rennac in 5 of 12 tries (2 of 14), clean on 3 of 5 starts (1 of
-  5), blue deaths 6 and 6. Still missed: s4002 a2-a3, s4009 a2. Findings: #766 comment 7247952988.
-- **What R7 must check for PR #801:** Ch14's turn count (held doors: s4007 a2 25 turns vs 15) and
-  whether a held door stalls any other release chapter.
-- **#658 closed (Nicolas, 2026-11-28):** the door keeps its flat `breach`; inside a plan it is not
-  a double count (#658's last comments).
-- **What R7 must check for PR #800:** Ch10's recruit count over all starts, and that `nofell`
-  does not stall Ch13 (Cormag) or Ch14 (Rennac): units held out of a recruit's reach may march
-  slower.
-- **Settled (Nicolas, 2026-11-28): Ch15's stall rule stays, R7 decides.** Once stalled, a die-0
-  hold is idle (ADR 0439), so a 0.5-1.0 assault is played (R6: 4 tries, 5 deaths). If R7 still
-  shows that in Ch15, bring him the count and a concrete change (ADR 0492, #754 comment).
-- **What R7 must check for today's PRs:** Ch21's blue deaths. The heal PRs were proven by unit
-  tests and one replay each (ADR 0430); `x491a` had one death more than `h754a`, read as a
-  sacrifice roll both runs took (0.96-0.98). If Ch21's deaths rise in R7, check the heal pricing
-  (ADR 0490, 0491) first. Not built, on purpose: an Elixir's scarcity (a use price); a separate
-  call for Nicolas.
-- **What R7 must check for PR #799:** Ch13's clean count and blue deaths (longer games now that
-  the boss waits for Cormag).
-- **Ch15 and Ch21 still stall:** Ch15 on ADR 0439 (above, R7 decides). Ch21 s4003 and s4005
-  still stall after PR #802 (`ws1`): their unadmitted turns are over the cap on the next phase
-  or on the Lyon assault (game over 0.82-1.0 on every lord-led plan), not the wear.
+**Do next: Nicolas's call on `feat/766-release-gate` (below), then the R8 fix order.** R7 is
+done and sized; every check the last HANDOFF listed is answered on #764 (comments 7263877856,
+the counts, and 7263982596, the sizing). Read those two, not this file, for R7.
+
+- **R7 (main 0931b663, tags `r7a<N>`, R6's 34 starts, 3 tries each): 16 of 34 clean (R6 12).**
+  Ch10 4/5, Ch13 5/5, Ch14 2/5, Ch15 3/5, Ch16 2/5, Ch19 0/5, Ch21 0/4. Blue deaths 131 (R6
+  119; Ch19 73, Ch21 23). Ch21 stuck 8 of 12 (R6 4). The "8 of 34" in older notes is R4's.
+- **Merged today: PR #805** (`Board.canAct`, #688; no ADR, a bug fix): a unit that has acted or is
+  asleep/berserked makes no hand-off Trade, is no ready talker, and is no kept act. It fixed
+  R7's Ch16 s4005 a3 crash; replay `h688a` won that try.
+- **Waiting on Nicolas: `feat/766-release-gate`** (pushed, ADR 0499, no PR; #766 comment
+  7264574200). Since ADR 0497 the walk walls off holders, so Ch14's (22,17) release listed no
+  strikers or talkers and read staged on turn 1 (root cause confirmed in trace `d766a`). The
+  branch reads a release's gaps on `sight.march(u, tile, open)` and traces each release's
+  `strikers`/`talkers`. Replay `d766b` (Ch14 s4007 a2): the gate now holds (door T13, was T1),
+  but Rennac is still missed and the try ran 27 turns, 3 deaths (was 18, 0): T2's door plans
+  read 0.38 (over the cap), and T3-T13 the talker's spot (22,19) was held by unit 2. The
+  recommendation put to him: add a fix for the occupied talker spot to the branch before a PR.
+- **Settled by R7:** Ch15's stall rule (ADR 0439) stays and the item is closed: 0 deaths from
+  forced over-cap assaults (R6: 5). #739 stays on hold (comment 7261185380: Ch19's read-0
+  deaths are fog-hidden killers, not the copy's targeting). #711's Ch21 chest rows are not
+  reproduced on main (comment 7261362052).
+- **The R8 order (my proposal from the sizing; not yet agreed):**
+  1. Ch14's gate (the branch above, with the talker spot).
+  2. A release's striker that is sent but never arrives: Ch16 loot (4 of 8 lootings had no
+     striker staged; the thief runs) and Ch19's west chests (0 of 12 won back).
+  3. An army idle beside its objective with no plan under the cap that strikes: Ch15 (5
+     stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
+     s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
+  4. Ch13: Eirika walks to the west edge on T5 at a read of 0-0.17 and Cormag lands beside her
+     (3 of 5 losses). Ch10 s4009: Franz benched, Eirika never Talks Amelia (3 of 3).
+- **Owed checks:** Ch16 s4002 a1's Lockpick/Chest-Key loss reproduced in R7 (0 of 4 chests);
+  the change-off replay of PR #803's draft-to-merge diff is still owed (#767 comment).
 - **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
-  --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6's campaigns are
-  `b640e-cs-s*`, not `cs-s*`, which stop at chapter 7). Traces: `$(PT_VANILLA=1
-  tools/playtest/run.sh --simdir)/traces/`. Self-heals have 3 uses, so a used item stays in the
-  bag: read heals from plan keys (`<id>>item@x,y>nil#<slot>`) and HP from `phase` records.
-
-
+  --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6/R7's campaigns
+  are `b640e-cs-s*`). Traces: `references/sim/vanilla/c25b145e3745/traces/<tag>-b640e-cs-s<seed>/`.
+  A plan record's `considered[].rank` holds key/admitted/max_die; `jobs[].chosen` marks a fresh
+  solve only (a held job is in `goals`); `releases[]` now carries strikers/talkers on the branch.
+- **One checkout:** a replay reads this tree's code, so never switch branches while one runs.
 
 **The work is #764, the bot redesign** (Nicolas, 2026-11-24). Read its body, which is the plan.
 R1 #765 done (PR #769); R2 #766's stage job, route loss and Talk-recruit fix merged (PR #773);
