@@ -13,24 +13,28 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is 82506821 + HANDOFF commits)
+## Next session starts here (2026-11-29; main is 03676021 + HANDOFF commits)
 
-**Do next: finish item 6 on draft PR #802 (branch `feat/743-heal-short-wear`), iterating with cheap
-subagents until solved (Nicolas, 2026-11-29).** Then item 7, then one R7 set over the batch.
-- **Cause, confirmed:** the wear (ADR 0421) skipped every Vulnerary holder; in R6 it read 115 of
-  30,478 unit readings, and 21 of the 24 deaths shaped "wounded under the cap, no plan under it
-  next turn" held one. PR #802 (ADR 0495) wears a unit whose heal falls short, carries the heal
-  between phases, budget 512, and reads a blow that killed in the copy as its least killing
-  damage (`sight.uncapped`, e72933c8). Review (medium) done, all findings fixed; no re-review yet.
-- **Why it is held:** read right, the widened wear over-reads: Ch21 s4007 a1 (`w495k`) stuck at
-  53 turns, 40 of 60 decisions with no admitted plan, 7.7 expected deaths read and 3 came true
-  (main `w495m`: won, 40 turns, 14 of 41). Table: PR #802 comment 7249944044.
-- **Next test (the cheap lead, untested):** the wear's third phase is a copy of the second's
-  strikes (unit holding, same enemies again). Replay the same game with `M.WEAR = 2` (local,
-  uncommitted) and compare admitted turns, over-cap reads vs deaths, Innes (charId 11) and
-  charId 29. Command: `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s4007
-  --chapter 21 --last 21 --attempts 1 --scout --route 1 --seal-at 10`. The analysis one-liners are
-  in this session's PR comment; Ch13 s4007's Eirika holds an Elixir and is not this fix's witness.
+**Do next: item 7 on #764's body, "After R6": R3's clear-blocker jobs (#767).** Then one R7 set
+over the batch (items 1-7). PR #774 (closed) is that work's last try; its branch
+`feat/767-clear-blocked-job` is kept on origin for it.
+- **Item 6 is merged: PR #802 (ADR 0495, ADR 0496).** The wear reads a unit whose heal falls
+  short of the blow (it skipped every Vulnerary holder), and in its second phase a worn unit
+  steps out of reach in the army's reply instead of being sent to a kill. That kill was the
+  over-read (run `wl1`: 29 reads, 13.6 deaths read, 2 came; stepped or held: 5.6 read, 5 came).
+  The wear's heal no longer counts a use the plan itself spends, and a healer's staff is read
+  for one worn unit. Ch21 × 4 starts (`ws1` vs `h0s`): over-cap wear reads 50 → 11, blue deaths
+  12 → 8; witness s4007 a1 (`ws4`): won, 25 turns, 1 death (main 40, 4). Refuted on the way:
+  fewer wear phases, a reply kill from the least-reached tile (PR #802 comments).
+- **What R7 must check for PR #802:** blue deaths on Ch13, Ch15 and Ch21 against R6, and that
+  the wear's over-cap reads come true about as often as they are read (the scratchpad scripts
+  are gone; the count is `protected[].wear` on plans with `die > cap` vs deaths within
+  `phases` turns). Still open on #743: a unit an Elixir heals back is read on the next phase
+  alone (Ch13 s4007's Eirika).
+- **Branches cleaned (2026-11-29):** local branches are `main`, `feat/27-ch07-scenes` (draft
+  PR #485), `feat/767-clear-blocked-job`, `feat/510-w1-look-shadow` (cited by ADR 0401). Every
+  other old branch with commits not on main is a local tag `archive/<branch>` (32, not
+  pushed), so the commits #510 and #743 cite still resolve.
 - **Item 5 is merged: PR #801 (ADR 0494).** Rennac is recruited on the door's turn or not at all
   (lowering the chase's loss cost a unit a try and recruited no one, `i766c`). The talker waits on
   her spot (least Talk gap, never beside the door); an acted talker or one beside the door is not
@@ -54,8 +58,9 @@ subagents until solved (Nicolas, 2026-11-29).** Then item 7, then one R7 set ove
   call for Nicolas.
 - **What R7 must check for PR #799:** Ch13's clean count and blue deaths (longer games now that
   the boss waits for Cormag).
-- **Ch15 and Ch21 still stall:** Ch15 on ADR 0439 (above, R7 decides); Ch21's Lyon assault reads game over
-  0.82-1.0 on every lord-led plan (item 6, one-phase admission).
+- **Ch15 and Ch21 still stall:** Ch15 on ADR 0439 (above, R7 decides). Ch21 s4003 and s4005
+  still stall after PR #802 (`ws1`): their unadmitted turns are over the cap on the next phase
+  or on the Lyon assault (game over 0.82-1.0 on every lord-led plan), not the wear.
 - **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
   --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6's campaigns are
   `b640e-cs-s*`, not `cs-s*`, which stop at chapter 7). Traces: `$(PT_VANILLA=1
