@@ -36,6 +36,7 @@ chest rows (#711, #688), then one R7 set over the batch (#764 "After R6" items 1
   `b767c` (Ch16 s4002 a1): won clean, 19 turns, all 4 chests. On the merged head (`t767h`) the
   same start opened (3,12) but ran out of openers for the (20,y) chests; main's control skipped
   them too. Under 3% added CPU (in-run profile).
+- **To check in R7 (Ch16 s4002 a1, #767 comment):** the merged PR #803 (`t767h`) took 1 of 4 chests, not 4 as the draft did (`b767c`). Turn 9 sent the spare Chest Key to the convoy, and turn 12's east thief stole Colm's Lockpick. Untested whether the draft-to-merge change did it. If R7's Ch16 still loses the (20,y) chests this way, replay that start with the change off.
 - **What R7 must check for PR #803:** holders are common (Ch16 has 15, mostly guards with
   AI_A_00/03 and AI_B_03), so every walk now goes round them. Check turn counts and stalls on
   castle maps with one-tile corridors, and that no chapter's march stops behind a holder.
