@@ -1961,12 +1961,12 @@ end
 local STAYS_PUT = {}
 for _, c in ipairs({ 0x00, 0x03, 0x06, 0x07, 0x0E, 0x14, 0x15, 0x1B, 0x1C }) do STAYS_PUT[c] = true end
 M.AI_CMD_ACTION = 0x05
--- Every command script `index` can reach, each asked of `visit(cmd)` once: true stops the walk
+-- reachScript: every command script `index` can reach, each asked of `visit(cmd)` once: true stops the walk
 -- with "unread" (visit's own verdict). -> "unread" when visit stopped it or the walk cannot be
 -- read (a label that is not there, a script past M.AI_SCR_LIMIT commands), else "read"; and the
 -- script's field and after (scriptFlow). The one reachability walk M.scriptStaysPut and
 -- M.scriptReadsReds share.
-local function walkScript(mem, scripts, index, visit)
+local function reachScript(mem, scripts, index, visit)
     local field, after = scriptFlow(mem, scripts, index)
     local reach, queue = {}, { 0 }
     while #queue > 0 do
@@ -1984,7 +1984,7 @@ local function walkScript(mem, scripts, index, visit)
 end
 
 function M.scriptStaysPut(mem, scripts, index, strikes)
-    return walkScript(mem, scripts, index, function(cmd)
+    return reachScript(mem, scripts, index, function(cmd)
         return not (STAYS_PUT[cmd] or strikes and cmd == M.AI_CMD_ACTION)
     end) == "read"
 end
@@ -1992,7 +1992,7 @@ end
 function M.scriptReadsReds(mem, scripts, index)
     -- every command the script can reach, and whether one of them is an action
     local hasAction = false
-    local walk, field, after = walkScript(mem, scripts, index, function(cmd)
+    local walk, field, after = reachScript(mem, scripts, index, function(cmd)
         if SCRIPT_CMD.action[cmd] then hasAction = true; return false end
         return not SCRIPT_CMD.neutral[cmd] and not SCRIPT_CMD.move[cmd]
     end)

@@ -3506,7 +3506,8 @@ end
 -- matches), so the stage job (sendStagers) sends the nearest free striker. Due while it bars a
 -- tile: once it falls or the tile closes it is no release. Never a recruit (his Talk is a job of
 -- its own), nor a boss (on a boss map his death is the win, which forfeits the tile: ADR 0492's
--- plan without the win refuses that kill, so a striker sent there is a wasted trip). The kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
+-- plan without the win refuses that kill, so a striker sent there is a wasted trip). The
+-- kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
 function M.blockersOf(ctx, out)
     local s = ctx.sight
     if not (s.holders and s.canExplore and s.explorable) then return end

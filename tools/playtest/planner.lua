@@ -2094,8 +2094,8 @@ function M.plan(Bot, board, sight, style, opts)
                     local x, y = p.x + dx, p.y + dy
                     if not ok and (dx ~= 0 or dy ~= 0) and x >= 0 and y >= 0
                         and x < map.w and y < map.h then
-                        -- the walk round the holders (sight.solidFor): the game's move map
-                        -- blocks a red standing on the way, as it does the healer's reach
+                        -- the walk goes round the holders (sight.solidFor), as the game's move
+                        -- map does: a red standing on the way bars the healer's reach too
                         local t = sight.turnsTo(q.unit, healer, { x = x, y = y })
                         ok = t ~= nil and t <= 1 + M.DUST
                     end
