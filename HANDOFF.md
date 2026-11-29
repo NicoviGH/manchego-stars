@@ -13,15 +13,21 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is c28f81a6 + HANDOFF commits)
+## Next session starts here (2026-11-29; main is 251db2de + HANDOFF commits)
 
-**Do next: item 7's second half on #764's body, "After R6": a looter's loot won back by its
-kill (#767, #711).** The game sets US_DROP_ITEM on a thief that loots a chest, and the record counts the chest
-kept when our unit kills it (`won_back`, ADR 0475's end state). But a looted chest drops off the
-goals, so the kill is worth nothing (planner `chanceOf` keeps a tile only for a looter killed
-*before* it loots). R6's witnesses: Ch16 s4003 a1, a2 and s4009 a1, where the west thief
-(charId 100) took (3,12) on turns 9-10. The plan is #767 comment 7259375276, item 3. Then Ch19's
-fog (#739) and Ch21's chest rows (#711, #688), then one R7 set over the batch (items 1-7).
+**Do next: Ch19's fog (#739, on hold; check whether its reopen condition is met), then Ch21's
+chest rows (#711, #688), then one R7 set over the batch (#764 "After R6" items 1-7).**
+- **Item 7's second half is merged: PR #804 (ADR 0498).** A chest a thief emptied and kept the
+  item of (`exploreLog.looted`) is a loot goal on the red still holding it (`Goals.looters`:
+  alive, US_DROP_ITEM, the item last; never a recruit or a boss; one goal per unit). It is worth
+  the chest's worth, closes on the escape the forecast plays (the looter is watched), and is
+  taken by a plan's kill (`st.loots`). The stage job sends it a striker (`Bot.lootersOf`,
+  `Bot.redRelease`). `Goals.isRecruit` is now the one "recruit to spare" test. The record's
+  `wonBack` spends one drop per chest.
+- **What R7 must check for PR #804:** no replay reached a looting. In `l767a`/`l767b`/`l767c`
+  (Ch16 s4003 a1-a2, s4009 a1) a unit opened (3,12) before the thief could; s4003 a2 won clean
+  in 18 turns. So R7 is the goal's first in-game test: on any try where a thief loots, check a
+  `loot:` row is read, a striker is sent, and the chest comes back or the escape is forfeited.
 - **Item 7's first half is merged: PR #803 (ADR 0497).** A red that holds its tile (AI2 never
   moves it, and AI1 moves it only to strike: `sight.holders`) is impassable to the goals' walk
   and the march field. A tile reached only past one reads `BLOCKER_FALL` (1) turn farther, and a
