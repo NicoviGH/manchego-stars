@@ -13,10 +13,24 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-28, late night; main is 82506821 + HANDOFF commits)
+## Next session starts here (2026-11-29; main is 82506821 + HANDOFF commits)
 
-**Do next: #764's body, "After R6", item 6 (one-phase admission, #743).** Then item 7, then one R7 set
-over the batch (#764's body).
+**Do next: finish item 6 on draft PR #802 (branch `feat/743-heal-short-wear`), iterating with cheap
+subagents until solved (Nicolas, 2026-11-29).** Then item 7, then one R7 set over the batch.
+- **Cause, confirmed:** the wear (ADR 0421) skipped every Vulnerary holder; in R6 it read 115 of
+  30,478 unit readings, and 21 of the 24 deaths shaped "wounded under the cap, no plan under it
+  next turn" held one. PR #802 (ADR 0495) wears a unit whose heal falls short, carries the heal
+  between phases, budget 512, and reads a blow that killed in the copy as its least killing
+  damage (`sight.uncapped`, e72933c8). Review (medium) done, all findings fixed; no re-review yet.
+- **Why it is held:** read right, the widened wear over-reads: Ch21 s4007 a1 (`w495k`) stuck at
+  53 turns, 40 of 60 decisions with no admitted plan, 7.7 expected deaths read and 3 came true
+  (main `w495m`: won, 40 turns, 14 of 41). Table: PR #802 comment 7249944044.
+- **Next test (the cheap lead, untested):** the wear's third phase is a copy of the second's
+  strikes (unit holding, same enemies again). Replay the same game with `M.WEAR = 2` (local,
+  uncommitted) and compare admitted turns, over-cap reads vs deaths, Innes (charId 11) and
+  charId 29. Command: `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s4007
+  --chapter 21 --last 21 --attempts 1 --scout --route 1 --seal-at 10`. The analysis one-liners are
+  in this session's PR comment; Ch13 s4007's Eirika holds an Elixir and is not this fix's witness.
 - **Item 5 is merged: PR #801 (ADR 0494).** Rennac is recruited on the door's turn or not at all
   (lowering the chase's loss cost a unit a try and recruited no one, `i766c`). The talker waits on
   her spot (least Talk gap, never beside the door); an acted talker or one beside the door is not
