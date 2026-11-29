@@ -484,9 +484,16 @@ local function sightOf(o)
             return not m and {} or m[1] and m or { m }
         end
     end
-    -- who holds a heal of its own, whatever its HP (sight.salve); a fixture that names none
-    -- has no read, and the planner reads no wear
-    if o.salve then s.salve = function(u) return o.salve[u.id] == true end end
+    -- who holds a heal of its own, whatever its HP (sight.salve): o.salve[id] = the HP it heals
+    -- (uses 3), or { amount, uses }; a fixture that names none has no read, and the planner
+    -- reads no wear
+    if o.salve then
+        s.salve = function(u)
+            local h = o.salve[u.id]
+            if type(h) == "number" then return { amount = h, uses = 3 } end
+            return h or nil
+        end
+    end
     -- the fog read's strike (sight.strike with `from`, the fog's edge): o.fogStrike(u, e, x, y,
     -- fx, fy) answers it; a strike with no `from` is the fake's own
     if o.fogStrike then
@@ -620,6 +627,7 @@ local function sightOf(o)
     s.odds = Sight.odds
     s.jointAt = Sight.jointAt
     s.likeliestLeft = Sight.likeliestLeft
+    s.leastLeft = Sight.leastLeft
     s.splitFloor = Sight.SPLIT_FLOOR
     -- each strike played on its target at the HP the plan gives it; the lookahead's second
     -- phase (o.nextPhase, sight.nextPhase) also says each unit's HP when it begins, the plan's
@@ -12386,11 +12394,34 @@ do
     board, sight, st = wears(40)
     check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: 40 HP outlasts three blows of 12")
 
-    -- a heal of its own: its HP does not carry, the next phase alone is read
-    board, sight, st = wears(27, { salve = { [0x01] = true } })
+    -- a heal of its own that brings it back to 27 after the blow of 12: the next phase alone is
+    -- read, and no second phase is asked for it
+    board, sight, st = wears(27, { salve = { [0x01] = 12 } })
     a, plan, cost = Planner.plan(B, board, sight, st)
-    check(at(a), "1,0", "wear: a unit holding its own heal is read on the next phase")
+    check(at(a), "1,0", "wear: a heal that restores the blow, the next phase alone is read")
     check(cost.look.wear, 0, "wear: no second phase asked for it")
+
+    -- test_a_heal_short_of_the_blow_still_carries_the_hp (ADR 0495): a Vulnerary of 10 after
+    -- each blow of 12 (27, 15, 25, 13, 23, 11) outlasts three phases, so the march goes, but
+    -- it is read; one of 3 (27, 15, 18, 6, 9, dead) does not, and A stays out. On main any
+    -- heal of its own hid the later phases, and this march was played
+    board, sight, st = wears(27, { salve = { [0x01] = 10 } })
+    a, plan, cost = Planner.plan(B, board, sight, st)
+    check(at(a), "1,0", "wear: a Vulnerary's 10 a turn outlasts three blows of 12 on 27")
+    check(cost.look.wear > 0, true, "wear: a heal short of the blow is read on the later phases")
+    board, sight, st = wears(27, { salve = { [0x01] = 3 } })
+    check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: a heal of 3 a turn, the third blow kills: A stays out")
+    -- its uses: one use of 10 heals once (27, 15, 25, 13, 13, 1), a second blow of 12 still
+    -- lives; with a blow of 12 and 1 HP left by the third, so the march goes, read on its HP
+    board, sight, st = wears(27, { salve = { [0x01] = { amount = 10, uses = 1 } } })
+    a, plan = Planner.plan(B, board, sight, st)
+    local march1
+    for _, c in ipairs(plan.considered) do
+        if c.acts[1] == "1>wait@1,0>nil" then march1 = c end
+    end
+    check(march1 and march1.rank.max_die, 0, "wear: one use heals once, 1 HP left after three blows")
+    board, sight, st = wears(25, { salve = { [0x01] = { amount = 10, uses = 1 } } })
+    check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: one use of 10 on 25 HP, the third blow kills")
 
     -- a staff of the army's one turn away: the same
     local H = blue(0x02, 1, 0, 1, { minRange = false })
@@ -12398,6 +12429,11 @@ do
                                    reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                              [0x02] = tiles({ 0, 1 }) } }, H)
     check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: a staff within a turn, the march goes")
+    -- that staff heals 3 a turn (ADR 0495): short of the blow, the third blow kills, A stays out
+    board, sight, st = wears(27, { staves = { [0x02] = { { slot = 0, amount = 3 } } },
+                                   reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
+                                             [0x02] = tiles({ 0, 1 }) } }, H)
+    check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: a staff of 3 a turn is short of the blow")
 
     -- that staff too far to reach it next turn (MOV 5, 13 tiles off): A stays out again
     H = blue(0x02, 1, 14, 0, { minRange = false })

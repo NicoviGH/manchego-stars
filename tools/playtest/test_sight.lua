@@ -2714,6 +2714,37 @@ do
     check(table.concat(ps, " "), "0.2 0.3 0.5", "ways: dead, alive and the counter kill, alive and not")
 end
 
+-- Sight.damage's heal step, Sight.leastLeft and Sight.bestSalve (ADR 0495, the planner's wear)
+do
+    local function dist(d)
+        local out = {}
+        for k, v in pairs(d) do out[#out + 1] = k .. "=" .. v end
+        table.sort(out)
+        return table.concat(out, " ")
+    end
+    -- 27 HP of 27: a sure 12, a heal of 10, a sure 12 again: 15, then 25, then 13 (14 taken)
+    check(dist(Sight.damage({ { [12] = 1 }, { heal = 10, maxhp = 27 }, { [12] = 1 } }, 27)), "14=1",
+          "damage: a heal between two blows gives back its HP")
+    -- a heal never lifts it past max HP: a 5 then 10 heals 5 back, to 27 (0 taken)
+    check(dist(Sight.damage({ { [5] = 1 }, { heal = 10, maxhp = 27 } }, 27)), "0=1",
+          "damage: a heal stops at max HP")
+    -- a unit below max HP (20 of 27) heals up to its max: 7 above where it started (-7)
+    check(dist(Sight.damage({ { heal = 10, maxhp = 27 } }, 20)), "-7=1",
+          "damage: a heal from 20 of 27 stops at 27")
+    -- a dead unit stays dead: 27 taken is death, the heal gives nothing back
+    check(dist(Sight.damage({ { [27] = 0.5, [0] = 0.5 }, { heal = 10, maxhp = 27 } }, 27)), "0=0.5 27=0.5",
+          "damage: a heal revives no one")
+    check(Sight.leastLeft({ { [0] = 0.3, [10] = 0.6, [30] = 0.1 } }, 25), 15,
+          "leastLeft: the least HP it lives at, a death aside")
+    check(Sight.leastLeft({ { [30] = 1 } }, 25), nil, "leastLeft: nil when it never lives")
+    local s = Sight.bestSalve({ { item = 0x036C, amount = 10 }, { item = 0x016D, amount = 99 },
+                                { item = 0x026C, amount = 10 } })
+    check(s.amount .. "/" .. s.uses, "99/1", "bestSalve: the Elixir heals most, its one use")
+    s = Sight.bestSalve({ { item = 0x036C, amount = 10 }, { item = 0x026C, amount = 10 } })
+    check(s.amount .. "/" .. s.uses, "10/5", "bestSalve: two Vulneraries, every use of the amount")
+    check(Sight.bestSalve({}), nil, "bestSalve: nil when it holds none")
+end
+
 -- Sight.likeliestLeft (#743, ADR 0463): the HP a unit keeps at the likeliest outcome it lives
 -- through, never the mean (an HP the game cannot produce)
 do

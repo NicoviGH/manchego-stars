@@ -10,6 +10,10 @@ issues: [510]
 **Decided (Nicolas, 2026-11-15, on #510 comment 6903393935): the wear, three phases, its own
 budget. It amends ADR 0389.**
 
+**Amended by ADR 0495 (2026-11-28):** "no heal can reach it" is now "no heal brings it back": a
+unit holding a Vulnerary, or with a staff in reach, is still worn when the heal falls short of
+what the phase can take, and the heal is carried between the phases.
+
 **The problem.** On Ephraim's Ch9 (start `lap3p-cs-s4006/23`, careful) Colm (charId 9, a thief)
 went ahead of the army on his own. A Mercenary (unit 157, class 0x0F) struck him for 12 each enemy
 phase. Each turn the cap (ADR 0384) read the next phase only: 27 HP survives one hit, so his

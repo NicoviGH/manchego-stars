@@ -111,8 +111,8 @@
 -- wear read, whose `die` is the wear's reading of the later phases alone), capDie (when
 -- extended: `die` as it stood before the second phase, the next phase and the wear, which
 -- admission and the idle rule read: ADR 0470), wear (what the
--- phases after the next add for a unit no heal of the army's reaches, and `phases` how many were
--- read: ADR 0421, M.WEAR; `die` counts it) }, lookahead =
+-- phases after the next add for a unit the turn between cannot heal back, and `phases` how
+-- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
 -- { trigger = the kinds M.triggers found | nil, extended, skipped, calls, deep, wear (the wear's
 -- calls, ADR 0421), wear_skipped (its plans past the budget) }, audit = the
 -- failure audit's (FR-020): { offered_n = how many acts Bot.candidates offered, mend_rounds =
@@ -256,14 +256,16 @@ M.ADVANCE_MIN = 0.05
 -- (#570)
 M.LOOK_DECISION = 8
 M.LOOK_ATTEMPT = 128
--- the wear (ADR 0421): the most enemy phases a unit's HP is carried over while no heal of the
--- army's can reach it. 3, the least that read Colm's Ch9 death (27 HP outlives two hits of 12:
--- runs wg2x23 and wg3x23, #510). Its own budget of sight.nextPhase calls, beside the
--- lookahead's: a decision and an attempt. The most seen were 57 and 122 (vanilla Ch11,
--- lap3e/11, run wn11), so neither cut any of the 31 games behind the ADR
+-- the wear (ADR 0421, 0495): the most enemy phases a unit's HP is carried over while the
+-- army cannot heal it back. 3, the least that read Colm's Ch9 death (27 HP outlives two hits of
+-- 12: runs wg2x23 and wg3x23, #510). Its own budget of sight.nextPhase calls, beside the
+-- lookahead's: a decision and an attempt, set so it cuts no game. The most seen were 57 and 122
+-- (vanilla Ch11, lap3e/11, run wn11); once a unit whose Vulnerary falls short is read too (ADR
+-- 0495), vanilla Ch21 s4007 a1 spent 256 by turn 21 of 41 (run w495b), so the attempt's is 512
+-- (about 0.11 CPU s a call)
 M.WEAR = 3
 M.WEAR_DECISION = 64
-M.WEAR_ATTEMPT = 256
+M.WEAR_ATTEMPT = 512
 -- Whether a plan's `took` ids hold a goal (a visit, chest or talk). A convoy use is no goal: the
 -- plan only moves an item. Pure.
 function M.tookGoal(took)
@@ -2073,19 +2075,16 @@ function M.plan(Bot, board, sight, style, opts)
     -- a protected unit's `first`): over the cap they rank ahead of the two-phase ones
     -- (M.outranks), which the lookahead's call overwrites.
     -- Whether healer `q` (a plan's entry: unit, x, y), from where the plan leaves it, can stand
-    -- within one of its staves' reach of `p`'s tile next turn: a tile 1 to that reach away
-    -- (Manhattan, as the game's staff range), on the map, that its own MOV gets it to.
+    -- within reach `r` of `p`'s tile next turn (one of its staves' own reach): a tile 1 to r
+    -- away (Manhattan, as the game's staff range), on the map, that its own MOV gets it to.
     -- sight.turnsTo with the healer's tile as its `tile` (GenerateExtendedMovementMap: the costs
     -- out from it, units not blocking, as for the AI), read at each tile. Memoised for the
-    -- decision per healer, its tile and the tile healed.
+    -- decision per healer, its tile, the reach and the tile healed.
     local healReach = {}
-    local function healsNext(q, p)
-        local k = q.unit.id .. "@" .. q.x .. "," .. q.y .. ">" .. p.x .. "," .. p.y
+    local function healsNext(q, p, r)
+        local k = q.unit.id .. "@" .. q.x .. "," .. q.y .. ">" .. p.x .. "," .. p.y .. "/" .. r
         if healReach[k] == nil then
-            local r, ok = 0, false
-            for _, sv in ipairs(sight.staves and sight.staves(q.unit) or {}) do
-                r = math.max(r, sv.range or 1)
-            end
+            local ok = false
             local healer, map = { x = q.x, y = q.y }, board.map
             for dx = -r, r do
                 local span = r - math.abs(dx)
@@ -2170,14 +2169,19 @@ function M.plan(Bot, board, sight, style, opts)
     -- it is score()'s death and never the phase's; one that leaves it standing leaves it on
     -- that HP plus `heal`, what the plan heals it by after, and the phase strikes it there
     -- (PR #585 re-review: a heal after the counter is no heal for a unit the counter killed).
+    -- `low`: the least HP the unit can be left alive at, over every way (the wear's gate, ADR
+    -- 0495); nil when it is struck by nothing or lives in no way.
+    local leastLeft = sight.leastLeft
+    local function lower(a, b) return (a and b) and math.min(a, b) or a or b end
     local function struckIn(strikes, units)
         local onUnit, res, none = blowsOn(strikes), {}, 1
         for _, u in ipairs(units) do
             local phase = onUnit[u.id] or {}
             local d, t = odds(phase, u.hp)
             local sh = u.maxhp and (u.maxhp - u.hp) + t
+            local low = leastLeft and #phase > 0 and leastLeft(phase, u.hp) or nil
             if u.back then
-                d, sh = 0, 0
+                d, sh, low = 0, 0, nil
                 for b, pb in pairs(u.back[1]) do
                     if pb > 0 and b >= u.fought then
                         sh = sh + pb * u.maxhp
@@ -2186,10 +2190,11 @@ function M.plan(Bot, board, sight, style, opts)
                         local pd, pt = odds(phase, left)
                         d = d + pb * pd
                         sh = sh + pb * ((u.maxhp - left) + pt)
+                        if leastLeft and #phase > 0 then low = lower(low, leastLeft(phase, left)) end
                     end
                 end
             end
-            res[u.id] = { d = d, t = t, sh = sh, n = #phase }
+            res[u.id] = { d = d, t = t, sh = sh, n = #phase, low = low }
             if gameOver[u.charId] then none = none * (1 - d) end
         end
         return res, none
@@ -2446,7 +2451,7 @@ function M.plan(Bot, board, sight, style, opts)
         for i, p in ipairs(st.weights) do st.weights[i] = math.floor(p * 1e4 + 0.5) / 1e4 end
         -- each unit's chance to die, HP lost and the strikes on it, over every way the phase went
         local judged = st.base
-        local die, taken, short, struck = {}, {}, {}, {}
+        local die, taken, short, struck, low = {}, {}, {}, {}, {}
         local byWay = {}   -- per unit, per way: its share of the death chance there
         -- the chance the game ends in the phase: per outcome, any unit whose death ends it
         -- dies there; deaths in one outcome may come together, never across outcomes
@@ -2501,28 +2506,40 @@ function M.plan(Bot, board, sight, style, opts)
         for i, w in ipairs(ways) do
             hitOf[i] = inWay(hit, w, function(u) return u.id end, "back")
         end
-        -- The wear (ADR 0421): whether a heal of the army's can reach a unit of the plan
-        -- before the enemy phase after the next. None can when it holds none of its own
-        -- (sight.salve) and no staff of the army's gets within its reach next turn (healsNext).
-        -- Its HP then carries from phase to phase.
-        local plannedBy, unhealed = {}, {}
+        -- The wear (ADR 0421, 0495): what the army can heal a unit of the plan by in each of the
+        -- M.WEAR - 1 turns between the next enemy phase and the last it reads: the more of its own
+        -- best heal (sight.salve, while its uses last) and the best staff of a healer of the army
+        -- that gets within that staff's reach of it next turn (healsNext; the staff's amount
+        -- every turn, as the healer stays by). The judged phase then decides (`worn`, below)
+        -- whether its HP carries: a heal that holds it at what it has now in every way leaves
+        -- the next phase as its reading, one that falls short (a Vulnerary's 10 after a blow of
+        -- 25) is carried into the phases after.
+        local plannedBy, healsOf = {}, {}
         for _, p in ipairs(planned) do plannedBy[p.unit.id] = p end
-        -- -> the enemy phases the unit meets before a heal of the army's can reach it: 1 when one
-        -- reaches it next turn, M.WEAR at most
-        local function carries(id)
-            if unhealed[id] ~= nil then return unhealed[id] end
-            local p, n = plannedBy[id], 1
-            if p ~= nil and sight.salve ~= nil and sight.turnsTo ~= nil and not sight.salve(p.unit) then
-                n = M.WEAR
+        -- -> { [turn] = HP healed }, or nil when the wear has no read (no salve or move read)
+        local function healsFor(id)
+            if healsOf[id] ~= nil then return healsOf[id] or nil end
+            local p, out = plannedBy[id], false
+            if p ~= nil and sight.salve ~= nil and sight.turnsTo ~= nil then
+                local own, staff = sight.salve(p.unit), 0
                 for _, q in ipairs(planned) do
-                    if q ~= p and healsNext(q, p) then
-                        n = 1
-                        break
+                    if q ~= p then
+                        for _, sv in ipairs(sight.staves and sight.staves(q.unit) or {}) do
+                            if (sv.amount or 0) > staff and healsNext(q, p, sv.range or 1) then
+                                staff = sv.amount
+                            end
+                        end
                     end
                 end
+                out = {}
+                local uses = own and own.uses or 0
+                for i = 1, M.WEAR - 1 do
+                    out[i] = staff
+                    if uses > 0 and own.amount > staff then out[i], uses = own.amount, uses - 1 end
+                end
             end
-            unhealed[id] = n
-            return n
+            healsOf[id] = out
+            return out or nil
         end
         local ends = endsIn(st)
         -- The key a thief takes in the phase (#711): per unit a thief robs of its last chest
@@ -2571,6 +2588,7 @@ function M.plan(Bot, board, sight, style, opts)
                 taken[id] = (taken[id] or 0) + o.p * r.t
                 if r.sh then short[id] = (short[id] or 0) + o.p * r.sh end
                 struck[id] = math.max(struck[id] or 0, r.n)
+                if o.p > M.DUST then low[id] = lower(low[id], r.low) end
             end
             overAll = overAll + o.p * (1 - none)
             -- the strikers our counters fell (felled): the boss, or a Rout's last enemy, is the win
@@ -2680,12 +2698,17 @@ function M.plan(Bot, board, sight, style, opts)
         st.advances, st.woundOnly = advances(st, fell, countered)
         -- each way the phase went and its units' HP there, for the wear's later phases
         st.outcomes, st.hitOf = outcomes, hitOf
-        -- the units the phase strikes that no heal of the army's reaches after it, in id order
-        st.worn, st.wearFor = {}, {}
+        -- the units the phase strikes that the turn after cannot heal back to the HP they have
+        -- now in every way they live (its least HP alive, `low`, plus the first turn's heal), in
+        -- id order: their HP carries through M.WEAR phases, the heals between (ADR 0495). One
+        -- every way kills has no later phase to read
+        st.worn, st.wearFor, st.wearHeals = {}, {}, {}
         for _, p in ipairs(planned) do
-            if (struck[p.unit.id] or 0) > 0 and carries(p.unit.id) > 1 then
-                st.worn[#st.worn + 1] = p.unit.id
-                st.wearFor[p.unit.id] = carries(p.unit.id)
+            local id = p.unit.id
+            local heals = (struck[id] or 0) > 0 and healsFor(id)
+            if heals and (not leastLeft or (low[id] ~= nil and low[id] + heals[1] < p.unit.hp)) then
+                st.worn[#st.worn + 1] = id
+                st.wearFor[id], st.wearHeals[id] = M.WEAR, heals
             end
         end
         -- what the plan's strikes spend of their weapons, and its hires, at the gold's points
@@ -2953,16 +2976,18 @@ function M.plan(Bot, board, sight, style, opts)
         local function r4(x) return math.floor(x * 1e4 + 0.5) / 1e4 end
         return { base = r4(st.base), max_die = r4(most), sum_die = r4(sum) }
     end
-    -- The wear (ADR 0421): a unit the judged phase strikes that no heal of the army's reaches
-    -- before the phase after it (judge's st.worn) is read on M.WEAR enemy phases, its HP
-    -- carried from each into the next. The second is played by the game's AI after our army's
-    -- reply (sight.nextPhase); each one past it is taken as the second again. Its
+    -- The wear (ADR 0421, 0495): a unit the judged phase strikes that the turn after cannot
+    -- heal back to the HP it has now (judge's st.worn) is read on M.WEAR enemy phases, its HP
+    -- carried from each into the next, with what the army can heal it by each turn between
+    -- (st.wearHeals). The second is played by the game's AI after our army's
+    -- reply (sight.nextPhase); each one past it is taken as the second again. The second
+    -- phase's AI chooses on the unhealed HP: the heal is counted on its strikes, not played. Its
     -- chance to die is that of dying in any of them: each way the next phase went (judge's
     -- st.outcomes, on that way's HP: st.hitOf), the same ways its own death is read over, then
     -- the later phases' strikes on what is left. A unit whose death ends the game adds its
     -- later death to the game over, as the lookahead's second phase does.
-    -- Only such a unit takes the later phases here: for any other the turn between can
-    -- restore it, and the hold is no reading (ADR 0389's amendment of 2026-11-08). One
+    -- Only such a unit takes the later phases here: any other the turn between heals back,
+    -- and the hold is no reading (ADR 0389's amendment of 2026-11-08). One
     -- sight.nextPhase call a plan, within its own budget beside the lookahead's: M.WEAR_DECISION
     -- a decision and opts.budget.wear left of M.WEAR_ATTEMPT. A plan past it keeps the one-phase
     -- reading and is counted (`wear_skipped`): botrun records a wear_budget anomaly.
@@ -3002,17 +3027,29 @@ function M.plan(Bot, board, sight, style, opts)
             local first = #units > 0 and struckIn(o1.strikes, units)
             for _, u in ipairs(units) do
                 one[u.id] = (one[u.id] or 0) + o1.p * first[u.id].d
+                local heals = st.wearHeals[u.id] or {}
                 for _, o2 in ipairs(seconds) do
-                    -- the phases past the second: the second's strikes on it again, each only
-                    -- while its striker has outlived our counters before it
-                    local all = {}
+                    -- the next phase, then each turn's heal (ADR 0495) before the phase after
+                    -- it; the phases past the second are the second's strikes on it again, each
+                    -- only while its striker has outlived our counters before it
+                    local all, again = {}, {}
                     for _, s in ipairs(o1.strikes) do all[#all + 1] = s end
+                    local function healed(turn)
+                        if (heals[turn] or 0) > 0 then
+                            all[#all + 1] = { target = u.id,
+                                              takenDist = { heal = heals[turn], maxhp = u.maxhp } }
+                        end
+                    end
                     for _, s in ipairs(o2.strikes) do
-                        if s.target == u.id then
-                            all[#all + 1] = s
-                            local live, left = 1 - (s.felled or 0), 1
-                            for _ = 3, st.wearFor[u.id] do
-                                left = left * live
+                        if s.target == u.id then again[#again + 1] = s end
+                    end
+                    for phase = 2, st.wearFor[u.id] do
+                        healed(phase - 1)
+                        for _, s in ipairs(again) do
+                            if phase == 2 then
+                                all[#all + 1] = s
+                            else
+                                local left = (1 - (s.felled or 0)) ^ (phase - 2)
                                 local later = { [0] = 1 - left }
                                 for d, p in pairs(s.takenDist) do later[d] = (later[d] or 0) + p * left end
                                 all[#all + 1] = { target = u.id, takenDist = later }
