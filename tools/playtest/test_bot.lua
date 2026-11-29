@@ -3034,6 +3034,23 @@ do
     local gs, gl = ctx.exploreGoal[0x02], ctx.exploreGoal[0x04]
     check(tostring(gs and gs.stage) .. " " .. tostring(gl ~= nil and gl.stage == true), "true false",
           "release: a striker sent that may Talk him is his talker; no second talker is sent")
+    -- a talker that strikes too, with no job of its own: the striker pass sends it to the door,
+    -- and the talker pass sends it on to its spot (ADR 0494: at the door the opener's step aside
+    -- spends its act). Read on a hand-built release, the stage job alone
+    do
+        local K = blue(0x06, 5, 5, 3)
+        local rel = { x = 2, y = 0, key = "2,0", need = 1, full = false,
+                      strikers = { { u = K, gap = 3 } },
+                      talkers = { { u = K, gap = 4, charId = 0x1C, spot = { x = 1, y = 2, gap = 0 } } },
+                      stake = { tiles = {}, gone = { [0x1C] = { x = 4, y = 0 } } },
+                      owes = { [0x1C] = { [0x90] = true } } }
+        local sctx = { releases = { rel }, exploreGoal = {}, jobs = {},
+                       sight = { objective = { kind = "boss" } } }
+        B.sendStagers(sctx, {})
+        local kg = sctx.exploreGoal[0x06]
+        check(kg and tostring(kg.release) .. " " .. kg.x .. "," .. kg.y .. " " .. tostring(kg.kind), "2,0 1,2 nil",
+              "release: a talker that strikes too is sent on to its spot, not left at the door")
+    end
     -- the talker beside the door, the recruit arriving farther than it reaches: it has come as far
     -- as staging brings it, so the door is not held for good
     _, ctx = case(1, { talker = { 1, 0 }, farRecruit = true })

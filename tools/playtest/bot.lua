@@ -3550,8 +3550,8 @@ end
 -- turn (at least 1 for one that has acted or stands beside the door: ADR 0494), spot the tile it
 -- waits on (talkSpot), atDoor it can come no nearer (Rennac arrives at (22,12), five past the
 -- door and its four Fighters: a talker that reaches the Fighters is still a turn behind him),
--- talkReady = every such recruit has one at gap 0 or less (or none can Talk him), full = ready >= need and
--- talkReady, staged = full, or every unit the stage job could send is ready (sendStagers settles
+-- talkReady = every such recruit has one at gap 0 or less (or none can Talk him), full =
+-- ready >= need and talkReady, staged = full, or every unit the stage job could send is ready (sendStagers settles
 -- it) }. The talker is staged as a striker is: in the one Ch14 try that got Rennac, L'Arachel
 -- stood 7 tiles from where he was the turn after the door; in each of the 14 misses (R5, #766)
 -- the strikers were staged and she was 10-16 back, and he was gone in two turns. Read once a
@@ -3712,8 +3712,9 @@ local function sendStagers(ctx, barred)
                 local g = ctx.exploreGoal[s.u.id]
                 if g then
                     -- already this door's stager: it counts. A talker sent to its spot does not
-                    -- (its goal is the spot, not the door): it is the recruit's, not a striker,
-                    -- so another striker is sent in its place
+                    -- (its goal is the spot, not the door): it is the recruit's, not a striker. A
+                    -- striker this pass sends that the talker pass below moves to its spot leaves
+                    -- the door one striker short until the next read, which sends another
                     if g.stage and g.x == r.x and g.y == r.y then n = n + 1 end
                 elseif not (lords[s.u.charId] or isBarred(barred or {}, s.u.id, r)) then
                     ctx.exploreGoal[s.u.id] = { x = r.x, y = r.y, kind = Goals.STAGE, stage = true }
@@ -3800,6 +3801,7 @@ local function sendStagers(ctx, barred)
         end
     end
 end
+M.sendStagers = sendStagers   -- for the tests: the stage job on a hand-built release
 
 local function exploring(ctx, sent, barred, triedIn)
     ctx.exploreGoal = {}
