@@ -722,9 +722,10 @@ function M.fogRead(board, sight, seen)
     return { die = die, unseen = unseen }
 end
 
--- Whether blue unit `u` may still act this phase: not acted, not held (botrun's hold). The
--- one test for every act a plan gives a unit; a Trade by one that acted cannot be made (the
--- harness cannot move it: vanilla Ch16 s4005, R7 a3, "could not perform trade").
+-- Whether blue unit `u` may still act this phase: not acted, and not asleep or berserked
+-- (board.lua's `held`, Board.statusHeld). The one test for every act a plan gives a unit, or
+-- counts on a unit making: one that cannot act cannot be moved (the harness's move fails:
+-- vanilla Ch16 s4005, R7 a3, "could not perform trade").
 function M.canAct(u) return not u.acted and not u.held end
 
 local function context(board, sight)
@@ -3728,7 +3729,7 @@ local function releasesOf(ctx)
                 for _, u in ipairs(ctx.blues) do
                     for c in pairs(stake.gone) do
                         local g = both.talk[c] and both.talk[c][u.id]
-                        if g and u.acted then g = math.max(g, 1) end
+                        if g and not M.canAct(u) then g = math.max(g, 1) end
                         if g then
                             -- where it waits for the door (talkSpot), read on this board. A
                             -- talker beside the door is not ready wherever its gap reads: the
@@ -3739,8 +3740,8 @@ local function releasesOf(ctx)
                             -- it can come no nearer: no way to the door, on its spot, or no
                             -- spot it reaches him from on the door's turn (waiting on it would
                             -- hold the door for good); with no spot read, a step from the door
-                            -- (an acted one can still come: it acts again next turn)
-                            local near = not u.acted and (toDoor[u.id] == nil
+                            -- (an acted, asleep or berserked one can still come: it acts again later)
+                            local near = M.canAct(u) and (toDoor[u.id] == nil
                                 or (spot and (spot.gap > 0 or spot.x == u.x and spot.y == u.y))
                                 or (not spot and toDoor[u.id] <= 1))
                             talkers[#talkers + 1] = { u = u, gap = g, charId = c, spot = spot,
