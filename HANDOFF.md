@@ -13,46 +13,23 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-28, night; main is dbc2da77 + HANDOFF commits)
+## Next session starts here (2026-11-28, late night; main is 82506821 + HANDOFF commits)
 
-**Do next: #764's body, "After R6", item 5, autonomously to a root cause and a fix** (Nicolas,
-2026-11-28: iterate on your own until the root cause and the solution are found, then one PR).
-- **#658's test is done** (#658 comments 7247294980, 7247630907). Ch14 s4007 a1, door's flat
-  `W.breach` at 0 (`b658z`) vs main (`b658c`): door opened turn 3 vs turn 1, Rennac lost in both,
-  0 deaths, won 14/15 turns. **Verdict (Nicolas agreed):** the door is not the cause; drop the
-  door's flat `breach` (planner.lua, the `act.obstacle or act.act == "door"` branch; a double
-  count, as #655 did for walls) in item 5's PR, which closes #658. Keep it for the unforecast
-  wall strike (that branch's comment says why).
-- **The cause to find:** L'Arachel (0x19) never goes for Rennac (0x1C). On attempt 1 memory has
-  no release, so she has no Rennac job before he is out; once out (arrives (22,12), runs north
-  about 4 tiles a turn, leaves around turn 10-12), her Talk job (`kind: recruit`, goal 166 in
-  the plan records' `jobs`) reads about one full death: `b658z` turns 4-5 chance 0.37-0.43, loss
-  300 of worth 300 (even style), net -170 to -190, so she waits. R6 s4007 a2 is the same once
-  the door waited for her (she stood at the door on turn 3; net <0 from turn 4).
-- **Hypotheses, each with its refuting test (write results confirmed/refuted/untested on #766):**
-  1. The chase's loss reads too high: she chased later in both runs and lived (18 HP, one hit to
-     8). Test: per turn, compare the job's `loss` with the death chance the judged phase gives
-     her on the route's tiles; if they agree, refuted.
-  2. A recruit's worth (one `W.death`) cannot beat any real chase risk, so a Talk on a runner is
-     never taken. Test: whether any plan with a Rennac Talk job net > 0 exists in R6's 14 Ch14
-     tries; if the only nets > 0 came at a short gap, the worth/price balance is the cause.
-  3. Attempt 1 has no job before he appears. Test: the forecast's arrivals (does the Sight see
-     him behind the door before it opens?); if it does and no job is built, it is a job-layer gap.
-- **Replay tools:** extractors in the earlier session's scratchpad are gone; read `act`, `phase`
-  (units' x,y,hp), `plan` (`jobs`, `releases`) and `end` (`record.missed_recruits`) records.
-  Traces: `references/sim/vanilla/c25b145e3745/traces/<tag>-b640e-cs-s4007/`.
-- **Item 4, PR #800 (ADR 0493):** the win's mirror is one builder (`mirror`, planner.lua), used
-  for a recruit our blows may fell too (`nofell`, run after the mend), and rebuilt with the units
-  its own judged phase shows taking the death (`M.MIRROR_ROUNDS` 3, the win's mirror too). Cause:
-  in all 9 R6 Ch10 deaths no admitted plan kept Amelia; the mend stopped once moving the unit she
-  struck made her strike the next. Replay `n730b` (Ch10 s4002 a1): Talked on turn 10, **won
-  clean, 15 turns, 0 deaths**. `n730a` (mirror before the mend) still lost her on turn 8.
+**Do next: #764's body, "After R6", item 6 (one-phase admission, #743).** Then item 7, then one R7 set
+over the batch (#764's body).
+- **Item 5 is merged: PR #801 (ADR 0494).** Rennac is recruited on the door's turn or not at all
+  (lowering the chase's loss cost a unit a try and recruited no one, `i766c`). The talker waits on
+  her spot (least Talk gap, never beside the door); an acted talker or one beside the door is not
+  ready; a `shut` plan is judged when the best plan opens an unstaged release's door. Ch14 × 5
+  starts (`k766e` vs R6 `r6a14`): Rennac in 5 of 12 tries (2 of 14), clean on 3 of 5 starts (1 of
+  5), blue deaths 6 and 6. Still missed: s4002 a2-a3, s4009 a2. Findings: #766 comment 7247952988.
+- **What R7 must check for PR #801:** Ch14's turn count (held doors: s4007 a2 25 turns vs 15) and
+  whether a held door stalls any other release chapter.
+- **#658 waits on Nicolas:** the door's `breach` is not a double count inside a plan (#658's last
+  comment). Recommendation: keep it and close #658.
 - **What R7 must check for PR #800:** Ch10's recruit count over all starts, and that `nofell`
   does not stall Ch13 (Cormag) or Ch14 (Rennac): units held out of a recruit's reach may march
   slower.
-- **Item 3, PR #799 (ADR 0492):** a `nowin` plan (was `noseize`) for any win act, built after
-  the judge. Ch13's turn-4 win came mostly from Aias dying to counters. Replay `w764d`: Cormag
-  recruited, won in 11 turns, Marisa died on turn 10 (item 6's shape, untested).
 - **Settled (Nicolas, 2026-11-28): Ch15's stall rule stays, R7 decides.** Once stalled, a die-0
   hold is idle (ADR 0439), so a 0.5-1.0 assault is played (R6: 4 tries, 5 deaths). If R7 still
   shows that in Ch15, bring him the count and a concrete change (ADR 0492, #754 comment).
@@ -70,6 +47,7 @@ log that used to sit here is in this file's git history and on the issues.
   `b640e-cs-s*`, not `cs-s*`, which stop at chapter 7). Traces: `$(PT_VANILLA=1
   tools/playtest/run.sh --simdir)/traces/`. Self-heals have 3 uses, so a used item stays in the
   bag: read heals from plan keys (`<id>>item@x,y>nil#<slot>`) and HP from `phase` records.
+
 
 
 **The work is #764, the bot redesign** (Nicolas, 2026-11-24). Read its body, which is the plan.
