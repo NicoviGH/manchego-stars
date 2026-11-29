@@ -3952,7 +3952,7 @@ function M.surprise(plan, k, before, after, legal)
     -- is played on the game's word, never the plan's (a wall an earlier blow broke, a door
     -- already opened, a heal whose counter missed: each crashed a run when it was not asked)
     local u = now[nxt.unitId]
-    if not u or u.acted then return "the next unit cannot act" end
+    if not u or not Board.canAct(u) then return "the next unit cannot act" end
     return legal and legal(nxt, u) or nil
 end
 

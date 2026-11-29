@@ -7582,6 +7582,8 @@ do
     check(S(plan(), 1, before, fogged), nil, "surprise: an enemy still in fog is no news")
     check(S(plan(), 1, before, after(A { acted = true }, C { acted = true }, red(0x81, 2, 0, { hp = 10 }))),
           "the next unit cannot act", "surprise: the next act is gone")
+    check(S(plan(), 1, before, after(A { acted = true }, C { held = true }, red(0x81, 2, 0, { hp = 10 }))),
+          "the next unit cannot act", "surprise: the next unit fell asleep")
     check(S(plan(), 2, before, before), "the plan is played out", "surprise: nothing left to play")
     -- C's act is played on the game's word: sight.legal is asked of it, with C's live record
     -- (vanilla Ch3: a wall an earlier blow broke, a heal whose counter missed, each crashed)

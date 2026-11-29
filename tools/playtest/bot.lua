@@ -722,12 +722,6 @@ function M.fogRead(board, sight, seen)
     return { die = die, unseen = unseen }
 end
 
--- Whether blue unit `u` may still act this phase: not acted, and not asleep or berserked
--- (board.lua's `held`, Board.statusHeld). The one test for every act a plan gives a unit, or
--- counts on a unit making: one that cannot act cannot be moved (the harness's move fails:
--- vanilla Ch16 s4005, R7 a3, "could not perform trade").
-function M.canAct(u) return not u.acted and not u.held end
-
 local function context(board, sight)
     local cache = sight.cache or {}
     cache.attacks, cache.strikes = cache.attacks or {}, cache.strikes or {}
@@ -753,7 +747,7 @@ local function context(board, sight)
             ctx.onField[#ctx.onField + 1] = u
             ctx.standing[tileKey(u.x, u.y)] = u
             if u.faction == "blue" then ctx.blues[#ctx.blues + 1] = u end
-            if u.faction == "blue" and M.canAct(u) then
+            if u.faction == "blue" and Board.canAct(u) then
                 ctx.actors[#ctx.actors + 1] = u
             end
         end
@@ -996,7 +990,7 @@ end
 -- lightest hitters, and Braulo, the heaviest, never reached the boss.
 local function vacated(ctx, u, x, y)
     local there = ctx.standing[tileKey(x, y)]
-    if there and there ~= u and there.faction == "blue" and not there.acted then return there end
+    if there and there ~= u and there.faction == "blue" and Board.canAct(there) then return there end
     return nil
 end
 
@@ -2427,8 +2421,8 @@ do
                     if t.id ~= u.id and not t.dead and Board.distance(u.x, u.y, t.x, t.y) <= reach
                         and usableBy(s, u, t, it.id) then
                         -- the Trade is its actor's act: one that has acted makes none
-                        for _, a in ipairs({ M.canAct(u) and tradeAct(ctx, u, t, h, true, open) or false,
-                                             M.canAct(t) and tradeAct(ctx, t, u, h, false, open) or false }) do
+                        for _, a in ipairs({ Board.canAct(u) and tradeAct(ctx, u, t, h, true, open) or false,
+                                             Board.canAct(t) and tradeAct(ctx, t, u, h, false, open) or false }) do
                             if a then
                                 a.handoff, a.why = true, "trade"
                                 out[#out + 1] = { unit = a.unitId == u.id and u or t, a = a }
@@ -3729,7 +3723,7 @@ local function releasesOf(ctx)
                 for _, u in ipairs(ctx.blues) do
                     for c in pairs(stake.gone) do
                         local g = both.talk[c] and both.talk[c][u.id]
-                        if g and not M.canAct(u) then g = math.max(g, 1) end
+                        if g and not Board.canAct(u) then g = math.max(g, 1) end
                         if g then
                             -- where it waits for the door (talkSpot), read on this board. A
                             -- talker beside the door is not ready wherever its gap reads: the
@@ -3741,7 +3735,7 @@ local function releasesOf(ctx)
                             -- spot it reaches him from on the door's turn (waiting on it would
                             -- hold the door for good); with no spot read, a step from the door
                             -- (an acted, asleep or berserked one can still come: it acts again later)
-                            local near = M.canAct(u) and (toDoor[u.id] == nil
+                            local near = Board.canAct(u) and (toDoor[u.id] == nil
                                 or (spot and (spot.gap > 0 or spot.x == u.x and spot.y == u.y))
                                 or (not spot and toDoor[u.id] <= 1))
                             talkers[#talkers + 1] = { u = u, gap = g, charId = c, spot = spot,
@@ -4553,7 +4547,7 @@ strikersNear = function(ctx, u, g, now)
         local hp = isWall(w) and wallHp(ctx, w)
         for _, m in ipairs(hp and strikersOf(ctx, w) or {}) do
             local a = m.unit
-            if M.canAct(a) then
+            if Board.canAct(a) then
                 local weapons = ctx.sight.weapons(a)
                 for _, t in ipairs(endTiles(ctx, a)) do
                     if Board.weaponFor(weapons, t.x, t.y, w.x, w.y) then
