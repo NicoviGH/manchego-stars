@@ -1233,7 +1233,7 @@ local function sparingRecruit(ctx, u)
     if #ctx.sight.weapons(u) < 2 or (next(ctx.recruits) == nil and next(ctx.looseRecruits) == nil) then
         return nil
     end
-    return function(e) return ctx.recruits[e.id] or ctx.looseRecruits[e.id] end
+    return function(e) return Goals.isRecruit(ctx, e.id) end
 end
 
 -- The acts of `u` that spare a recruit (#730, ADRs 0451, 0453): per spot, where our counter
@@ -3424,6 +3424,15 @@ function M.newRelease(x, y, key, need, front)
              stake = { tiles = {}, gone = {} }, talkers = {}, owes = {}, talkReady = true }
 end
 
+-- A release that one red is, at its tile (a blocker's, a looter's): one striker needed there,
+-- due now, staged once one is ready (markStrikers).
+function M.redRelease(ctx, red, key)
+    local rel = M.newRelease(red.x, red.y, key, 1, { { x = red.x, y = red.y } })
+    local _, ready = M.markStrikers(ctx, rel)
+    rel.due, rel.full, rel.staged = true, false, ready >= rel.need
+    return rel
+end
+
 -- Each unit's strikeGap to release `r`'s front, less `slack(u)` when given (the moves it has
 -- before the release's turn), nearest first: sets and returns r.strikers and r.ready (those at
 -- 0 or less, who can strike its front in time).
@@ -3536,12 +3545,22 @@ function M.blockersOf(ctx, out)
             if alone and alone > p.free + Goals.DUST then bars = p.t; break end
         end
         local e = byId[r.id]
-        if bars and not (ctx.recruits and ctx.recruits[r.id]) and not (e and e.isBoss) then
-            local rel = M.newRelease(r.x, r.y, "block:" .. r.id, 1, { { x = r.x, y = r.y } })
-            local _, ready = M.markStrikers(ctx, rel)
-            rel.due, rel.full, rel.staged = true, false, ready >= rel.need
-            out[#out + 1] = rel
+        if bars and not Goals.isRecruit(ctx, r.id) and not (e and e.isBoss) then
+            out[#out + 1] = M.redRelease(ctx, r, "block:" .. r.id)
         end
+    end
+end
+
+-- A looter as a release (#767; R6's Ch16 s4003 a1, a2 and s4009 a1: the west thief looted the
+-- (3,12) chest and nothing struck it). Each red that holds a chest's item the game gives back at
+-- its fall (Goals.looters) is a release at its tile, in the blocker's shape: one striker needed
+-- there, no stake, talkers or opener, so the stage job (sendStagers) sends the nearest free
+-- striker after it (never a lord), and its kill is the planner's (the loot goal it takes).
+-- Due while it holds the item: once it falls, escapes or gives the item on, it is no release.
+-- Read on the board now: it moves, so the release is where it stands this decision.
+function M.lootersOf(ctx, out)
+    for _, l in ipairs(Goals.looters(ctx.board, ctx)) do
+        out[#out + 1] = M.redRelease(ctx, l.unit, "loot:" .. l.unit.id)
     end
 end
 
@@ -3609,6 +3628,7 @@ local function releasesOf(ctx)
     local out = {}
     M.joinsOf(ctx, out)
     M.blockersOf(ctx, out)
+    M.lootersOf(ctx, out)
     local memory = ctx.style and ctx.style.memory
     if not (memory and ctx.sight.march) then return out end
     M.arrivalsOf(ctx, memory, out)
@@ -4619,6 +4639,9 @@ function M.candidates(board, sight, style, opts)
     ctx.explored = opts and opts.explored or {}
     ctx.seen = opts and opts.seen
     ctx.lost = opts and opts.lost or {}
+    -- the chests an enemy emptied and kept the item of (botrun's exploreLog.looted): Goals'
+    -- loot goals and the stage job's looter releases (M.lootersOf) read them, #767
+    ctx.looted = opts and opts.looted or {}
     ctx.stalled = opts and opts.stalled
     -- the weapon-use price (#642): the gold a use of an unpriced weapon costs, or nil (off:
     -- PT_USEPRICE=off, or a sight that cannot price an item)

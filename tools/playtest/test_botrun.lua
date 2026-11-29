@@ -249,6 +249,36 @@ do
     check(by[3].closed_phase, nil, "ours: no closing")
 end
 
+-- test_explore_log_lists_the_looted (#767): a chest another side emptied and kept the item of
+-- is listed with its closer's character and that item until a drop from that closer gives the
+-- item back; a village's pillage (no item) and our own chest are not.
+do
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" }, { x = 2, y = 2, kind = "chest" },
+               { x = 3, y = 3, kind = "visit" }, { x = 4, y = 4, kind = "chest" } }, 1)
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D)
+    log.closedBy(2, 2, 0x65, 0x6D, 3, 0x0D)
+    log.closedBy(3, 3, 0x66, nil, 3, 0x0D)
+    log.visited({ unit = 0x01, move = { x = 4, y = 4 } }, 2)
+    local l = log.looted()
+    check(#l, 2, "looted: both looted chests")
+    check(l[1] and (l[1].x .. "," .. l[1].y .. " " .. l[1].charId .. " " .. l[1].item),
+          "1,1 100 108", "looted: the chest, its closer and the item")
+    log.dropped({ from = 0x65, to = 0x01, item = 0x6D })
+    l = log.looted()
+    check(#l == 1 and l[1].x, 1, "looted: a chest won back is no longer listed")
+    -- one drop wins back one chest: a thief that emptied two chests of the same item gives
+    -- back one of them per drop (#804 review)
+    log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" }, { x = 2, y = 2, kind = "chest" } }, 1)
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D)
+    log.closedBy(2, 2, 0x64, 0x6C, 4, 0x0D)
+    log.dropped({ from = 0x64, to = 0x01, item = 0x6C })
+    l = log.looted()
+    check(#l == 1 and (l[1].x .. "," .. l[1].y), "2,2", "looted: one drop, one chest back")
+    check(#log.missing(), 1, "looted: and the other is still missing from the clean clear")
+end
+
 -- test_explore_left_open: a tile still open at the last player phase that a unit could use
 -- (the game's own check, read then) and that was never explored is a bot fault; one nobody
 -- could use any more (a chest with no opener left, a village destroyed) is not.

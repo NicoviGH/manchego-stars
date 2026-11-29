@@ -101,6 +101,9 @@ local M = {}
 -- timeline.lua, beside this file: what a retry remembers losing, and when (#765)
 local Timeline = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/timeline.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "timeline.lua"))
+-- board.lua, beside it: the game's unit-state bits (a looter's US_DROP_ITEM, M.looters)
+local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
+    or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
 
 -- What each turn further from a goal leaves of its chance: another enemy phase where something
 -- can go wrong (Claude's starting value, #510 comment 6534885686; tuned on the runs).
@@ -124,20 +127,26 @@ local function prior(cost, gifts)
     return mean(xs)
 end
 
+-- a looter's goal (M.LOOT) stands for its chest: a reward needs it as it needed the chest
 local function needs(reward, g)
-    if reward.needs == "villages" then return g.kind == "visit" and not g.house end
-    if reward.needs == "chests" then return g.kind == "chest" end
+    local kind, tile = g.kind, g.tile
+    if kind == M.LOOT then kind, tile = "chest", g.chest end
+    if reward.needs == "villages" then return kind == "visit" and not g.house end
+    if reward.needs == "chests" then return kind == "chest" end
     for _, t in ipairs(reward.needs) do
-        if t[1] == g.tile.x and t[2] == g.tile.y then return true end
+        if t[1] == tile.x and t[2] == tile.y then return true end
     end
     return false
 end
 
--- a lost tile (ctx.lost: "x,y" -> kind) that a reward needs voids it
-local function voided(reward, lost)
+-- a lost tile (ctx.lost: "x,y" -> kind) that a reward needs voids it; a chest whose looter
+-- still holds its item (`held`: loot goals) is not lost while it does: its kill gives it back
+local function voided(reward, lost, held)
+    local back = {}
+    for _, g in ipairs(held or {}) do back[key(g.chest.x, g.chest.y)] = true end
     for k, kind in pairs(lost or {}) do
         local x, y = k:match("^(%-?%d+),(%-?%d+)$")
-        if needs(reward, { kind = kind, tile = { x = tonumber(x), y = tonumber(y) } }) then
+        if not back[k] and needs(reward, { kind = kind, tile = { x = tonumber(x), y = tonumber(y) } }) then
             return true
         end
     end
@@ -156,12 +165,55 @@ end
 -- closings, and for a remembered one the red unit on `board` (default ctx.board) of the
 -- closer's memory key (Timeline.deadlines' closers; with no key, of its character and class,
 -- and none when not exactly one stands there). A plan that kills it keeps the tile (planner's chanceOf, ADR 0483).
+-- Whether unit `id` is a recruit to spare, never a foe to kill: one a blue may Talk over
+-- (ctx.recruits, ctx.recruitTalkers) or one owed that no one may Talk yet (ctx.looseRecruits,
+-- whose fall is a forfeit all the same). Bot.candidates sets all three, keyed by unit id. The
+-- one test the sparing menus, the blocker and looter releases and Goals.looters read.
+function M.isRecruit(ctx, id)
+    return (ctx.recruits or {})[id] or (ctx.looseRecruits or {})[id]
+        or (ctx.recruitTalkers or {})[id] and true or false
+end
+
+-- The looters still holding what they took from a chest (#767, R6's Ch16 witnesses): for each
+-- chest an enemy emptied (ctx.looted, botrun's exploreLog.looted: { x, y, charId, item }, none
+-- won back yet), the red on `board` that holds it as the game will give it back: alive, of that
+-- character, marked US_DROP_ITEM, and that item its last (popup.c's chest loot sets the flag and
+-- UnitAddItem puts the item last; bmmind.c gives the last item to the blue unit that downs it).
+-- -> { { unit, chest = { x, y }, item } }, in ctx.looted's order. A thief that has given the
+-- item on (traded, used up) or escaped holds nothing and is none. One goal a unit: its fall gives
+-- one item, so a second chest it emptied of the same item waits for the first's drop. Never a
+-- recruit, owed or Talkable (ctx.recruits, ctx.looseRecruits, ctx.recruitTalkers: vanilla
+-- Ch3's Colm, whose join is the chest's way back), nor a boss (Bot.blockersOf's reasons). Read
+-- once per board (ctx.looterRead): Goals.closings, M.list and Bot.lootersOf all ask it.
+function M.looters(board, ctx)
+    local r = ctx.looterRead
+    if r and r.board == board then return r.out end
+    local out, taken = {}, {}
+    local function spared(u) return M.isRecruit(ctx, u.id) or u.isBoss end
+    for _, l in ipairs(ctx.looted or {}) do
+        for _, u in ipairs(board and board.units or {}) do
+            local last = u.items and u.items[#u.items]
+            if u.faction == "red" and not u.dead and not taken[u.id] and u.charId == l.charId
+                    and last and last.id == l.item and (u.state or 0) & Board.US_DROP_ITEM ~= 0
+                    and not spared(u) then
+                out[#out + 1] = { unit = u, chest = { x = l.x, y = l.y }, item = l.item }
+                taken[u.id] = true
+                break
+            end
+        end
+    end
+    ctx.looterRead = { board = board, out = out }
+    return out
+end
+
 function M.closings(sight, style, ctx, board)
     board = board or ctx.board
     local out, paths, by = {}, {}, {}
     if sight.closings then
         local watch = {}
         for id in pairs(ctx.recruitTalkers or {}) do watch[id] = true end
+        -- a looter that holds a chest's item (M.looters): when it escapes with it, and its way
+        for _, l in ipairs(M.looters(board, ctx)) do watch[l.unit.id] = true end
         -- style.waves: no caller sets it since the guide's claims stopped playing (ADR 0464); it
         -- is the slot #569's remembered waves would fill
         out, paths, by = sight.closings(nil, style.waves, watch)
@@ -291,7 +343,7 @@ end
 -- { { id, kind, x, y, tile, gold, closes, closer } }: `closer` the unit id of the looter that
 -- closes it (M.closings' third answer, nil when none is known). Goals.list's, and
 -- Bot.candidates' exploring ranks who is sent where by it.
-function M.openTiles(sight, style, ctx, closings, closers)
+function M.openTiles(sight, style, ctx, closings, closers, held)
     local cost = sight.itemCost or function() return 0 end
     local explored = ctx.explored or {}
     if not closings then
@@ -309,11 +361,18 @@ function M.openTiles(sight, style, ctx, closings, closers)
                               closer = closings[k] and closers[k] or nil }
         end
     end
+    -- a looted chest still to be won back (`held`, Goals.list's loot goals) is worth what the
+    -- chest was: the clean clear counts it as the chest (botrun's won_back), and its item was
+    -- no more known to a new player before it was looted
+    for _, g in ipairs(held or {}) do g.gold = worth end
     -- a reward's item, shared over the open goals it needs
     for _, r in ipairs(style.rewards or {}) do
-        if not voided(r, ctx.lost) then
+        if not voided(r, ctx.lost, held) then
             local share = {}
             for _, g in ipairs(out) do
+                if needs(r, g) then share[#share + 1] = g end
+            end
+            for _, g in ipairs(held or {}) do
                 if needs(r, g) then share[#share + 1] = g end
             end
             for _, g in ipairs(share) do g.gold = g.gold + cost(r.item) / #share end
@@ -419,7 +478,18 @@ function M.list(board, sight, style, ctx)
         end
         return out
     end
-    for _, g in ipairs(M.openTiles(sight, style, ctx, r.closings, r.closers)) do
+    -- each looter still holding a chest's item (M.looters): kill it before it escapes. Taken by
+    -- its fall (the planner's st.gone), met beside it on its way (the escape the forecast
+    -- plays, M.closings' watch), by any unit. Its worth is its chest's (M.openTiles)
+    local held = {}
+    for _, l in ipairs(M.looters(board, ctx)) do
+        local u = l.unit
+        held[#held + 1] = { id = M.LOOT .. ":" .. key(l.chest.x, l.chest.y), kind = M.LOOT,
+                            unitId = u.id, charId = u.charId, tile = { x = u.x, y = u.y },
+                            chest = l.chest, gold = 0, takerUnits = takers(function() return true end),
+                            closes = r.closings["unit:" .. u.id], path = r.paths[u.id] }
+    end
+    for _, g in ipairs(M.openTiles(sight, style, ctx, r.closings, r.closers, held)) do
         g.takerUnits = takers(function(u)
             if sight.canExplore and sight.canExplore(u, g.tile.x, g.tile.y, g.kind) then
                 return true
@@ -438,6 +508,7 @@ function M.list(board, sight, style, ctx)
     for _, g in ipairs(recruitGoals(r.byId, r.closings, r.paths, costOf(sight), style, ctx)) do
         goals[#goals + 1] = g
     end
+    for _, g in ipairs(held) do goals[#goals + 1] = g end
     for _, u in ipairs(ctx.objectiveTile and blues or {}) do
         local t = ctx.objectiveTile(u)
         if t then
@@ -477,8 +548,12 @@ function M.ledger(goals, sight, style, ctx, chances)
             rows[#rows + 1], byId[g.id] = row, row
         end
     end
+    local held = {}
+    for _, g in ipairs(goals) do
+        if g.kind == M.LOOT then held[#held + 1] = g end
+    end
     for i, r in ipairs(style.rewards or {}) do
-        if not voided(r, ctx.lost) then
+        if not voided(r, ctx.lost, held) then
             local ids, status, lost = {}, "feasible", false
             local quiet = false
             for _, g in ipairs(goals) do
@@ -565,7 +640,10 @@ end
 -- A stage job (#766, bot.lua sendStagers) is had beside the door it waits at: the door is shut,
 -- and a striker that holds no key for it is not sent to fetch one.
 M.STAGE = "stage"
-local BESIDE = { recruit = true, [M.STAGE] = true }
+-- A looter's goal (M.list) is had by striking it, from beside it as a Talk is (a bow's reach
+-- is a tile more: the walk to it is what the chance prices)
+M.LOOT = "loot"
+local BESIDE = { recruit = true, [M.STAGE] = true, [M.LOOT] = true }
 function M.beside(kind) return BESIDE[kind] or false end
 
 function M.worth(goal, W)
