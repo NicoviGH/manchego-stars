@@ -3352,8 +3352,9 @@ end
 -- door's change leaves (releasesOf): a roofed room's tiles take their floor only then (ADR 0477;
 -- on the shut map vanilla Ch14's corridor is unreached, and no unit ever read as a striker).
 -- `reach` given (a talker's Talk: 1) stands for the weapons' and needs none; `tiles` given (a
--- recruit's arrival tile) stands for the front's.
-local function strikeGap(ctx, u, r, reach, tiles)
+-- recruit's arrival tile) stands for the front's; `from` given ({ x, y }), u is read as standing
+-- there instead (a talker's spot, talkSpots).
+local function strikeGap(ctx, u, r, reach, tiles, from)
     -- the Weapon Select list's reach (sight.weapons), not sight.itemReach: that one counts a
     -- weapon the unit cannot strike with now, and a strike the door's turn needs one it can
     if not reach then
@@ -3362,7 +3363,8 @@ local function strikeGap(ctx, u, r, reach, tiles)
     end
     if reach == 0 then return nil end
     local door = { x = r.x, y = r.y }
-    local here = walkFrom(ctx, door, u.x, u.y, u)
+    from = from or u
+    local here = walkFrom(ctx, door, from.x, from.y, u)
     if not here then return nil end
     local best
     for _, f in ipairs(tiles or r.front) do
@@ -3370,6 +3372,46 @@ local function strikeGap(ctx, u, r, reach, tiles)
         if d and (not best or d < best) then best = d end
     end
     return best and here + best - ctx.sight.mov(u) - reach
+end
+
+-- The tiles near release `r`'s door that talker `u` might wait on for recruit arrival tile
+-- `at`, each with its Talk gap from there (strikeGap's, read on the map the door's change leaves:
+-- releasesOf's gaps): every tile within a move and a step of the door, none beside it -- the
+-- door's opener needs a tile beside it, and a talker on that one is stepped aside before the
+-- door opens, its act spent (vanilla Ch14 s4007 a2, R6: L'Arachel on (22,18), the one tile the
+-- (22,17) door opens from). -> { { x, y, gap } }
+function M.talkSpots(ctx, u, r, at)
+    local out, mov = {}, ctx.sight.mov(u)
+    for dy = -(mov + 1), mov + 1 do
+        for dx = -(mov + 1), mov + 1 do
+            local d = math.abs(dx) + math.abs(dy)
+            if d >= 2 and d <= mov + 1 then
+                local t = { x = r.x + dx, y = r.y + dy }
+                local g = strikeGap(ctx, u, r, 1, { at }, t)
+                if g then out[#out + 1] = { x = t.x, y = t.y, gap = g } end
+            end
+        end
+    end
+    return out
+end
+
+-- Of `spots` (talkSpots), the one talker `u` waits on: the least Talk gap among the tiles it can
+-- reach on the board as it stands (sight.turnsTo: the shut door's far side is unreached) that no
+-- enemy stands on, then its fewest turns there, then board order; nil when it reaches none.
+function M.talkSpot(ctx, u, spots)
+    local red = {}
+    for _, e in ipairs(ctx.enemies or {}) do red[tileKey(e.x, e.y)] = true end
+    local best, bestTurns
+    for _, t in ipairs(spots) do
+        local n = not red[tileKey(t.x, t.y)] and ctx.sight.turnsTo and ctx.sight.turnsTo(u, t)
+        if n then
+            if not best or t.gap < best.gap or t.gap == best.gap and (n < bestTurns
+                    or n == bestTurns and (t.y < best.y or t.y == best.y and t.x < best.x)) then
+                best, bestTurns = t, n
+            end
+        end
+    end
+    return best
 end
 
 -- A release with no stake, talkers or opener (an arrival's, a Talk's): the door's shape, so the
@@ -3500,11 +3542,12 @@ end
 -- strikers 4-8 tiles back. Each: { x, y, key, need = the front's size, stake = { tiles, gone }
 -- (the open part of its losses), strikers = { { u, gap } } nearest first (strikeGap), ready =
 -- how many of them can strike its front this turn, less one when every unit that can open it
--- this turn is ready, talkers = { { u, gap, charId, atDoor } } nearest first: for each recruit
--- it took (stake.gone: his arrival tile), each unit that may Talk him over (recruitsOf), gap a
--- Talk's reach (1) of where he arrived, so 0 or less Talks him on the door's turn, atDoor its
--- march to the door is a step or less (Rennac arrives at (22,12), five past the door and its four
--- Fighters: a talker that reaches the Fighters is still a turn behind him), talkReady = every
+-- this turn is ready, talkers = { { u, gap, charId, spot, atDoor } } nearest first: for each
+-- recruit it took (stake.gone: his arrival tile), each blue that may Talk him over (recruitsOf),
+-- acted or not, gap a Talk's reach (1) of where he arrived, so 0 or less Talks him on the door's
+-- turn (at least 1 for one that has acted or stands beside the door: ADR 0494), spot the tile it
+-- waits on (talkSpot), atDoor it can come no nearer (Rennac arrives at (22,12), five past the door
+-- and its four Fighters: a talker that reaches the Fighters is still a turn behind him), talkReady = every
 -- such recruit has one at gap 0 or less (or none can Talk him), full = ready >= need and
 -- talkReady, staged = full, or every unit the stage job could send is ready (sendStagers settles
 -- it) }. The talker is staged as a striker is: in the one Ch14 try that got Rennac, L'Arachel
@@ -3552,17 +3595,21 @@ local function releasesOf(ctx)
                 -- Every game sight has `changed`; only a test's fake without a change lacks it,
                 -- and reads its own one map
                 local function gaps()
-                    local out, talk = {}, {}
-                    for _, u in ipairs(ctx.actors) do
-                        out[u.id] = strikeGap(ctx, u, r)
+                    local out, talk, spots = {}, {}, {}
+                    for _, u in ipairs(ctx.actors) do out[u.id] = strikeGap(ctx, u, r) end
+                    -- every blue for the Talk, an acted one too: a talker that has
+                    -- acted is still his talker, not ready this turn
+                    for _, u in ipairs(ctx.blues) do
                         for c, at in pairs(stake.gone) do
                             if openRecruit[c].talkers[u.id] then
                                 talk[c] = talk[c] or {}
                                 talk[c][u.id] = strikeGap(ctx, u, r, 1, { at })
+                                spots[c] = spots[c] or {}
+                                spots[c][u.id] = M.talkSpots(ctx, u, r, at)
                             end
                         end
                     end
-                    return { strike = out, talk = talk }
+                    return { strike = out, talk = talk, spots = spots }
                 end
                 local both
                 if ctx.sight.changed then
@@ -3577,9 +3624,9 @@ local function releasesOf(ctx)
                 local door = { x = r.x, y = r.y }
                 local strikers, ready, openers, readyOpeners = {}, 0, 0, 0
                 local toDoor = {}
+                for _, u in ipairs(ctx.blues) do toDoor[u.id] = walkFrom(ctx, door, u.x, u.y, u) end
                 for _, u in ipairs(ctx.actors) do
-                    local near = walkFrom(ctx, door, u.x, u.y, u)
-                    toDoor[u.id] = near
+                    local near = toDoor[u.id]
                     local opens = not lockAt(ctx, u, r.x, r.y) and near ~= nil
                         and near <= ctx.sight.mov(u) + 1
                     if opens then openers = openers + 1 end
@@ -3597,13 +3644,29 @@ local function releasesOf(ctx)
                 -- each recruit it took: his talkers, and whether one stands a Talk's reach of him
                 local talkers, talkReady, owes = {}, true, {}
                 for c in pairs(stake.gone) do owes[c] = openRecruit[c].ids end
-                for _, u in ipairs(ctx.actors) do
+                -- over every blue: a talker that acted before the door this turn (an earlier
+                -- decision's march) left ctx.actors, and with no talker listed the recruit read
+                -- as Talk-ready, so the door opened behind her (vanilla Ch14 s4009 a2, `k766d`)
+                for _, u in ipairs(ctx.blues) do
                     for c in pairs(stake.gone) do
                         local g = both.talk[c] and both.talk[c][u.id]
+                        if g and u.acted then g = math.max(g, 1) end
                         if g then
-                            talkers[#talkers + 1] = { u = u, gap = g, charId = c,
-                                                      -- no way to the door: it can come no nearer
-                                                      atDoor = toDoor[u.id] == nil or toDoor[u.id] <= 1 }
+                            -- where it waits for the door (talkSpot), read on this board. A
+                            -- talker beside the door is not ready wherever its gap reads: the
+                            -- opener's tile is beside it, and the step aside that frees it is the
+                            -- talker's act, spent before the recruit is out (talkSpots)
+                            local spot = M.talkSpot(ctx, u, both.spots[c][u.id])
+                            if manhattan(u.x, u.y, r.x, r.y) <= 1 then g = math.max(g, 1) end
+                            -- it can come no nearer: no way to the door, on its spot, or no
+                            -- spot it reaches him from on the door's turn (waiting on it would
+                            -- hold the door for good); with no spot read, a step from the door
+                            -- (an acted one can still come: it acts again next turn)
+                            local near = not u.acted and (toDoor[u.id] == nil
+                                or (spot and (spot.gap > 0 or spot.x == u.x and spot.y == u.y))
+                                or (not spot and toDoor[u.id] <= 1))
+                            talkers[#talkers + 1] = { u = u, gap = g, charId = c, spot = spot,
+                                                      atDoor = near and true or false }
                         end
                     end
                 end
@@ -3661,27 +3724,46 @@ local function sendStagers(ctx, barred)
             local function sending(c)
                 for _, t in ipairs(r.talkers) do
                     local g = ctx.exploreGoal[t.u.id]
-                    if t.charId == c and g and g.stage and g.x == r.x and g.y == r.y then return true end
+                    if t.charId == c and g and g.release == r.key then return true end
+                end
+                return false
+            end
+            -- whether talker `t` may be given a spot goal: free, or on his own Talk job
+            local function free(t, c)
+                local g, job = ctx.exploreGoal[t.u.id], ctx.jobs[t.u.id]
+                if not g then return true end
+                if g.kind == RECRUIT and job and job[1] then
+                    for id in pairs(r.owes[c]) do
+                        if job[1].id == "talk>" .. tostring(id) then return true end
+                    end
                 end
                 return false
             end
             for c in pairs(r.stake.gone) do
                 local ready = false
                 for _, t in ipairs(r.talkers) do
-                    if t.charId == c and t.gap <= 0 then ready = true end
+                    if t.charId == c and t.gap <= 0 then
+                        -- a ready talker keeps its spot until the door opens: off it, a hold
+                        -- elsewhere unreadies it, and the door waits again (`k766b`: L'Arachel
+                        -- stepped off (22,19) the turn she was ready, and the door held 14 turns)
+                        if not ready and t.spot and t.spot.gap <= 0 and free(t, c)
+                            and not (lords[t.u.charId] or isBarred(barred or {}, t.u.id, r)) then
+                            ctx.exploreGoal[t.u.id] = { x = t.spot.x, y = t.spot.y, stage = true,
+                                                        release = r.key }
+                            ctx.jobs[t.u.id] = nil
+                        end
+                        ready = true
+                    end
                 end
                 if not ready and not sending(c) then
                     for _, t in ipairs(r.talkers) do
-                        local g, job = ctx.exploreGoal[t.u.id], ctx.jobs[t.u.id]
-                        local own = false
-                        if g and g.kind == RECRUIT and job and job[1] then
-                            for id in pairs(r.owes[c]) do
-                                if job[1].id == "talk>" .. tostring(id) then own = true end
-                            end
-                        end
-                        if t.charId == c and (not g or own)
+                        if t.charId == c and free(t, c)
                             and not (lords[t.u.charId] or isBarred(barred or {}, t.u.id, r)) then
-                            ctx.exploreGoal[t.u.id] = { x = r.x, y = r.y, kind = Goals.STAGE, stage = true }
+                            -- to its spot, stood on (no kind: not met beside); with none, to
+                            -- the door as a striker is
+                            ctx.exploreGoal[t.u.id] = t.spot
+                                and { x = t.spot.x, y = t.spot.y, stage = true, release = r.key }
+                                or { x = r.x, y = r.y, kind = Goals.STAGE, stage = true, release = r.key }
                             ctx.jobs[t.u.id] = nil
                             break
                         end
@@ -3698,7 +3780,7 @@ local function sendStagers(ctx, barred)
             end
             for _, t in ipairs(r.talkers) do
                 local g = ctx.exploreGoal[t.u.id]
-                if t.gap > 0 and not t.atDoor and g and g.stage and g.x == r.x and g.y == r.y then
+                if t.gap > 0 and not t.atDoor and (t.u.acted or g and g.release == r.key) then
                     onWay = onWay + 1
                 end
             end

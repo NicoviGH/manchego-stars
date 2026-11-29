@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-490 decisions. Read this index, then open the two or three you need — the whole
+491 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -332,6 +332,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0491` | [A heal's thrown-away HP is counted up to the unit's max HP](decisions/0491-a-heals-waste-is-counted-up-to-max-hp.md) | 2026-11-28 | #764 #754 #510 |
 | `0492` | [A plan without the win is offered for any win act, not only the Seize](decisions/0492-a-plan-without-the-win-for-any-win-act.md) | 2026-11-28 | #764 #754 #510 |
 | `0493` | [A plan out of a recruit's reach is offered when our blows may fell her](decisions/0493-a-plan-out-of-a-recruits-reach.md) | 2026-11-28 | #764 #730 #510 |
+| `0494` | [A door that takes a recruit opens with his talker on her spot](decisions/0494-a-door-that-takes-a-recruit-opens-with-his-talker-on-her-spot.md) | 2026-11-28 | #764 #766 #510 |
 
 ---
 
