@@ -86,7 +86,7 @@
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
 -- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
 -- player units it strikes, sorted),
--- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"nofell"|"unstall"|"mend"|"rest"|"heal"|"spare",
+-- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"nofell"|"shut"|"unstall"|"mend"|"rest"|"heal"|"spare",
 -- considered = every plan judged, best first: { judged, acts (its key list, M.keysOf), kind, rank,
 -- seizes, extended (it met the lookahead's second phase), lookWin (that phase's win, below),
 -- played (the one played), rejected (why
@@ -3159,6 +3159,49 @@ function M.plan(Bot, board, sight, style, opts)
             mirror(base, "nowin", ends, function(x)
                 return x.act == "seize" or (x.act == "attack" and ends[x.targetId] == true)
             end, function(st) return st.winStruck or {} end)
+        end
+    end
+    -- The mirror of an early door (#764 After R6 item 5, #766): while the plan the rank would
+    -- play opens a door memory says brings reds before its release is staged (Bot's releasesOf:
+    -- its strikers, or the talker of the recruit it brings, not yet in reach), and forfeits for
+    -- it, that plan with the door left shut. Its acts past the door need the door's change and
+    -- drop out (extend holds an act to its `needs`); the opener waits where it would have
+    -- opened it. Vanilla Ch14 s4007 a3 (`i766d`, turn 4): L'Arachel stood 7 moves from
+    -- Rennac's one free Talk tile with 6 to move, every plan judged opened the (22,17) door, so
+    -- the forfeit had nothing to choose between, and he ran. One more plan for the rank
+    -- (forfeits first), no ban (ADR 0396, 0494).
+    do
+        local shut = {}
+        if best and best.rank.forfeits > 0 then
+            for _, r in ipairs(ctx.releases or {}) do
+                if not r.staged and best.opened[r.key] then shut[#shut + 1] = r end
+            end
+        end
+        local function shuts(x)
+            for _, r in ipairs(shut) do
+                if x.door.x == r.x and x.door.y == r.y then return true end
+            end
+            return false
+        end
+        if #shut > 0 then
+            -- the opener waits on the tile it would have opened the door from (the door act's
+            -- move): left to complete(), its safest hold may be the tile a talker waits on for
+            -- the door (`k766b`: the opener held on L'Arachel's spot)
+            local keep = {}
+            for _, x in ipairs(best.acts) do
+                if x.act == "door" and shuts(x) then
+                    local w = copy(x)
+                    w.act, w.door, w.why = "wait", nil, "hold"
+                    keep[#keep + 1] = w
+                else
+                    keep[#keep + 1] = x
+                end
+            end
+            local st = fresh(rebuild(start, keep))
+            if st then
+                consider(st, "shut")
+                pick()
+            end
         end
     end
     -- the best plan judged, mended where the judge finds it may lose someone: each such unit,

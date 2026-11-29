@@ -2817,7 +2817,7 @@ do
             arrivals[#arrivals + 1] = { charId = 0x1C, classId = 13, x = 4, y = 0, turn = 2, by = door,
                                         timed = false, gone = { how = "left", boardTurn = 4, x = 4, y = 0 } }
             if opt.farRecruit then arrivals[#arrivals].x = 9 end
-            L = blue(0x04, 3, opt.talker[1], opt.talker[2], { minRange = false })
+            L = blue(0x04, 3, opt.talker[1], opt.talker[2], { minRange = false, acted = opt.talkerActed })
             pending = { { charId = 0x1C, x = arrivals[#arrivals].x, y = 0, turn = 2, boardTurn = 3, by = door } }
             if opt.second then
                 -- a second recruit it took, at the Fighter's tile; M alone Talks him, from (1,1)
@@ -2850,6 +2850,12 @@ do
                 -- L's own field: the meeting tile is the one it reaches nearest the arrival
                 local k = opt.talker[1] .. "," .. opt.talker[2]
                 f[k] = { [k] = 0, ["2,0"] = 3, ["1,0"] = 4 }
+                -- and the door's near side, which its march from its own tile reaches (the
+                -- spots B.talkSpot picks from): Manhattan, as turnsTo reads a tile with no field
+                for _, t in ipairs({ { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 2 } }) do
+                    local tk = t[1] .. "," .. t[2]
+                    f[k][tk] = f[k][tk] or Board.distance(opt.talker[1], opt.talker[2], t[1], t[2])
+                end
                 if opt.second then f["1,2"] = { ["1,2"] = 0, ["2,0"] = 2, ["1,0"] = 2 } end
             end
             if opt.village then f["8,1"] = { ["8,1"] = 0, ["7,1"] = 1 } end
@@ -2947,8 +2953,14 @@ do
     check(r and r.talkers and r.talkers[1] and r.talkers[1].u.id .. ":" .. r.talkers[1].gap, "4:5",
           "release: the talker's gap, a Talk's reach of his arrival tile on the opened map")
     check(a and a.act ~= "door", true, "release: the talker far, the door waits")
+    -- sent to its spot (B.talkSpot), stood on: off the tile beside the door the opener takes,
+    -- and close enough to Talk him the door's turn (vanilla Ch14 s4007 a2, R6: L'Arachel on the
+    -- opener's tile was stepped aside first, her act spent before Rennac came out)
     g = ctx.exploreGoal[0x04]
-    check(g and g.stage and g.x .. "," .. g.y, "2,0", "release: the talker is sent to the door")
+    local spot = r and r.talkers[1] and r.talkers[1].spot
+    check(g and g.stage and g.kind == nil and spot and g.x == spot.x and g.y == spot.y
+          and math.abs(g.x - 2) + math.abs(g.y - 0) >= 2 and spot.gap <= 0, true,
+          "release: the talker is sent to its spot, not beside the door, a Talk's reach of him")
     -- L at (0,1) reaches the Fighters the door's turn, not him: still not ready (vanilla Ch14:
     -- Rennac arrives five past the door, behind its four Fighters)
     a, ctx = case(1, { talker = { 0, 1 } })
@@ -2961,6 +2973,34 @@ do
     check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "true true",
           "release: the talker one move from the door, the release is staged")
     check(a and a.act, "door", "release: strikers and talker ready, the door opens")
+    -- the same talker, but it has acted this turn (an earlier decision's march): it is still his
+    -- talker, not ready, and the door waits a turn (vanilla Ch14 s4009 a2, `k766d`: L'Arachel
+    -- marched before the door's decision, left the talker list, and the door opened behind her)
+    a, ctx = case(1, { talker = { 1, 1 }, talkerActed = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "false false",
+          "release: a talker that has acted is not ready, and the release is not staged")
+    check(a and a.act ~= "door", true, "release: the talker acted, the door waits")
+    -- every plan the search keeps opens the unstaged door (a beam of one): the plan with the door
+    -- left shut is judged too, and played, the opener waiting on its tile (vanilla Ch14 s4007 a3,
+    -- `i766d` turn 4: every plan judged opened it, and the forfeit had nothing to choose between)
+    do
+        local beam, per = Planner.BEAM, Planner.PER_UNIT
+        Planner.BEAM, Planner.PER_UNIT = 1, 1
+        local ok, sa, _, splan = pcall(case, 7)
+        Planner.BEAM, Planner.PER_UNIT = beam, per
+        local opensAll, shut = true, nil
+        for _, c in ipairs(ok and splan and splan.considered or {}) do
+            local opens = false
+            for _, x in ipairs(c.acts or {}) do
+                if tostring(x):find(">door@") then opens = true end
+            end
+            if c.kind == "shut" then shut = c elseif not opens then opensAll = false end
+        end
+        check(ok and opensAll and shut ~= nil and shut.rank.forfeits == 0, true,
+              "shut mirror: every other plan opens the door, the shut one forfeits nothing")
+        check(ok and sa and sa.act ~= "door", true, "shut mirror: the door waits")
+    end
     -- two recruits behind it: M, at (1,2), may Talk the second and stands ready; L, far, the
     -- first's. L is sent; M is never taken off for the other recruit (the nearest talker across
     -- both is M)
@@ -2968,9 +3008,14 @@ do
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.talkReady), "false", "release: one recruit of two with no talker ready")
     g = ctx.exploreGoal[0x04]
-    check(g and g.stage and g.x .. "," .. g.y, "2,0", "release: the unready recruit's talker is sent")
-    local gm = ctx.exploreGoal[0x05]
-    check(gm == nil or not gm.stage, true, "release: the ready talker of the other recruit is not taken")
+    check(g and g.stage and g.release == r.key, true, "release: the unready recruit's talker is sent")
+    -- M keeps the spot for its own recruit, the second (a ready talker holds its spot)
+    local gm, ms = ctx.exploreGoal[0x05], nil
+    for _, t in ipairs(r and r.talkers or {}) do
+        if t.u.id == 0x05 then ms = t.spot end
+    end
+    check(gm == nil or not gm.stage or (ms ~= nil and gm.x == ms.x and gm.y == ms.y), true,
+          "release: the ready talker of the other recruit is not taken")
     -- the only talker a lord: none is sent, and the door is not held for him
     a, ctx = case(1, { talker = { 7, 2 }, talkerLord = true })
     r = ctx.releases and ctx.releases[1]
@@ -2989,6 +3034,23 @@ do
     local gs, gl = ctx.exploreGoal[0x02], ctx.exploreGoal[0x04]
     check(tostring(gs and gs.stage) .. " " .. tostring(gl ~= nil and gl.stage == true), "true false",
           "release: a striker sent that may Talk him is his talker; no second talker is sent")
+    -- a talker that strikes too, with no job of its own: the striker pass sends it to the door,
+    -- and the talker pass sends it on to its spot (ADR 0494: at the door the opener's step aside
+    -- spends its act). Read on a hand-built release, the stage job alone
+    do
+        local K = blue(0x06, 5, 5, 3)
+        local rel = { x = 2, y = 0, key = "2,0", need = 1, full = false,
+                      strikers = { { u = K, gap = 3 } },
+                      talkers = { { u = K, gap = 4, charId = 0x1C, spot = { x = 1, y = 2, gap = 0 } } },
+                      stake = { tiles = {}, gone = { [0x1C] = { x = 4, y = 0 } } },
+                      owes = { [0x1C] = { [0x90] = true } } }
+        local sctx = { releases = { rel }, exploreGoal = {}, jobs = {},
+                       sight = { objective = { kind = "boss" } } }
+        B.sendStagers(sctx, {})
+        local kg = sctx.exploreGoal[0x06]
+        check(kg and tostring(kg.release) .. " " .. kg.x .. "," .. kg.y .. " " .. tostring(kg.kind), "2,0 1,2 nil",
+              "release: a talker that strikes too is sent on to its spot, not left at the door")
+    end
     -- the talker beside the door, the recruit arriving farther than it reaches: it has come as far
     -- as staging brings it, so the door is not held for good
     _, ctx = case(1, { talker = { 1, 0 }, farRecruit = true })
