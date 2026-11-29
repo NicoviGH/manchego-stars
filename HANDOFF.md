@@ -25,8 +25,8 @@ over the batch (#764's body).
   5), blue deaths 6 and 6. Still missed: s4002 a2-a3, s4009 a2. Findings: #766 comment 7247952988.
 - **What R7 must check for PR #801:** Ch14's turn count (held doors: s4007 a2 25 turns vs 15) and
   whether a held door stalls any other release chapter.
-- **#658 waits on Nicolas:** the door's `breach` is not a double count inside a plan (#658's last
-  comment). Recommendation: keep it and close #658.
+- **#658 closed (Nicolas, 2026-11-28):** the door keeps its flat `breach`; inside a plan it is not
+  a double count (#658's last comments).
 - **What R7 must check for PR #800:** Ch10's recruit count over all starts, and that `nofell`
   does not stall Ch13 (Cormag) or Ch14 (Rennac): units held out of a recruit's reach may march
   slower.
