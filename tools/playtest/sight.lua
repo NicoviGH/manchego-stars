@@ -154,9 +154,10 @@
 --                            (M.joinUs); .joined = { [recruit id] = its blue id }, the id
 --                            the strikes on it carry; .unjoined = the recruits no blue slot was
 --                            free for (taken off, no death read).
---   nextPhase(plan, reply)   the enemy phase AFTER the next (the planner's lookahead, FR-017),
---                            our units holding between, or with `reply` playing armyReply's
---                            turn: plan as enemyPhase's; the next phase
+--   nextPhase(plan, reply, safe)  the enemy phase AFTER the next (the planner's lookahead,
+--                            FR-017), our units holding between, or with `reply` playing
+--                            armyReply's turn (`safe`'s units making no kill there): plan as
+--                            enemyPhase's; the next phase
 --                            played along its expected way, every enemy moving, then the turn
 --                            advanced, the fog refreshed and the second played as enemyPhase
 --                            plays one. -> as enemyPhase, plus .hp (each blue and green unit's
@@ -261,8 +262,10 @@
 --                            (IA_STAFF), GetUnitItemHealAmount > 0, CanUnitUseItem (its HP is
 --                            short) -- { { slot, amount, uses } }, one per item kind, the one
 --                            with the fewest uses left (M.mends); {} when none.
---   salve(u)                 whether `u` holds such an item at all, whatever its HP (the
---                            planner's wear, ADR 0421): mends() offers none at full HP.
+--   salve(u)                 the most HP one such item of `u`'s heals, whatever its HP, and
+--                            the uses its holder has of that amount: { amount, uses }, or nil
+--                            when it holds none (the planner's wear, ADR 0421, 0495): mends()
+--                            offers none at full HP.
 --   obstacles()              every obstacle the Attack command can strike, as
 --                            TryAddTrapsToTargetList (bmtarget.c) lists them from the trap pool:
 --                            a TRAP_OBSTACLE's damaged wall at its tile, or the tile below where
@@ -783,7 +786,8 @@ function M.healStaves(Board, call, S, u)
             local range = Board.staffRange(item) or 1
             if range == 0 then range = call(S.GetUnitMagBy2Range, { u.addr }) end
             out[#out + 1] = { slot = i - 1, amount = call(S.GetUnitItemHealAmount, { u.addr, item }),
-                              exp = M.staffExp(call, S, u.addr, i - 1), range = range }
+                              exp = M.staffExp(call, S, u.addr, i - 1), range = range,
+                              uses = item >> 8 }
         end
     end
     return out
@@ -803,6 +807,22 @@ function M.selfHeals(Board, call, S, u)
         end
     end
     return out
+end
+
+-- The most HP one of `heals` (M.selfHeals') restores, and the uses there are of that amount,
+-- summed over the items that heal it: { amount, uses }, nil when there is none (s.salve). The
+-- uses are the item's high byte, as M.mends reads them. Pure.
+function M.bestSalve(heals)
+    local best
+    for _, h in ipairs(heals) do
+        local uses = h.item >> 8
+        if not best or h.amount > best.amount then
+            best = { amount = h.amount, uses = uses }
+        elseif h.amount == best.amount then
+            best.uses = best.uses + uses
+        end
+    end
+    return best
 end
 
 -- Every heal `u` may use on itself now (CanUnitUseItem), one per item kind, in bag order:
@@ -1104,15 +1124,26 @@ end
 
 -- The HP several independent exchanges take off one unit, as a distribution { [damage] =
 -- probability }, capped at `cap` (the unit's HP: past it, it is dead and the rest does not
--- matter). Each of `dists` is one exchange's { [damage] = probability }.
+-- matter). Each of `dists` is one exchange's { [damage] = probability }, or a heal between
+-- them, { heal = HP, maxhp = its max HP } (the planner's wear, ADR 0495: the turn between two
+-- enemy phases): it gives a living unit back `heal`, never past its max HP (damage `cap` less
+-- maxhp, 0 or below), and a dead one nothing.
 function M.damage(dists, cap)
     local dist = { [0] = 1 }
     for _, one in ipairs(dists) do
         local nxt = {}
         for d, p in pairs(dist) do
-            for x, q in pairs(one) do
-                local to = math.min(d + x, cap)
-                if p * q > 0 then nxt[to] = (nxt[to] or 0) + p * q end
+            if one.heal then
+                -- Board.addHp's clamp (AddUnitHp's), in damage terms: this pure helper has no
+                -- Board (sight's readers get it through `api`)
+                local to = d >= cap and d
+                    or math.max(d - one.heal, math.min(0, cap - (one.maxhp or cap)))
+                nxt[to] = (nxt[to] or 0) + p
+            else
+                for x, q in pairs(one) do
+                    local to = math.min(d + x, cap)
+                    if p * q > 0 then nxt[to] = (nxt[to] or 0) + p * q end
+                end
             end
         end
         dist = nxt
@@ -1130,16 +1161,23 @@ function M.odds(dists, hp)
     return dead, mean
 end
 
+-- M.damage's distribution of `dists` on `hp`, and its losses that leave the unit alive (with a
+-- chance above 0): likeliestLeft's and leastLeft's one read. Pure.
+local function livingOutcomes(dists, hp)
+    local dist, keys = M.damage(dists, hp), {}
+    for d, p in pairs(dist) do
+        if d < hp and p > 0 then keys[#keys + 1] = d end
+    end
+    return dist, keys
+end
+
 -- The HP a unit of `hp` keeps after `dists` together (M.damage's), at the likeliest of the
 -- outcomes it lives through (#743, ADR 0463): a player reads a blow by its likeliest case ("he
 -- probably gets hit, so he'll be at 20"), never by the mean, an HP the game cannot produce (23
 -- after a 70% hit for 10 on 30). Equal chances go to the larger loss. nil when no outcome
 -- leaves it alive. Pure.
 function M.likeliestLeft(dists, hp)
-    local dist, keys = M.damage(dists, hp), {}
-    for d, p in pairs(dist) do
-        if d < hp and p > 0 then keys[#keys + 1] = d end
-    end
+    local dist, keys = livingOutcomes(dists, hp)
     -- the larger loss first, so a chance within M.TIE of the best never displaces it: the winner
     -- does not hang on pairs' order (a replay must decide alike)
     table.sort(keys, function(a, b) return a > b end)
@@ -1148,6 +1186,46 @@ function M.likeliestLeft(dists, hp)
         if not best or dist[d] > best + M.TIE then lost, best = d, dist[d] end
     end
     return lost and hp - lost
+end
+
+-- The least HP a unit of `hp` can be left alive at after `dists` together (M.damage's), nil
+-- when no outcome leaves it alive: the planner's wear asks whether a heal between two phases
+-- brings it back in every way it lives (ADR 0495). Pure.
+function M.leastLeft(dists, hp)
+    local _, keys = livingOutcomes(dists, hp)
+    local most
+    for _, d in ipairs(keys) do
+        if not most or d > most then most = d end
+    end
+    return most and hp - most
+end
+
+-- A strike's blow (`t`: takenDist, targetHp, and the window's takenDmg, takenCrit, takenHits),
+-- read at more HP than the target had when it came: the game's simulation stops at a kill, so
+-- every way that killed shows as the targetHp it took. Each such way is given the least the
+-- blow's hits can deal at or past it (each hit takenDmg, or three times it when it can crit),
+-- a bound that never reads more than the blow dealt: the planner's wear carries a struck unit's
+-- HP into a phase played on the copy's likeliest way, so a kill at 2 HP read on 12 HP was a
+-- scratch (vanilla Ch21 s4007 a1, run w495j; ADR 0495). The distribution as it was when
+-- nothing is capped or the window is missing. Pure.
+function M.uncapped(t)
+    local hp, dist, dmg = t.targetHp, t.takenDist, t.takenDmg or 0
+    if not hp or not dist or dmg <= 0 or (dist[hp] or 0) <= 0 then return dist end
+    local least
+    local crits = (t.takenCrit or 0) > 0
+    for n = 1, math.max(1, t.takenHits or 1) do
+        for c = 0, crits and n or 0 do
+            local d = (n - c) * dmg + c * 3 * dmg
+            if d >= hp and (not least or d < least) then least = d end
+        end
+    end
+    if not least or least == hp then return dist end
+    local out = {}
+    for d, p in pairs(dist) do
+        local to = d >= hp and least or d
+        out[to] = (out[to] or 0) + p
+    end
+    return out
 end
 
 -- The HP a judged phase's strike `t` (M.strikeAt's, t.berserk set) leaves its target at, given
@@ -3700,7 +3778,8 @@ function M.new(outer)
     -- outer.strikeCheck (PT_STRIKECHECK=1): the run's log for the bot's strike-memo guard
     -- (bot.lua strike), which reads it as s.strikeCheck
     local s = { cache = {}, odds = M.odds, jointAt = M.jointAt, likeliestLeft = M.likeliestLeft,
-                splitFloor = M.SPLIT_FLOOR, strikeCheck = outer.strikeCheck }
+                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR,
+                strikeCheck = outer.strikeCheck }
     -- Every read `fn` makes, in ONE save and load (see sandbox above).
     function s.batch(fn) return sandbox(function() return fn() end) end
     -- watch() is asked before every game call from now on (nil: no longer): M.watched.
@@ -4745,8 +4824,11 @@ function M.new(outer)
     -- written for the danger read is put back, so the turn after reads the phase as the hold's.
     -- A killer's weapon loses the uses its kill is expected to spend (#644 review), on
     -- `wearing.base`, stagePhase's ledger, which the second phase then starts from.
+    -- A unit of `safe` (ids -> true: the wear's worn units, ADR 0496) makes no kill and steps
+    -- as one that killed nothing: the bot's own turn retreats a unit its cap reads in danger, and
+    -- a kill there read 13.6 deaths where 2 came (Ch21 x 4 starts, run wl1).
     -- -> { kills = { { unit, enemy, x, y, p, lost } }, steps = { { unit, x, y } } }
-    local function armyReply(call, proc, byId, remove, wearing)
+    local function armyReply(call, proc, byId, remove, wearing, safe)
         local ours, reds = {}, {}
         for _, o in pairs(byId) do
             local st = mem.u32(o.addr + UNIT_STATE)
@@ -4776,7 +4858,7 @@ function M.new(outer)
         local options = {}
         for _, u in ipairs(ours) do
             local weapons, tiles, uhp = s.weapons(u) or {}, reach(u), mem.u8(u.addr + UNIT_HP)
-            for _, e in ipairs(reds) do
+            for _, e in ipairs((safe or {})[u.id] and {} or reds) do
                 local ex, ey = at(e)
                 local ehp, read = mem.u8(e.addr + UNIT_HP), {}
                 for _, t in ipairs(tiles) do
@@ -4857,7 +4939,7 @@ function M.new(outer)
     -- `reply` (#510 comment 6906859807, ADR 0389's amendment of 2026-11-17): our units play
     -- armyReply's turn between the two phases in place of the hold; .reply = what they played.
     -- The planner asks it on every second phase but PT_REPLY=hold's.
-    function s.nextPhase(plan, reply)
+    function s.nextPhase(plan, reply, safe)
         return learningAs(false, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, wearing, berserkFirst, cast, pilfer, area,
                   joined, unjoined = stagePhase(call, proc, plan)
@@ -4923,7 +5005,7 @@ function M.new(outer)
             -- (and `hp` below)
             healFaction(call, byId, "green")
             healFaction(call, byId, "blue")
-            local played = reply and armyReply(call, proc, byId, remove, wearing) or nil
+            local played = reply and armyReply(call, proc, byId, remove, wearing, safe) or nil
             -- player units and the greens: a green whose death ends the game is protected too
             local hp = {}
             for id, o in pairs(byId) do
@@ -5654,7 +5736,7 @@ function M.new(outer)
     -- once it is hurt (CanUnitUseItem refuses one at full HP). One read for every HP.
     function s.salve(u)
         return mine("salve", u, function() return sandbox(function(call)
-            return #M.selfHeals(api.Board, call, S, u) > 0
+            return M.bestSalve(M.selfHeals(api.Board, call, S, u))
         end) end, "-")
     end
 

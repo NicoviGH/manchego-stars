@@ -2714,6 +2714,51 @@ do
     check(table.concat(ps, " "), "0.2 0.3 0.5", "ways: dead, alive and the counter kill, alive and not")
 end
 
+-- Sight.damage's heal step, Sight.leastLeft and Sight.bestSalve (ADR 0495, the planner's wear)
+do
+    local function dist(d)
+        local out = {}
+        for k, v in pairs(d) do out[#out + 1] = k .. "=" .. v end
+        table.sort(out)
+        return table.concat(out, " ")
+    end
+    -- 27 HP of 27: a sure 12, a heal of 10, a sure 12 again: 15, then 25, then 13 (14 taken)
+    check(dist(Sight.damage({ { [12] = 1 }, { heal = 10, maxhp = 27 }, { [12] = 1 } }, 27)), "14=1",
+          "damage: a heal between two blows gives back its HP")
+    -- a heal never lifts it past max HP: a 5 then 10 heals 5 back, to 27 (0 taken)
+    check(dist(Sight.damage({ { [5] = 1 }, { heal = 10, maxhp = 27 } }, 27)), "0=1",
+          "damage: a heal stops at max HP")
+    -- a unit below max HP (20 of 27) heals up to its max: 7 above where it started (-7)
+    check(dist(Sight.damage({ { heal = 10, maxhp = 27 } }, 20)), "-7=1",
+          "damage: a heal from 20 of 27 stops at 27")
+    -- a dead unit stays dead: 27 taken is death, the heal gives nothing back
+    check(dist(Sight.damage({ { [27] = 0.5, [0] = 0.5 }, { heal = 10, maxhp = 27 } }, 27)), "0=0.5 27=0.5",
+          "damage: a heal revives no one")
+    check(dist(Sight.damage({ { [5] = 1 }, { heal = 0, maxhp = 27 } }, 27)), "5=1",
+          "damage: a heal of 0 changes nothing")
+    -- Sight.uncapped: a blow of 20 that killed a unit at 7 is read as 20, its miss kept
+    check(dist(Sight.uncapped({ targetHp = 7, takenDist = { [0] = 0.4, [7] = 0.6 }, takenDmg = 20,
+                                takenHits = 1, takenCrit = 0 })), "0=0.4 20=0.6",
+          "uncapped: a kill at 7 HP is the blow's 20")
+    -- two hits of 6 at 10 HP: the least past 10 is 12; a crit could deal 18, never less than 12
+    check(dist(Sight.uncapped({ targetHp = 10, takenDist = { [0] = 0.2, [6] = 0.3, [10] = 0.5 },
+                                takenDmg = 6, takenHits = 2, takenCrit = 5 })), "0=0.2 12=0.5 6=0.3",
+          "uncapped: the least the hits deal at or past the HP")
+    local t = { targetHp = 30, takenDist = { [0] = 0.5, [12] = 0.5 }, takenDmg = 12, takenHits = 1 }
+    check(Sight.uncapped(t), t.takenDist, "uncapped: no kill, the distribution as it was")
+    t = { targetHp = 12, takenDist = { [12] = 1 }, takenDmg = 12, takenHits = 1 }
+    check(Sight.uncapped(t), t.takenDist, "uncapped: a blow of exactly its HP is no cap")
+    check(Sight.leastLeft({ { [0] = 0.3, [10] = 0.6, [30] = 0.1 } }, 25), 15,
+          "leastLeft: the least HP it lives at, a death aside")
+    check(Sight.leastLeft({ { [30] = 1 } }, 25), nil, "leastLeft: nil when it never lives")
+    local s = Sight.bestSalve({ { item = 0x036C, amount = 10 }, { item = 0x016D, amount = 99 },
+                                { item = 0x026C, amount = 10 } })
+    check(s.amount .. "/" .. s.uses, "99/1", "bestSalve: the Elixir heals most, its one use")
+    s = Sight.bestSalve({ { item = 0x036C, amount = 10 }, { item = 0x026C, amount = 10 } })
+    check(s.amount .. "/" .. s.uses, "10/5", "bestSalve: two Vulneraries, every use of the amount")
+    check(Sight.bestSalve({}), nil, "bestSalve: nil when it holds none")
+end
+
 -- Sight.likeliestLeft (#743, ADR 0463): the HP a unit keeps at the likeliest outcome it lives
 -- through, never the mean (an HP the game cannot produce)
 do
@@ -2945,7 +2990,7 @@ do
     end
     check(bodyOf("function s.enemyPhase(plan)"):find("learningAs(true,", 1, true) ~= nil, true,
           "learning: the judged phase counts")
-    check(bodyOf("function s.nextPhase(plan, reply)"):find("learningAs(false,", 1, true) ~= nil,
+    check(bodyOf("function s.nextPhase(plan, reply, safe)"):find("learningAs(false,", 1, true) ~= nil,
           true,
           "learning: the lookahead's phase does not")
     check(bodyOf("function s.strike(u, e, x, y, slot, from)"):find("learningAs(false,", 1, true) ~= nil,
@@ -3235,10 +3280,17 @@ do
     check(t.x .. "," .. t.y, "1,1", "safest: its own tile when no tile is safer")
     check(Sight.safest({}, danger, { x = 1, y = 1 }), nil, "safest: no tile, no step")
     -- the reply is read only beside the hold: nextPhase plays it only when asked
-    local at = sightSrc:find("function s.nextPhase(plan, reply)", 1, true)
+    local at = sightSrc:find("function s.nextPhase(plan, reply, safe)", 1, true)
     local body = at and sightSrc:sub(at, sightSrc:find("\n    end\n", at, true)) or ""
     check(body:find("reply and armyReply(", 1, true) ~= nil, true,
           "nextPhase: the army's reply only when asked")
+    -- a worn unit makes no kill in the reply (ADR 0496): its options read no red, so it steps
+    check(body:find("armyReply(call, proc, byId, remove, wearing, safe)", 1, true) ~= nil, true,
+          "nextPhase: the wear's safe units reach the reply")
+    local replyAt = sightSrc:find("local function armyReply(call, proc, byId, remove, wearing, safe)", 1, true)
+    local replyBody = replyAt and sightSrc:sub(replyAt, sightSrc:find("\n    end\n", replyAt, true)) or ""
+    check(replyBody:find("ipairs((safe or {})[u.id] and {} or reds)", 1, true) ~= nil, true,
+          "armyReply: a safe unit is offered no kill")
     -- the reply's emulator-side fixes (PR 637 review; the runs are their proof, no fake CPU
     -- plays them): the faction put back after the danger read, the killer's weapon equipped,
     -- and the remembered reds lifted where they stand now
@@ -4358,7 +4410,7 @@ do
     -- a plan's Trade whose item is not where it names raises (ADR 0483 review): never skipped
     check(stage ~= nil and stage:find("if not %(slot and %(back or not t%.back%)%) then%s+error%(") ~= nil,
           true, "stagePhase: a plan's Trade that cannot be staged raises")
-    local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply%).-\n    end\n")
+    local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply, safe%).-\n    end\n")
     check(nextPhase ~= nil and nextPhase:find("healFaction%(call, byId, \"green\"%)%s+healFaction%(call, byId, \"blue\"%)%s+local played = reply and armyReply") ~= nil
           and nextPhase:find("armyReply%(call.-healFaction%(call, byId, \"red\"%).-playPhase%(call, proc, byId, berserkFirst, 1,") ~= nil,
           true, "healFaction: our units heal before the army's reply, the reds after it and before the second phase plays")
