@@ -39,8 +39,8 @@ So the premise was false: a heal of 10 does not restore a blow of 25.
   turn between the phases the wear reads: the more of its own best heal (while its uses last)
   and the best staff of a healer that gets within that staff's own reach of it next turn
   (`healsNext` now takes the reach), each while its uses last (`sight.healStaves` now gives a
-  staff's uses). Known stand-in: a healer heals one unit a turn, but each worn unit is read as
-  if it alone gets that healer's staff.
+  staff's uses). A healer casts once a turn, so its staff is read for one struck unit only,
+  the first in planned order that asks (PR #802 review; it was a known stand-in).
 - **Who is worn:** a unit the judged phase strikes whose least HP alive in any way (`low`, from
   `sight.leastLeft`) plus the first turn's heal is below the HP it has now. A heal that brings it
   back in every way leaves the next phase as its reading, as before; no extra call is made.

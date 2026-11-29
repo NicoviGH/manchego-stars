@@ -1136,7 +1136,8 @@ function M.damage(dists, cap)
             if one.heal then
                 -- Board.addHp's clamp (AddUnitHp's), in damage terms: this pure helper has no
                 -- Board (sight's readers get it through `api`)
-                local to = d >= cap and d or math.max(d - one.heal, math.min(0, cap - (one.maxhp or cap)))
+                local to = d >= cap and d
+                    or math.max(d - one.heal, math.min(0, cap - (one.maxhp or cap)))
                 nxt[to] = (nxt[to] or 0) + p
             else
                 for x, q in pairs(one) do
@@ -3777,7 +3778,8 @@ function M.new(outer)
     -- outer.strikeCheck (PT_STRIKECHECK=1): the run's log for the bot's strike-memo guard
     -- (bot.lua strike), which reads it as s.strikeCheck
     local s = { cache = {}, odds = M.odds, jointAt = M.jointAt, likeliestLeft = M.likeliestLeft,
-                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR, strikeCheck = outer.strikeCheck }
+                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR,
+                strikeCheck = outer.strikeCheck }
     -- Every read `fn` makes, in ONE save and load (see sandbox above).
     function s.batch(fn) return sandbox(function() return fn() end) end
     -- watch() is asked before every game call from now on (nil: no longer): M.watched.
