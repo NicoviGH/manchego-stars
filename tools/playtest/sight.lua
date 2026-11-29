@@ -4030,7 +4030,10 @@ function M.new(outer)
     -- where a unit stands, the cost to every tile it could march to; dist[y][x], nil = never.
     -- A holder bars it as it bars turnsTo (s.solidFor); a unit it cuts off marches by the
     -- field past it (it walks up to the blocker, as it did before #767).
-    function s.march(u, tile)
+    -- `open`: the walk no holder bars (a release's read: the reds the door's room holds are
+    -- its front, the fight itself, not a wall before it: #766, R7's Ch14)
+    function s.march(u, tile, open)
+        if open then return costGrid(u, tile) end
         local solid = s.solidFor(tile)
         local field = costGrid(u, tile, nil, solid)
         if solid and field[u.y][u.x] == nil then return costGrid(u, tile) end

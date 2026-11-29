@@ -1055,9 +1055,9 @@ end
 -- `u`'s march grid to `goal` (sight.march, kept per class and tile for the board): its OWN
 -- movement costs, as a flier's crosses the cliffs a walker's leaves nil (#730). nil when the
 -- caller has no grid.
-local function fieldFor(ctx, goal, u)
+local function fieldFor(ctx, goal, u, open)
     if not (goal and u and ctx.sight.march) then return nil end
-    return ctx.sight.march(u, goal)
+    return ctx.sight.march(u, goal, open)
 end
 
 -- The style's claim entries in `field` that name `u` (a carry, answer or wall's units).
@@ -1576,8 +1576,8 @@ end
 
 -- The goal's field distance at (x, y): the walk from there, nil when cut off or no field; on
 -- `u`'s costs when given (fieldFor).
-local function walkFrom(ctx, goal, x, y, u)
-    local field = fieldFor(ctx, goal, u)
+local function walkFrom(ctx, goal, x, y, u, open)
+    local field = fieldFor(ctx, goal, u, open)
     return field and field[y] and field[y][x]
 end
 
@@ -3365,11 +3365,15 @@ local function strikeGap(ctx, u, r, reach, tiles, from)
     if reach == 0 then return nil end
     local door = { x = r.x, y = r.y }
     from = from or u
-    local here = walkFrom(ctx, door, from.x, from.y, u)
+    -- the walk no holder bars (sight.march's `open`): the reds the door's room holds stand on
+    -- or before its front, and they are what the strikers come to strike. Barred, every front
+    -- tile past one read unreached, no unit was a striker or a talker, and the release read
+    -- staged on turn 1 (vanilla Ch14 s4007 a2, R7: the door opened, Rennac left unrecruited)
+    local here = walkFrom(ctx, door, from.x, from.y, u, true)
     if not here then return nil end
     local best
     for _, f in ipairs(tiles or r.front) do
-        local d = walkFrom(ctx, door, f.x, f.y, u)
+        local d = walkFrom(ctx, door, f.x, f.y, u, true)
         if d and (not best or d < best) then best = d end
     end
     return best and here + best - ctx.sight.mov(u) - reach

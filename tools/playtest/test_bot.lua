@@ -413,7 +413,11 @@ local function sightOf(o)
     local s = {
         objective = o.objective or { kind = "rout" },
         -- the march field from a tile (sight.march): the test's field, none when it has none
-        march = function(u, tile) return o.field and o.field(tile, u) or nil end,
+        -- `open` (no holder bars it): the test's openField when it gives one
+        march = function(u, tile, open)
+            local f = open and o.openField or o.field
+            return f and f(tile, u) or nil
+        end,
         -- The game's march cost to a goal over MOV (sight.turnsTo, not rounded): the test's
         -- field when it gives one, else Manhattan; MOV 5 unless the unit says.
         -- the reds that hold their tile (sight.holders), the test's
@@ -3040,7 +3044,12 @@ do
                            [0x02] = opt.sTalks and { ["arrival:28"] = true } or nil } or nil,
             explorable = explorable, canExplore = canExplore,
             change = function(c)
-                if c.opened and c.opened["2,0"] then return { field = fields(true) } end
+                if c.opened and c.opened["2,0"] then
+                    -- a holder in the room (opt.holder) bars the walk to the front: only the
+                    -- open walk (sight.march's `open`) reaches it
+                    if opt.holder then return { field = fields(false), openField = fields(true) } end
+                    return { field = fields(true) }
+                end
                 return {}
             end,
         }
@@ -3082,6 +3091,14 @@ do
     check(g and g.stage and g.kind, Goals.STAGE, "release: S is sent to the door, met beside it")
     a = case(1)
     check(a and a.act, "door", "release: staged (S one move from the door), the door opens")
+    -- a red that holds its tile in the room (sight.holders) bars the march past it: the front is
+    -- read on the walk no holder bars, so S is still its striker and the door waits for it
+    -- (vanilla Ch14 s4007 a2, R7: no striker or talker listed, the door opened on turn 1)
+    a, ctx = case(7, { holder = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and #r.strikers .. " " .. tostring(r.staged), "1 false",
+          "release: a holder in the room, S is still a striker and the release is not staged")
+    check(a and a.act ~= "door", true, "release: a holder in the room, the door waits for S")
     _, ctx = case(7, { armedA = true })
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.staged) .. " " .. r.ready, "false 0",
