@@ -758,5 +758,49 @@ do
           "released: no release made, nothing lost")
 end
 
+-- TestLooterIsAGoal (#767): a red that holds a looted chest's item last and is marked
+-- US_DROP_ITEM (Goals.looters) is a loot goal: at its tile, worth what the chest was (the chest
+-- prior), met beside it, every blue its taker, closing when the forecast has it escape ("unit:<id>"
+-- of sight.closings, which is asked to watch it). A reward that needed the chest is not voided
+-- while the looter holds it, and needs the loot goal in its place.
+do
+    local US_DROP = 1 << 12
+    local watched
+    local sight = fakeSight({ prices = { [0x0E] = 600, [0x70] = 3000 } })
+    function sight.closings(_k, _w, watch)
+        watched = watch
+        return { ["unit:131"] = 3 }, { [131] = { { x = 6, y = 1 }, { x = 7, y = 1 } } }, {}
+    end
+    local thief = { id = 131, charId = 0x64, faction = "red", x = 5, y = 1, state = US_DROP,
+                    items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } }
+    local board = { units = { blue(1, 0, 0), blue(2, 1, 0), thief }, turn = 4 }
+    local style = { villageGifts = { items = { 0x0E }, gold = {} },
+                    rewards = { { item = 0x70, needs = "chests" } } }
+    local ctx = { looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C } },
+                  lost = { ["3,12"] = "chest" }, turn = 4 }
+    local goals = Goals.list(board, sight, style, ctx)
+    local g = find(goals, "loot:3,12")
+    check(g ~= nil, true, "loot: the looter is a goal")
+    check(g and g.unitId, 131, "loot: of the looter")
+    check(g and (g.tile.x .. "," .. g.tile.y), "5,1", "loot: at its tile")
+    check(g and g.closes, 3, "loot: closing on its escape")
+    check(g and g.path and #g.path, 2, "loot: on its way")
+    check(g and #g.takerUnits, 2, "loot: every blue strikes it")
+    check(g and g.gold, 600 + 3000, "loot: the chest's worth, the reward's share with it")
+    check(watched and watched[131], true, "loot: the forecast watches the looter")
+    check(Goals.beside(Goals.LOOT), true, "loot: met beside it")
+    local ledger = Goals.ledger(goals, sight, style, ctx, { ["loot:3,12"] = 0.5 })
+    local reward
+    for _, r in ipairs(ledger) do if r.kind == "reward" then reward = r end end
+    check(reward and reward.needs[1], "loot:3,12", "loot: the reward needs it in the chest's place")
+    -- the item given on (not its last) or no drop flag: no goal, and the reward stays void
+    thief.state = 0
+    ctx.goalRead = nil
+    check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: no US_DROP_ITEM, none")
+    thief.state, thief.items = US_DROP, { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 20 } }
+    ctx.goalRead = nil
+    check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: not its last item, none")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

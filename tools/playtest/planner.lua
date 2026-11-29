@@ -542,7 +542,12 @@ local function score(act, st, W, style, odds, likeliest)
         -- what the blow does, for the judge to play the kill both ways (its odds composed with
         -- the plan's other blows on the target, at the target's own HP)
         fx.kill = { id = e.id, dist = f.dealt }
-        if kill >= M.GONE then fx.gone = e.id end
+        if kill >= M.GONE then
+            fx.gone = e.id
+            -- a looter's fall gives its chest's item back (bmmind.c): its loot goal is taken
+            -- (st.loots: Goals' loot goals by the looter's id, #767)
+            fx.took = st.loots and st.loots[e.id]
+        end
         -- the boss's death is the win: its worth is the goals' (goalTerm), what it completes
         -- less what it closes, never a sum of its own, or no goal could ever wait for it
         if st.objective == "boss" and M.isWinBoss(e, st.winBoss) then fx.win = kill end
@@ -1069,6 +1074,11 @@ function M.plan(Bot, board, sight, style, opts)
     -- full speed keeps a goal's chance, holding back loses a turn of it, a Visit or a Talk
     -- takes it; the win closes every other goal still open, so it costs what they were worth.
     local goals = Goals.list(board, sight, style, ctx)
+    -- each loot goal by its looter's id: a plan's kill of it takes the goal (score's fx.took)
+    start.loots = {}
+    for _, g in ipairs(goals) do
+        if g.kind == Goals.LOOT then start.loots[g.unitId] = g.id end
+    end
     -- the goals' turns: the game's own, through a door or wall where that is the shorter way
     local turnsTo = ctx.turnsTo
     -- the same read on the board plan `st` leaves, its units at `pos` (positions): a wall it
@@ -1747,7 +1757,7 @@ function M.plan(Bot, board, sight, style, opts)
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
                     fought = copy(st.fought), healed = copy(st.healed), walls = copy(st.walls),
                     opened = copy(st.opened), objective = objective, winBoss = winBoss,
-                    recruits = st.recruits, loose = st.loose,
+                    recruits = st.recruits, loose = st.loose, loots = st.loots,
                     gameOver = st.gameOver,
                     kill = copy(st.kill), carry = copy(st.carry), wear = copy(st.wear),
                     redWear = copy(st.redWear), changeKey = st.changeKey, healOf = st.healOf }
@@ -2937,7 +2947,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         for _, c in ipairs(cands) do
             for _, x in ipairs(c.acts) do
-                local id = takes(x)
+                -- a strike on a looter is its loot goal's act (score's fx.took, at a kill)
+                local id = takes(x) or (x.act == "attack" and start.loots[x.targetId])
                 if id and open[id] and not held[id] then
                     local b = bestFor[id]
                     if not b then ids[#ids + 1] = id end

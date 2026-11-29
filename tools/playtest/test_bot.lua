@@ -281,6 +281,7 @@ local function unit(o)
         minRange = o.minRange == nil and 1 or o.minRange or nil,
         maxRange = o.maxRange == nil and 1 or o.maxRange or nil,
         isBoss = o.isBoss or false, classId = o.classId, weapons = o.weapons, level = o.level,
+        state = o.state,   -- the game's unit-state bits (board.lua), a looter's US_DROP_ITEM
         items = o.items,   -- { { id, uses } }: what a weapon use costs is read by its id (#642)
         mov = o.mov,   -- the fake sight's MOV (turnsTo, mov); 5 when unset
         itemReach = o.itemReach,   -- the widest weapon in the bag when it is wider than `weapons` lists
@@ -2795,6 +2796,46 @@ do
     local a = Planner.plan(B, boardOf(A, E), sightOf(o), style("careful"))
     check(a and a.act, "door", "opened: the plan opens the door")
     check(seen["2,0"], true, "opened: its enemy phase is judged with the door open")
+end
+
+-- test_a_looter_gets_a_striker (#767): the thief T (0x83) looted a chest and holds its item last,
+-- marked US_DROP_ITEM (Goals.looters), so it is a release at its tile, and K, armed and with no
+-- job, is sent to strike it (the stage job). A lord is never sent (Eirika, charId 1, is the game
+-- over's), and once T no longer holds the item it is no release. Vanilla Ch16 R6 s4003 a1: the
+-- west thief looted (3,12) and nothing struck it.
+do
+    local function case(opt)
+        opt = opt or {}
+        local L = blue(0x01, 0, 0, 0, { charId = 0x01, weapons = { { slot = 0, min = 1, max = 1 } } })
+        local K = blue(0x02, 1, 6, 3, { charId = 0x0E, weapons = { { slot = 0, min = 1, max = 1 } } })
+        local T = red(0x83, 4, 4, { charId = 0x64, state = opt.flag == false and 0 or Board.US_DROP_ITEM,
+                                    items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } })
+        local E = red(0x81, 9, 9, { isBoss = true, minRange = false })
+        local o = {
+            objective = { kind = "boss", gameOver = { 0x01 } },
+            reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 6, 3 }) },
+            field = fieldsOf({ ["4,4"] = { ["4,4"] = 0, ["0,0"] = 8, ["6,3"] = 3 } }),
+            obstacles = {}, doors = {}, explorable = {},
+        }
+        local board = opt.lordOnly and boardOf(L, T, E) or boardOf(L, K, T, E)
+        board.turn = 5
+        local _, ctx = B.candidates(board, sightOf(o), style("careful"),
+                                    { looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C } } })
+        return ctx
+    end
+    local function release(ctx)
+        for _, x in ipairs(ctx.releases or {}) do
+            if x.key == "loot:" .. 0x83 then return x end
+        end
+    end
+    local ctx = case()
+    local r = release(ctx)
+    check(r and r.need .. " " .. r.x .. "," .. r.y, "1 4,4", "looter: a thief holding a chest's item is a release")
+    local g = ctx.exploreGoal[0x02]
+    check(g and tostring(g.stage) .. " " .. g.x .. "," .. g.y, "true 4,4", "looter: the free striker is sent to it")
+    check(release(case({ flag = false })), nil, "looter: one the game will not make drop it is none")
+    ctx = case({ lordOnly = true })
+    check(release(ctx) ~= nil and ctx.exploreGoal[0x01] == nil, true, "looter: the lord is never sent")
 end
 
 -- test_a_red_holding_a_tiles_way_gets_a_striker (#767): C opens the chest at (3,0), and the
@@ -6769,6 +6810,43 @@ do
     end
     check(target(nil), 0x82, "looter: with no looter named, D takes the bigger kill")
     check(target({ ["0,9"] = 0x81 }), 0x81, "looter: D kills the looter that would take the chest")
+end
+
+-- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
+-- Ch16 s4003 a1, a2 and s4009 a1: the west thief looted (3,12), and with the chest off the goals
+-- its kill was worth nothing). The game gives a US_DROP_ITEM unit's last item to the blue unit
+-- that downs it, and the record counts the chest won back (botrun's won_back). D can kill X (20 HP,
+-- holding the (0,9) chest's item 0x6C last) from (0,0) or the bigger Y (40 HP) from (0,4). With
+-- the chest named looted by X's character, D kills X; with none named, the bigger kill. A thief
+-- that no longer holds the item (it is not its last), or one the game will not make drop it (no
+-- US_DROP_ITEM), is no loot goal.
+do
+    local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
+    local function target(looted, xo)
+        local xopts = { hp = 20, minRange = false, charId = 0x40, state = Board.US_DROP_ITEM,
+                        items = { { id = 0x01, uses = 30 }, { id = 0x6C, uses = 1 } } }
+        for k, v in pairs(xo or {}) do xopts[k] = v end
+        local X = red(0x81, 1, 0, xopts)
+        local Y = red(0x82, 1, 4, { hp = 40, minRange = false })
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 }) },
+            fc = { [0x01] = { [0x81] = { ["0,0"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } },
+                              [0x82] = { ["0,4"] = fc { hit = 100, dmg = 50, hits = 1, killsTarget = true } } } },
+            explorable = {},
+        }
+        local beam, final = Planner.BEAM, Planner.FINAL
+        Planner.BEAM, Planner.FINAL = 1, 1
+        local a = Planner.plan(B, boardOf(D, X, Y), sightOf(o), gifted("careful", 5000),
+                               { looted = looted })
+        Planner.BEAM, Planner.FINAL = beam, final
+        return a and a.act == "attack" and a.targetId
+    end
+    local looted = { { x = 0, y = 9, charId = 0x40, item = 0x6C } }
+    check(target(nil), 0x82, "loot: with no chest looted, D takes the bigger kill")
+    check(target(looted), 0x81, "loot: D kills the looter that holds the chest's item")
+    check(target(looted, { state = 0 }), 0x82, "loot: not a looter the game will not make drop it")
+    check(target(looted, { items = { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 30 } } }), 0x82,
+          "loot: nor one whose last item is another")
 end
 
 -- test_planner_prices_a_small_risk: the enemy phase the AI plays strikes A at the village with

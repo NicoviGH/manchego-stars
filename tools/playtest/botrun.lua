@@ -415,6 +415,8 @@ end
 --   fell(charId)       a unit of another side fell to a player unit
 --   joined(party)      the game's party at the end, by charId: a chest whose thief is in it
 --                      came to us with the thief (vanilla Ch3's Colm; Nicolas, 2026-10-30)
+--   looted()           each chest another side emptied and kept the item of, not won back:
+--                      { x, y, charId, item } (Goals.looters' read, #767)
 --   dropMissed()       the drop watch's faults: each chest a thief emptied whose thief then
 --                      fell to a player unit with no drop of that item caught. popup.c marks the
 --                      thief US_DROP_ITEM, so the game gave it: the watch missed it.
@@ -539,6 +541,19 @@ function M.exploreLog()
             if d.from == e.closedBy and d.item == e.loot then return true end
         end
         return false
+    end
+    -- the chests another side's unit emptied and kept the item of, none won back yet: { { x, y,
+    -- charId, item } } in the order first seen. Goals.looters finds the red that still holds
+    -- each, whose kill gives it back (#767)
+    function log.looted()
+        local out = {}
+        for _, k in ipairs(order) do
+            local e = tiles[k]
+            if e.kind == "chest" and not e.by and e.closedBy and e.loot and not wonBack(e) then
+                out[#out + 1] = { x = e.x, y = e.y, charId = e.closedBy, item = e.loot }
+            end
+        end
+        return out
     end
     function log.dropMissed()
         local out = {}
@@ -1863,6 +1878,7 @@ function M.run(api)
                                      lows = lows,
                                      gated = gated,
                                      explored = explore.explored(), lost = explore.lost(),
+                                     looted = explore.looted(),
                                      unpaid = unpaidNow(),
                                      pending = pendingRecruits(sight),
                                      owedRecruits = owedCharIds(),
