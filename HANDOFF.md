@@ -13,10 +13,20 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is 251db2de + HANDOFF commits)
+## Next session starts here (2026-11-29; main is 251db2de + HANDOFF commits; R7 running)
 
-**Do next: Ch19's fog (#739, on hold; check whether its reopen condition is met), then Ch21's
-chest rows (#711, #688), then one R7 set over the batch (#764 "After R6" items 1-7).**
+**Do next: R7 is running (started 2026-11-29 on main 0931b663, tags `r7a<N>`, R6's 34 starts,
+same command; log in the session scratchpad `r7.log`). When it ends: count clean clears within 3
+tries per chapter against R6 (8 of 34), then size every chapter with the "What R7 must check"
+lines below, one Sonnet trace reader per chapter, and post it on #764.**
+- **Ch19's fog (#739): reopen condition not met, stays on hold** (comment 7261185380). R6's 19
+  read-0 deaths are fog-hidden killers (15 `fog`, 4 `unrevealed_killer`); no victim beside a
+  carrier. R7 checks whether retries die to killers an earlier attempt saw (s4003 a2-a3, s4007
+  a2-a3 did in R6).
+- **Ch21's chest rows (#711): not reproduced on main** (comment 7261362052). R6's "chosen
+  10-40%" read the re-solve flag, not the held job; its stall was the (4,19) door never opened.
+  Replay `c711a` (Ch21 s4003 a1, main): both doors turns 2/4, both chests turn 5; still `stuck`
+  at 51 turns on the Lyon assault.
 - **Item 7's second half is merged: PR #804 (ADR 0498).** A chest a thief emptied and kept the
   item of (`exploreLog.looted`) is a loot goal on the red still holding it (`Goals.looters`:
   alive, US_DROP_ITEM, the item last; never a recruit or a boss; one goal per unit). It is worth
