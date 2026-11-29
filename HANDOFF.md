@@ -13,11 +13,26 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is 03676021 + HANDOFF commits)
+## Next session starts here (2026-11-29; main is c28f81a6 + HANDOFF commits)
 
-**Do next: item 7 on #764's body, "After R6": R3's clear-blocker jobs (#767).** Then one R7 set
-over the batch (items 1-7). PR #774 (closed) is that work's last try; its branch
-`feat/767-clear-blocked-job` is kept on origin for it.
+**Do next: item 7's second half on #764's body, "After R6": a looter's loot won back by its
+kill (#767, #711).** The game sets US_DROP_ITEM on a thief that loots a chest, and the record counts the chest
+kept when our unit kills it (`won_back`, ADR 0475's end state). But a looted chest drops off the
+goals, so the kill is worth nothing (planner `chanceOf` keeps a tile only for a looter killed
+*before* it loots). R6's witnesses: Ch16 s4003 a1, a2 and s4009 a1, where the west thief
+(charId 100) took (3,12) on turns 9-10. The plan is #767 comment 7259375276, item 3. Then Ch19's
+fog (#739) and Ch21's chest rows (#711, #688), then one R7 set over the batch (items 1-7).
+- **Item 7's first half is merged: PR #803 (ADR 0497).** A red that holds its tile (AI2 never
+  moves it, and AI1 moves it only to strike: `sight.holders`) is impassable to the goals' walk
+  and the march field. A tile reached only past one reads `BLOCKER_FALL` (1) turn farther, and a
+  plan's kills clear it (`st.gone` through `ctx.turnsOn`). A holder that bars a village or chest
+  is a release, so the stage job sends it a striker (never a lord, a recruit or a boss). Replay
+  `b767c` (Ch16 s4002 a1): won clean, 19 turns, all 4 chests. On the merged head (`t767h`) the
+  same start opened (3,12) but ran out of openers for the (20,y) chests; main's control skipped
+  them too. Under 3% added CPU (in-run profile).
+- **What R7 must check for PR #803:** holders are common (Ch16 has 15, mostly guards with
+  AI_A_00/03 and AI_B_03), so every walk now goes round them. Check turn counts and stalls on
+  castle maps with one-tile corridors, and that no chapter's march stops behind a holder.
 - **Item 6 is merged: PR #802 (ADR 0495, ADR 0496).** The wear reads a unit whose heal falls
   short of the blow (it skipped every Vulnerary holder), and in its second phase a worn unit
   steps out of reach in the army's reply instead of being sent to a kill. That kill was the
