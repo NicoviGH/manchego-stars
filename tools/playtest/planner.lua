@@ -1075,9 +1075,10 @@ function M.plan(Bot, board, sight, style, opts)
     -- struck has the HP the plan leaves it (st.walls), and each unit that can strike a wall
     -- stands where the plan puts it, so a strike, or a striker brought into reach, is worth the
     -- turns it takes off every way through that wall, and a striker led away costs them (#655;
-    -- bot.lua's ctx.turnsOn)
+    -- bot.lua's ctx.turnsOn). So is a kill of a red that never moves (st.gone): its tile, which
+    -- barred the walk, reads open (#767)
     local function turnsOn(st, pos)
-        return ctx.turnsOn and ctx.turnsOn(st.walls, pos) or turnsTo
+        return ctx.turnsOn and ctx.turnsOn(st.walls, pos, st.gone) or turnsTo
     end
     local function positions(st, alive)
         local pos = {}
@@ -2093,6 +2094,8 @@ function M.plan(Bot, board, sight, style, opts)
                     local x, y = p.x + dx, p.y + dy
                     if not ok and (dx ~= 0 or dy ~= 0) and x >= 0 and y >= 0
                         and x < map.w and y < map.h then
+                        -- the walk goes round the holders (sight.solidFor), as the game's move
+                        -- map does: a red standing on the way bars the healer's reach too
                         local t = sight.turnsTo(q.unit, healer, { x = x, y = y })
                         ok = t ~= nil and t <= 1 + M.DUST
                     end

@@ -1786,7 +1786,7 @@ end
 -- opener (vanilla Ch10 on Eirika's route: the only key holder walked to the door alone while
 -- every other unit read no way, and died there). nil with no opener who has a way to it.
 local function escortTurns(ctx, u, d, from)
-    local walk = ctx.sight.turnsTo and ctx.sight.turnsTo(u, d, from)
+    local walk = ctx.sight.turnsTo and ctx.sight.turnsTo(u, d, from, ctx.cleared)
     local soonest = walk and mateTurns(ctx, u, d)
     return soonest and math.max(walk, soonest) or nil
 end
@@ -1952,7 +1952,7 @@ obstacleTurns = function(ctx, u, from, seeking)
             local e = escortTurns(ctx, u, o, from)
             if e and (not n or e < n) then n = e end
         else
-            n = past(o, s.turnsTo and s.turnsTo(u, o, from))
+            n = past(o, s.turnsTo and s.turnsTo(u, o, from, ctx.cleared))
         end
         turns[obstacleKey(o)] = n
     end
@@ -2015,7 +2015,7 @@ local function breachFor(ctx, u, goal, seeking, from)
     if b ~= nil then return b or nil end
     ctx.breaches[k] = false
     local via = viaObstacle(ctx, u, goal, from, seeking)
-    local walk = via and ctx.sight.turnsTo(u, goal, from)
+    local walk = via and ctx.sight.turnsTo(u, goal, from, ctx.cleared)
     b = via and (not walk or via.turns < walk) and via.o or false
     ctx.breaches[k] = b
     return b or nil
@@ -2058,7 +2058,7 @@ turnsFor = function(ctx, u, tile, from, seeking, unlocked)
             if c and (not n or c < n) then n = c end
         end
     else
-        n = s.turnsTo and s.turnsTo(u, tile, from)
+        n = s.turnsTo and s.turnsTo(u, tile, from, ctx.cleared)
         local via = viaObstacle(ctx, u, tile, from, seeking)
         if via and (not n or via.turns < n) then n = via.turns end
     end
@@ -2201,7 +2201,7 @@ local function wallsOnWays(ctx, objective)
         local field = s.turnsTo and fieldFor(ctx, to, h)
         local now = field and turnsFor(ctx, h, to)
         for _, o in ipairs(field and s.obstacles and s.obstacles() or {}) do
-            local walk = isWall(o) and not seen[tileKey(o.x, o.y)] and s.turnsTo(h, o, h)
+            local walk = isWall(o) and not seen[tileKey(o.x, o.y)] and s.turnsTo(h, o, h, ctx.cleared)
             local steps = walk and stepsOnto(ctx, to, field, o, h)
             if steps and (not now or walk + steps / s.mov(h) < now - Goals.DUST) then put(o) end
         end
@@ -3496,6 +3496,55 @@ function M.arrivalsOf(ctx, memory, out)
     end
 end
 
+-- The holders that bar an open tile's way, as releases (#767): a red that leaves its tile only to
+-- strike a unit in its reach (sight.holders) and stands in a one-tile way to a village or chest a unit may use
+-- (sight.canExplore), so that unit's walk there is longer while it stands than once it falls
+-- (sight.turnsTo's `cleared`). A person sends a striker to it; the walk alone never does, since
+-- it led the opener up to the blocker and no further (vanilla Ch16: Colm waited at (2,16)-(2,17)
+-- below the Armor Knight on (2,15) for 13 turns, R6 s4002 a2). Each is the door's shape with
+-- one striker needed at its tile, and no stake, talkers or opener (planner's `released` never
+-- matches), so the stage job (sendStagers) sends the nearest free striker. Due while it bars a
+-- tile: once it falls or the tile closes it is no release. Never a recruit (his Talk is a job of
+-- its own), nor a boss (on a boss map his death is the win, which forfeits the tile: ADR 0492's
+-- plan without the win refuses that kill, so a striker sent there is a wasted trip). The
+-- kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
+function M.blockersOf(ctx, out)
+    local s = ctx.sight
+    if not (s.holders and s.canExplore and s.explorable) then return end
+    local reds = s.holders()
+    if #reds == 0 then return end
+    local all, takers, byId = {}, {}, {}
+    for _, r in ipairs(reds) do all[r.id] = true end
+    for _, o in ipairs(ctx.board and ctx.board.units or {}) do byId[o.id] = o end
+    for _, t in ipairs(openTiles(ctx)) do
+        for _, u in ipairs(ctx.blues) do
+            if s.canExplore(u, t.x, t.y, t.kind) then
+                local barred, free = s.turnsTo(u, t, u), s.turnsTo(u, t, u, all)
+                if free and (not barred or barred > free + Goals.DUST) then
+                    takers[#takers + 1] = { u = u, t = t, free = free }
+                end
+            end
+        end
+    end
+    -- each holder alone (every other one cleared): one that bars the way by itself, so two in a
+    -- row on one way are each a blocker
+    for _, r in ipairs(reds) do
+        local others, bars = {}, nil
+        for id in pairs(all) do others[id] = id ~= r.id or nil end
+        for _, p in ipairs(takers) do
+            local alone = s.turnsTo(p.u, p.t, p.u, others)
+            if alone and alone > p.free + Goals.DUST then bars = p.t; break end
+        end
+        local e = byId[r.id]
+        if bars and not (ctx.recruits and ctx.recruits[r.id]) and not (e and e.isBoss) then
+            local rel = M.newRelease(r.x, r.y, "block:" .. r.id, 1, { { x = r.x, y = r.y } })
+            local _, ready = M.markStrikers(ctx, rel)
+            rel.due, rel.full, rel.staged = true, false, ready >= rel.need
+            out[#out + 1] = rel
+        end
+    end
+end
+
 -- A Talk as a release (#764, #730): the act turns its recruit blue where she stands, and every
 -- red that reaches her tile then strikes a player unit. The planner protects her under the cap
 -- from that phase (planner's `recruited`), so while those reds stand, every Talk reads over it
@@ -3559,6 +3608,7 @@ end
 local function releasesOf(ctx)
     local out = {}
     M.joinsOf(ctx, out)
+    M.blockersOf(ctx, out)
     local memory = ctx.style and ctx.style.memory
     if not (memory and ctx.sight.march) then return out end
     M.arrivalsOf(ctx, memory, out)
@@ -4422,9 +4472,20 @@ end
 -- (firstStrike against the board's), change a way, so only they key the read (ctx.wallSig, in
 -- every memo): a plan that does neither reads, and memoises, as the board as it stands.
 -- -> a turnsTo.
-turnsOn = function(ctx, walls, pos)
+turnsOn = function(ctx, walls, pos, gone)
     local keys = {}
     for k, hp in pairs(walls or {}) do keys[#keys + 1] = k .. "=" .. hp end
+    -- the holders the plan kills (`gone`, its st.gone): the walk reads their tiles open
+    -- (sight.solidFor's `cleared`), so a kill that frees a one-tile way is worth the turns it
+    -- takes off every way through it (#767)
+    local cleared
+    for _, r in ipairs(gone and ctx.sight.holders and ctx.sight.holders() or {}) do
+        if gone[r.id] then
+            cleared = cleared or {}
+            cleared[r.id] = true
+            keys[#keys + 1] = "x" .. r.id
+        end
+    end
     for _, o in ipairs(pos and ctx.sight.obstacles and ctx.sight.obstacles() or {}) do
         for _, m in ipairs(isWall(o) and strikersOf(ctx, o) or {}) do
             local p = pos[m.unit.id]
@@ -4442,11 +4503,11 @@ turnsOn = function(ctx, walls, pos)
     table.sort(keys)
     local sig = table.concat(keys, ";")
     return function(u, tile, from, beside)
-        ctx.wallHp, ctx.wallPos, ctx.wallSig = walls, pos, sig
+        ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = walls, pos, sig, cleared
         -- cleared whatever happens: an error left inside it would key every later read as this
         -- plan's board
         local ok, n = pcall(turnsFor, ctx, u, tile, from, nil, beside)
-        ctx.wallHp, ctx.wallPos, ctx.wallSig = nil, nil, nil
+        ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = nil, nil, nil, nil
         if not ok then error(n, 0) end
         return n
     end
@@ -4573,7 +4634,7 @@ function M.candidates(board, sight, style, opts)
         return turnsFor(ctx, u, tile, from, nil, beside)
     end
     ctx.beside = function(tile) return besideGoal(ctx, tile) end
-    ctx.turnsOn = function(walls, pos) return turnsOn(ctx, walls, pos) end
+    ctx.turnsOn = function(walls, pos, gone) return turnsOn(ctx, walls, pos, gone) end
     ctx.pending = opts and opts.pending
     ctx.owedRecruits = opts and opts.owedRecruits   -- a set of charIds (botrun's owed), Goals.scriptedCloses'
     ctx.recruits, ctx.recruitTalkers, ctx.pendingRecruits, ctx.looseRecruits = recruitsOf(ctx)

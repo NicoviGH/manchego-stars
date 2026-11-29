@@ -325,6 +325,36 @@ M.EVFLAG_DEFEAT_BOSS = 2     -- include/constants/event-flags.h; DefeatTalkEnt +
 M.EVFLAG_GAMEOVER = 101      -- the same; RunWaitEvents ends the game when it is set
 M.DEFEAT_TALK_FLAG = 0x04
 M.TERRAIN_WALL_DAMAGED, M.TERRAIN_SNAG = 0x1B, 0x33
+-- TERRAIN_NONE: -1 (impassable) on every class's movement table (data_terrains.c)
+M.TERRAIN_NONE = 0x00
+-- The turns a red holding a goal's only way adds to it (s.turnsTo, #767): the least its
+-- fall can take, the one player phase it is struck in. Not the kill's own odds: the planner
+-- prices the strike and its risk.
+M.BLOCKER_FALL = 1
+
+-- s.solidFor's set from `holders` (s.holders' { { id, x, y } }): every holder but one on `tile`
+-- (a boss on the throne is the goal, not its way) and those `cleared` names. nil when none is
+-- left; `key` names the tiles, for costGrid's memo. Pure.
+function M.solidFor(holders, tile, cleared)
+    local tiles, keys = {}, {}
+    for _, r in ipairs(holders) do
+        if not (r.x == tile.x and r.y == tile.y) and not (cleared and cleared[r.id]) then
+            tiles[#tiles + 1] = r
+            keys[#keys + 1] = r.x .. "," .. r.y
+        end
+    end
+    if #tiles == 0 then return nil end
+    return { tiles = tiles, key = "#" .. table.concat(keys, ";") }
+end
+
+-- s.turnsTo's answer from its two costs: `cost` on the barred map (nil: unreached), `past` on
+-- the free one (asked only when `cost` is nil and a holder bars it). A tile reached only past a
+-- holder is that walk and M.BLOCKER_FALL more; nil when neither reaches it. Pure.
+function M.walkTurns(cost, past, mov)
+    if cost then return cost / mov end
+    if not past then return nil end
+    return past / mov + M.BLOCKER_FALL
+end
 -- bmtrick.h: struct Trap { u8 xPos, yPos, type, extra; s8 data[4] } in sTrapPool, ended by
 -- TRAP_NONE; TRAP_OBSTACLE = walls and snags. A ballista's uses are its data[2]
 -- (TRAP_EXTDATA_BLST_ITEMUSES), at +06.
@@ -1896,10 +1926,13 @@ end
 for _, c in ipairs({ 0x0C, 0x0D, 0x0F, 0x10, 0x11, 0x12, 0x13, 0x16, 0x17, 0x18, 0x19, 0x1A }) do
     SCRIPT_CMD.move[c] = true
 end
-function M.scriptReadsReds(mem, scripts, index)
+-- Script `index`'s command reader and its flow: field(i, off), the byte `off` of command `i`,
+-- and after(i), the commands that can run after command `i` (a conditional's label and its
+-- fall-through; nil when a label is not there). The one walk M.scriptReadsReds and
+-- M.scriptStaysPut share.
+local function scriptFlow(mem, scripts, index)
     local base = mem.u32(mem.u32(scripts) + index * 4)
     local function field(i, off) return mem.u8(base + i * M.AI_SCR_SIZE + off) end
-    -- the commands that can run after command `i`; nil when a label is not there
     local function after(i)
         local cmd, target = field(i, 0), field(i, 3)
         if cmd ~= 0x03 and cmd ~= 0x00 then return { i + 1 } end
@@ -1914,21 +1947,56 @@ function M.scriptReadsReds(mem, scripts, index)
         if cmd == 0x03 then return { jump } end
         return { i + 1, jump }
     end
-    -- every command the script can reach, and whether one of them is an action
-    local reach, queue, hasAction = {}, { 0 }, false
+    return field, after
+end
+
+-- Whether an AI script (gpAi1Table's or gpAi2Table's address `scripts`, index `index`) never
+-- moves its unit: every command it can reach is a conditional (00), goto (03), label (1C), a
+-- no-op (06, 0E, 14, 15, 1B) or AI_CMD_ACTION_IN_PLACE (07, AiScriptCmd_07_
+-- DoStandardActionNoMove: vanilla's AI_A_03-05, gAiScript_ActionStanding; cp_script.c's table).
+-- `strikes`: AI_CMD_ACTION (05, AiScriptCmd_05_DoStandardAction) is allowed too, the move it
+-- makes only to strike a unit in its reach (vanilla's AI_A_00, gAiScript_ActionInRange). A staff
+-- action (09-0B: a healer walks to its target), any move command, a script change or call (01,
+-- 02, 04, 08), and an unreadable walk all may move it.
+local STAYS_PUT = {}
+for _, c in ipairs({ 0x00, 0x03, 0x06, 0x07, 0x0E, 0x14, 0x15, 0x1B, 0x1C }) do STAYS_PUT[c] = true end
+M.AI_CMD_ACTION = 0x05
+-- reachScript: every command script `index` can reach, each asked of `visit(cmd)` once: true stops the walk
+-- with "unread" (visit's own verdict). -> "unread" when visit stopped it or the walk cannot be
+-- read (a label that is not there, a script past M.AI_SCR_LIMIT commands), else "read"; and the
+-- script's field and after (scriptFlow). The one reachability walk M.scriptStaysPut and
+-- M.scriptReadsReds share.
+local function reachScript(mem, scripts, index, visit)
+    local field, after = scriptFlow(mem, scripts, index)
+    local reach, queue = {}, { 0 }
     while #queue > 0 do
         local i = table.remove(queue)
         if not reach[i] then
-            if i >= M.AI_SCR_LIMIT then return true end
+            if i >= M.AI_SCR_LIMIT then return "unread", field, after end
             reach[i] = true
-            local cmd = field(i, 0)
-            if SCRIPT_CMD.action[cmd] then hasAction = true
-            elseif not SCRIPT_CMD.neutral[cmd] and not SCRIPT_CMD.move[cmd] then return true end
+            if visit(field(i, 0)) then return "unread", field, after end
             local nexts = after(i)
-            if not nexts then return true end
+            if not nexts then return "unread", field, after end
             for _, n in ipairs(nexts) do queue[#queue + 1] = n end
         end
     end
+    return "read", field, after
+end
+
+function M.scriptStaysPut(mem, scripts, index, strikes)
+    return reachScript(mem, scripts, index, function(cmd)
+        return not (STAYS_PUT[cmd] or strikes and cmd == M.AI_CMD_ACTION)
+    end) == "read"
+end
+
+function M.scriptReadsReds(mem, scripts, index)
+    -- every command the script can reach, and whether one of them is an action
+    local hasAction = false
+    local walk, field, after = reachScript(mem, scripts, index, function(cmd)
+        if SCRIPT_CMD.action[cmd] then hasAction = true; return false end
+        return not SCRIPT_CMD.neutral[cmd] and not SCRIPT_CMD.move[cmd]
+    end)
+    if walk == "unread" then return true end
     if not hasAction then return false end
     -- a move is harmless once an action that always runs has found nothing
     local seen, stack = {}, { { 0, false } }
@@ -3618,7 +3686,8 @@ function M.dieOff(api, call, S, scratch, byId, e, x, y)
 end
 
 -- The answers a changed board starts from (s.changed): none of `kept`'s, but the march cost
--- grids when `keepGrids` (terrain's alone: no unit blocks them) and the danger and threat grids
+-- grids when `keepGrids` (terrain's alone: no moving unit blocks them, and a holder's
+-- tile is in the grid's key, s.solidFor) and the danger and threat grids
 -- when `keepDanger` (no door opened and nothing remembered died). A kill changes neither
 -- grid: GenerateDangerZoneRange counts a hidden unit (bmidoten.c skips only the roofed and the
 -- fogged), and a red's movement is blocked by no red, so the dead enemy's reach stays. The
@@ -3866,15 +3935,20 @@ function M.new(outer)
     -- MAP_MOVEMENT_EXTENDED -- the map its AI heads for a far target over (cp_0803E2F4.c) --
     -- on `unit`'s movement costs (GetUnitMovementCost: its class's table for the weather).
     -- dist[y][x], nil = unreached. Units do not block it, as they do not block the AI's. One
-    -- per class and tile for the board (a broken wall or an opened door changes the map).
-    -- `classData` (optional) puts that class's costs on `unit` first, for a unit not loaded yet.
-    local function costGrid(unit, tile, classData)
+    -- per class, tile and solid set for the board (a broken wall or an opened door changes the
+    -- map). `classData` (optional) puts that class's costs on `unit` first, for a unit not loaded
+    -- yet. `solid` (optional, s.solidFor's): tiles read as TERRAIN_NONE, which every class's
+    -- movement table makes impassable (data_terrains.c), a red that holds its tile standing there.
+    local function costGrid(unit, tile, classData, solid)
         local costGrids = seen.grids
         local cls = classData or mem.u32(unit.addr + UNIT_CLASS)
-        local k = cls .. "@" .. tile.x .. "," .. tile.y
+        local k = cls .. "@" .. tile.x .. "," .. tile.y .. (solid and solid.key or "")
         if costGrids[k] == nil then
             costGrids[k] = sandbox(function(call)
                 if classData then api.write32(unit.addr + UNIT_CLASS, classData) end
+                for _, t in ipairs(solid and solid.tiles or {}) do
+                    api.write8(cell(mem, S.gBmMapTerrain, t.x, t.y), M.TERRAIN_NONE)
+                end
                 local costs = call(S.GetUnitMovementCost, { unit.addr })
                 call(S.GenerateExtendedMovementMap, { tile.x, tile.y, costs })
                 local dist = {}
@@ -3891,6 +3965,47 @@ function M.new(outer)
         return costGrids[k]
     end
     local function movOf(unit) return M.movOf(mem, unit.addr) end
+
+    -- The reds that hold their tile (M.scriptStaysPut, as the board's AI bytes stand: an event's
+    -- CHAI is read when it lands): AI2, the script that runs when there is nothing to strike,
+    -- never moves it, and AI1 moves it only to strike a unit in its reach. On the field, alive
+    -- and played as seen. { { id, x, y } }, by id. Read once a board. A player's walk goes round
+    -- such a unit (the game's move map blocks every enemy), and one in a one-tile way bars it
+    -- until it falls or is drawn out (vanilla Ch16's Armor Knight on (2,15), AI_A_00 and
+    -- AI_B_03, the only way south into (3,12)'s room: #767).
+    -- The scripts are ROM data, so each AI pair's answer is kept for the sight's life
+    -- (`holdsBy`), not the board's: every board a plan reads asks it again.
+    -- Whether `e` is a red on the field, alive, and played as seen (in sight, or remembered in
+    -- fog: M.playsAsSeen with s.knows, no ghost, #713). The one test keySources and holders read.
+    function s.seenRed(e)
+        return e.faction == "red" and e.onField and not e.dead
+            and M.playsAsSeen(Board, e.state or 0, s.knows(e))
+    end
+    local holdsBy = {}
+    local function holds(a1, a2)
+        local k = a1 * 256 + a2
+        if holdsBy[k] == nil then
+            holdsBy[k] = M.scriptStaysPut(mem, S.gpAi1Table, a1, true)
+                and M.scriptStaysPut(mem, S.gpAi2Table, a2)
+        end
+        return holdsBy[k]
+    end
+    function s.holders()
+        if seen.holders then return seen.holders end
+        local out = {}
+        for _, e in ipairs(units()) do
+            if s.seenRed(e) and holds(mem.u8(e.addr + UNIT_AI1), mem.u8(e.addr + UNIT_AI2)) then
+                out[#out + 1] = { id = e.id, x = e.x, y = e.y }
+            end
+        end
+        table.sort(out, function(a, b) return a.id < b.id end)
+        seen.holders = out
+        return out
+    end
+    -- The solid set for a walk to `tile`: every holder (s.holders) but one on `tile` itself (a boss
+    -- on the throne is the goal, not its way) and those `cleared` names (a plan's kills, the
+    -- planner's st.gone: { [id] = true }). nil when none is left. Its key names the tiles.
+    function s.solidFor(tile, cleared) return M.solidFor(s.holders(), tile, cleared) end
     -- Turns `unit` needs from `at` to `tile` on its own movement costs, nil = never.
     local function turnsTo(unit, tile, at)
         local cost = costGrid(unit, tile)[at.y][at.x]
@@ -3900,16 +4015,27 @@ function M.new(outer)
     function s.mov(u) return movOf(u) end
     -- the api's, for the goals: cost / UNIT_MOV NOT rounded (every step toward a goal counts;
     -- goals.lua rounds up where the real arrival matters), from `from` (default: where u stands)
-    function s.turnsTo(u, tile, from)
+    -- `cleared` (optional): the holders to read as gone (s.solidFor); the rest bar the
+    -- walk. A tile reached only through one of them is the walk past it (no unit bars it) and
+    -- M.BLOCKER_FALL more: it must fall first, so a plan that kills it (`cleared`) reads that
+    -- much nearer (#767). Never unreached for it: a goal behind it is still the army's to march on.
+    function s.turnsTo(u, tile, from, cleared)
         from = from or u
-        local cost = costGrid(u, tile)[from.y][from.x]
-        if not cost then return nil end
-        return cost / movOf(u)
+        local solid = s.solidFor(tile, cleared)
+        local cost = costGrid(u, tile, nil, solid)[from.y][from.x]
+        return M.walkTurns(cost, not cost and solid and costGrid(u, tile)[from.y][from.x], movOf(u))
     end
 
     -- The march field from `tile` on `u`'s costs (costGrid, memoised per class and tile): from
     -- where a unit stands, the cost to every tile it could march to; dist[y][x], nil = never.
-    function s.march(u, tile) return costGrid(u, tile) end
+    -- A holder bars it as it bars turnsTo (s.solidFor); a unit it cuts off marches by the
+    -- field past it (it walks up to the blocker, as it did before #767).
+    function s.march(u, tile)
+        local solid = s.solidFor(tile)
+        local field = costGrid(u, tile, nil, solid)
+        if solid and field[u.y][u.x] == nil then return costGrid(u, tile) end
+        return field
+    end
 
     -- What an item is worth: FE8's own GetItemCost (price per use x uses, bmitem.c) on the
     -- item at its full uses (GetItemMaxUses), the number the game sums for the party's worth.
@@ -5284,9 +5410,7 @@ function M.new(outer)
         local out = {}
         for _, e in ipairs(units()) do
             local last = e.items and e.items[#e.items]
-            local st = e.state or 0
-            if e.faction == "red" and e.onField and not e.dead and last
-                and st & Board.US_DROP_ITEM ~= 0 and M.playsAsSeen(Board, st, s.knows(e))
+            if last and s.seenRed(e) and (e.state or 0) & Board.US_DROP_ITEM ~= 0
                 and opensWith(u, last.id, terrain) then
                 out[#out + 1] = e
             end
