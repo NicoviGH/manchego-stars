@@ -3165,23 +3165,31 @@ function M.plan(Bot, board, sight, style, opts)
     -- play opens a door memory says brings reds before its release is staged (Bot's releasesOf:
     -- its strikers, or the talker of the recruit it brings, not yet in reach), and forfeits for
     -- it, that plan with the door left shut. Its acts past the door need the door's change and
-    -- drop out (extend holds an act to its `needs`); the opener waits on its tile. Vanilla Ch14 s4007 a3
-    -- (`i766d`, turn 4): L'Arachel stood 7 moves from Rennac's one free Talk tile with 6 to
-    -- move, every plan judged opened the (22,17) door, so the forfeit had nothing to choose
-    -- between, and he ran. One more plan for the rank (forfeits first), no ban (ADR 0396).
+    -- drop out (extend holds an act to its `needs`); the opener waits where it would have
+    -- opened it. Vanilla Ch14 s4007 a3 (`i766d`, turn 4): L'Arachel stood 7 moves from
+    -- Rennac's one free Talk tile with 6 to move, every plan judged opened the (22,17) door, so
+    -- the forfeit had nothing to choose between, and he ran. One more plan for the rank
+    -- (forfeits first), no ban (ADR 0396, 0494).
     do
         local shut = {}
         if best and best.rank.forfeits > 0 then
             for _, r in ipairs(ctx.releases or {}) do
-                if not r.staged and best.opened[r.key] then shut[r.key] = true end
+                if not r.staged and best.opened[r.key] then shut[#shut + 1] = r end
             end
         end
-        if next(shut) then
-            -- the opener waits where it would have opened it: its safest hold may be the tile a
-            -- talker waits on for the door (`k766b`: the opener held on L'Arachel's spot)
+        local function shuts(x)
+            for _, r in ipairs(shut) do
+                if x.door.x == r.x and x.door.y == r.y then return true end
+            end
+            return false
+        end
+        if #shut > 0 then
+            -- the opener waits on the tile it would have opened the door from (the door act's
+            -- move): left to complete(), its safest hold may be the tile a talker waits on for
+            -- the door (`k766b`: the opener held on L'Arachel's spot)
             local keep = {}
             for _, x in ipairs(best.acts) do
-                if x.act == "door" and shut[x.door.x .. "," .. x.door.y] then
+                if x.act == "door" and shuts(x) then
                     local w = copy(x)
                     w.act, w.door, w.why = "wait", nil, "hold"
                     keep[#keep + 1] = w

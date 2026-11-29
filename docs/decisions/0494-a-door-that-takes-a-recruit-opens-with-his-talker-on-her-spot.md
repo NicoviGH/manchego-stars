@@ -37,7 +37,8 @@ in 12 of 14 tries. The causes were read from the traces and from three instrumen
   with the least Talk gap (strikeGap from there, on the map the door's change leaves) that she
   reaches on the board as it stands and no enemy holds. Ties go to her fewest turns, then board
   order. The stage job sends her there, stood on (the goal has no kind, so it is not met beside
-  it). A ready talker keeps that goal until the door opens.
+  it), even when a striker's goal on this door was hers. A ready talker keeps the tile she is
+  ready on until the door opens.
 - **When a talker can come no nearer**: no way to the door, already on her spot, or a spot from
   which she still cannot reach him. Then she does not hold the door (ADR 0478's stall guard).
 - **A talker beside the door is not ready**, whatever her gap reads. Freeing the opener's tile
@@ -61,16 +62,23 @@ lives and recruits no one.
   - a talker that has acted is not ready, and the door waits;
   - with a beam of one, every other plan opens the door, and the `shut` plan forfeits nothing and
     is played.
-- **Replays, Ch14 × 5 starts × up to 3 attempts** (`k766e`, against R6 `r6a14`):
+- **Replays, Ch14 × 5 starts × up to 3 attempts** (`k766e`, against R6 `r6a14`). This was the
+  diagnosis run: the causes above were read from its first version (`k766d`). It is not an extra
+  batch of proof (ADR 0430). A start stops at its first clean clear, so the try counts differ:
 
   | | R6 `r6a14` | `k766e` |
   |---|---|---|
-  | Rennac recruited | 2 of 14 tries | 5 of 12 |
+  | tries played | 14 | 12 |
+  | tries that recruited Rennac | 2 | 5 |
   | starts with a clean clear | 1 of 5 (s4005) | 3 of 5 (s4003, s4005, s4007, all on attempt 2) |
-  | blue deaths | 6 | 6 |
+  | blue deaths, all tries | 6 | 6 |
+
+  After the review's fixes, `k766f` replayed s4007 and s4003 with the same results (clean on
+  attempt 2, 25 turns each).
 
   Games run longer while the door holds (s4007 a2: 25 turns vs 15). Still missed: s4002 a2-a3
   and s4009 a2. Attempt 1 has no memory of the door, so no release (5 tries, unchanged).
-- **Cost:** spots are read only for a release that took a recruit, and the `shut` plan only when
+- **Cost:** spots are read only for a release that took a recruit (one march field from the
+  talker's tile, lookups on the door's field), and the `shut` plan only when
   the best plan opens an unstaged release's door. `test_bot.lua` takes 0.39-0.41 s on both base
   and branch.

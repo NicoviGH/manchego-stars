@@ -2850,6 +2850,12 @@ do
                 -- L's own field: the meeting tile is the one it reaches nearest the arrival
                 local k = opt.talker[1] .. "," .. opt.talker[2]
                 f[k] = { [k] = 0, ["2,0"] = 3, ["1,0"] = 4 }
+                -- and the door's near side, which its march from its own tile reaches (the
+                -- spots B.talkSpot picks from): Manhattan, as turnsTo reads a tile with no field
+                for _, t in ipairs({ { 0, 0 }, { 0, 1 }, { 1, 1 }, { 1, 2 } }) do
+                    local tk = t[1] .. "," .. t[2]
+                    f[k][tk] = f[k][tk] or Board.distance(opt.talker[1], opt.talker[2], t[1], t[2])
+                end
                 if opt.second then f["1,2"] = { ["1,2"] = 0, ["2,0"] = 2, ["1,0"] = 2 } end
             end
             if opt.village then f["8,1"] = { ["8,1"] = 0, ["7,1"] = 1 } end
