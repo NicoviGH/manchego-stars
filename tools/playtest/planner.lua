@@ -64,9 +64,10 @@
 --      opts.budget.attempt left of M.LOOK_ATTEMPT, else skipped and tagged. Each protected
 --      unit's death chance becomes that of dying in either phase, and those plans are ranked
 --      again among themselves.
---      Apart from that, a unit a plan's judged phase strikes, that no heal of the army's can
---      reach before the phase after, is read on M.WEAR enemy phases with its HP carried (the
---      wear, ADR 0421), within its own budget of M.WEAR_DECISION and M.WEAR_ATTEMPT calls.
+--      Apart from that, a unit a plan's judged phase strikes, that the turn between cannot heal
+--      back to the HP it has now, is read on M.WEAR enemy phases with its HP carried and the
+--      army's heals between (the wear, ADR 0421, 0495), within its own budget of
+--      M.WEAR_DECISION and M.WEAR_ATTEMPT calls.
 --   4. The best plan's first act is returned, and the plan with it: botrun plays the plan's
 --      next act after each one unless M.surprise finds the board off what the plan expected
 --      (a miss, a kill, a death, a newly seen enemy), and only then plans again. Judging is
@@ -2172,7 +2173,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- `low`: the least HP the unit can be left alive at, over every way (the wear's gate, ADR
     -- 0495); nil when it is struck by nothing or lives in no way.
     local leastLeft = sight.leastLeft
-    local function lower(a, b) return (a and b) and math.min(a, b) or a or b end
+    local function lower(a, b) return b == nil and a or Goals.lowest(a, b) end
     local function struckIn(strikes, units)
         local onUnit, res, none = blowsOn(strikes), {}, 1
         for _, u in ipairs(units) do
@@ -2508,9 +2509,10 @@ function M.plan(Bot, board, sight, style, opts)
         end
         -- The wear (ADR 0421, 0495): what the army can heal a unit of the plan by in each of the
         -- M.WEAR - 1 turns between the next enemy phase and the last it reads: the more of its own
-        -- best heal (sight.salve, while its uses last) and the best staff of a healer of the army
-        -- that gets within that staff's reach of it next turn (healsNext; the staff's amount
-        -- every turn, as the healer stays by). The judged phase then decides (`worn`, below)
+        -- best heal (sight.salve) and the best staff of a healer of the army that gets within
+        -- that staff's reach of it next turn (healsNext; as the healer stays by), each while its
+        -- uses last. Known stand-in: a healer heals one unit a turn, but each worn unit is read
+        -- as if it alone gets that healer's staff. The judged phase then decides (`worn`, below)
         -- whether its HP carries: a heal that holds it at what it has now in every way leaves
         -- the next phase as its reading, one that falls short (a Vulnerary's 10 after a blow of
         -- 25) is carried into the phases after.
@@ -2521,12 +2523,12 @@ function M.plan(Bot, board, sight, style, opts)
             if healsOf[id] ~= nil then return healsOf[id] or nil end
             local p, out = plannedBy[id], false
             if p ~= nil and sight.salve ~= nil and sight.turnsTo ~= nil then
-                local own, staff = sight.salve(p.unit), 0
+                local own, staff, staffUses = sight.salve(p.unit), 0, 0
                 for _, q in ipairs(planned) do
                     if q ~= p then
                         for _, sv in ipairs(sight.staves and sight.staves(q.unit) or {}) do
                             if (sv.amount or 0) > staff and healsNext(q, p, sv.range or 1) then
-                                staff = sv.amount
+                                staff, staffUses = sv.amount, sv.uses or M.WEAR
                             end
                         end
                     end
@@ -2534,8 +2536,13 @@ function M.plan(Bot, board, sight, style, opts)
                 out = {}
                 local uses = own and own.uses or 0
                 for i = 1, M.WEAR - 1 do
-                    out[i] = staff
-                    if uses > 0 and own.amount > staff then out[i], uses = own.amount, uses - 1 end
+                    local s = staffUses > 0 and staff or 0
+                    if uses > 0 and own.amount > s then
+                        out[i], uses = own.amount, uses - 1
+                    else
+                        out[i] = s
+                        if s > 0 then staffUses = staffUses - 1 end
+                    end
                 end
             end
             healsOf[id] = out
@@ -2700,8 +2707,9 @@ function M.plan(Bot, board, sight, style, opts)
         st.outcomes, st.hitOf = outcomes, hitOf
         -- the units the phase strikes that the turn after cannot heal back to the HP they have
         -- now in every way they live (its least HP alive, `low`, plus the first turn's heal), in
-        -- id order: their HP carries through M.WEAR phases, the heals between (ADR 0495). One
-        -- every way kills has no later phase to read
+        -- id order: their HP carries through M.WEAR phases, the heals between (ADR 0495). "Now"
+        -- is before the plan, so the HP its own counter takes is a loss the heal must cover too.
+        -- One every way kills has no later phase to read
         st.worn, st.wearFor, st.wearHeals = {}, {}, {}
         for _, p in ipairs(planned) do
             local id = p.unit.id

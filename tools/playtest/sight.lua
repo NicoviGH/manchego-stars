@@ -785,7 +785,8 @@ function M.healStaves(Board, call, S, u)
             local range = Board.staffRange(item) or 1
             if range == 0 then range = call(S.GetUnitMagBy2Range, { u.addr }) end
             out[#out + 1] = { slot = i - 1, amount = call(S.GetUnitItemHealAmount, { u.addr, item }),
-                              exp = M.staffExp(call, S, u.addr, i - 1), range = range }
+                              exp = M.staffExp(call, S, u.addr, i - 1), range = range,
+                              uses = item >> 8 }
         end
     end
     return out
@@ -808,7 +809,8 @@ function M.selfHeals(Board, call, S, u)
 end
 
 -- The most HP one of `heals` (M.selfHeals') restores, and the uses there are of that amount,
--- summed over the items that heal it: { amount, uses }, nil when there is none (s.salve). Pure.
+-- summed over the items that heal it: { amount, uses }, nil when there is none (s.salve). The
+-- uses are the item's high byte, as M.mends reads them. Pure.
 function M.bestSalve(heals)
     local best
     for _, h in ipairs(heals) do
@@ -1131,6 +1133,8 @@ function M.damage(dists, cap)
         local nxt = {}
         for d, p in pairs(dist) do
             if one.heal then
+                -- Board.addHp's clamp (AddUnitHp's), in damage terms: this pure helper has no
+                -- Board (sight's readers get it through `api`)
                 local to = d >= cap and d or math.max(d - one.heal, math.min(0, cap - (one.maxhp or cap)))
                 nxt[to] = (nxt[to] or 0) + p
             else
@@ -1155,16 +1159,23 @@ function M.odds(dists, hp)
     return dead, mean
 end
 
+-- M.damage's distribution of `dists` on `hp`, and its losses that leave the unit alive (with a
+-- chance above 0): likeliestLeft's and leastLeft's one read. Pure.
+local function livingOutcomes(dists, hp)
+    local dist, keys = M.damage(dists, hp), {}
+    for d, p in pairs(dist) do
+        if d < hp and p > 0 then keys[#keys + 1] = d end
+    end
+    return dist, keys
+end
+
 -- The HP a unit of `hp` keeps after `dists` together (M.damage's), at the likeliest of the
 -- outcomes it lives through (#743, ADR 0463): a player reads a blow by its likeliest case ("he
 -- probably gets hit, so he'll be at 20"), never by the mean, an HP the game cannot produce (23
 -- after a 70% hit for 10 on 30). Equal chances go to the larger loss. nil when no outcome
 -- leaves it alive. Pure.
 function M.likeliestLeft(dists, hp)
-    local dist, keys = M.damage(dists, hp), {}
-    for d, p in pairs(dist) do
-        if d < hp and p > 0 then keys[#keys + 1] = d end
-    end
+    local dist, keys = livingOutcomes(dists, hp)
     -- the larger loss first, so a chance within M.TIE of the best never displaces it: the winner
     -- does not hang on pairs' order (a replay must decide alike)
     table.sort(keys, function(a, b) return a > b end)
@@ -1179,9 +1190,10 @@ end
 -- when no outcome leaves it alive: the planner's wear asks whether a heal between two phases
 -- brings it back in every way it lives (ADR 0495). Pure.
 function M.leastLeft(dists, hp)
+    local _, keys = livingOutcomes(dists, hp)
     local most
-    for d, p in pairs(M.damage(dists, hp)) do
-        if d < hp and p > 0 and (not most or d > most) then most = d end
+    for _, d in ipairs(keys) do
+        if not most or d > most then most = d end
     end
     return most and hp - most
 end

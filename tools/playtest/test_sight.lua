@@ -2734,6 +2734,8 @@ do
     -- a dead unit stays dead: 27 taken is death, the heal gives nothing back
     check(dist(Sight.damage({ { [27] = 0.5, [0] = 0.5 }, { heal = 10, maxhp = 27 } }, 27)), "0=0.5 27=0.5",
           "damage: a heal revives no one")
+    check(dist(Sight.damage({ { [5] = 1 }, { heal = 0, maxhp = 27 } }, 27)), "5=1",
+          "damage: a heal of 0 changes nothing")
     check(Sight.leastLeft({ { [0] = 0.3, [10] = 0.6, [30] = 0.1 } }, 25), 15,
           "leastLeft: the least HP it lives at, a death aside")
     check(Sight.leastLeft({ { [30] = 1 } }, 25), nil, "leastLeft: nil when it never lives")

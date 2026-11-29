@@ -12434,6 +12434,11 @@ do
                                    reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                              [0x02] = tiles({ 0, 1 }) } }, H)
     check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: a staff of 3 a turn is short of the blow")
+    -- a staff of 10 with one use left heals once (25, 13, 23, 11, dead): A stays out on 25 HP
+    board, sight, st = wears(25, { staves = { [0x02] = { { slot = 0, amount = 10, uses = 1 } } },
+                                   reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
+                                             [0x02] = tiles({ 0, 1 }) } }, H)
+    check(at(Planner.plan(B, board, sight, st)), "0,0", "wear: a staff's last use heals one turn only")
 
     -- that staff too far to reach it next turn (MOV 5, 13 tiles off): A stays out again
     H = blue(0x02, 1, 14, 0, { minRange = false })

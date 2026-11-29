@@ -34,7 +34,9 @@ So the premise was false: a heal of 10 does not restore a blow of 25.
 - **`planner.lua` `healsFor()`** (was `carries()`): what the army can heal the unit by in each
   turn between the phases the wear reads: the more of its own best heal (while its uses last)
   and the best staff of a healer that gets within that staff's own reach of it next turn
-  (`healsNext` now takes the reach).
+  (`healsNext` now takes the reach), each while its uses last (`sight.healStaves` now gives a
+  staff's uses). Known stand-in: a healer heals one unit a turn, but each worn unit is read as
+  if it alone gets that healer's staff.
 - **Who is worn:** a unit the judged phase strikes whose least HP alive in any way (`low`, from
   `sight.leastLeft`) plus the first turn's heal is below the HP it has now. A heal that brings it
   back in every way leaves the next phase as its reading, as before; no extra call is made.
@@ -62,8 +64,8 @@ So the premise was false: a heal of 10 does not restore a blow of 25.
 
 ## Proof
 
-- `test_bot.lua` (wear): a Vulnerary of 3 a turn, a single use of 10 on 25 HP, and a staff of 3
-  a turn each keep the unit out of three blows of 12; each fails on main, where any heal of its
+- `test_bot.lua` (wear): a Vulnerary of 3 a turn, a single use of 10 on 25 HP, a staff of 3
+  a turn and a staff's last use each keep the unit out of three blows of 12; each fails on main, where any heal of its
   own or a staff in reach hid the later phases. A heal of 12 that restores the blow asks no
   second phase; a Vulnerary of 10 outlasts the three blows and the march goes, read.
 - `test_sight.lua`: the heal step (gives back HP, stops at max HP, revives no one),
