@@ -6636,6 +6636,37 @@ do
     end
     check(saved and #(saved.forfeited or { 1 }) == 0 and traded ~= nil, true,
           "hand-off: the holder hands the stolen item to the teammate beside it and forfeits nothing")
+    -- a unit that has acted makes no Trade (vanilla Ch16 s4005, R7 `r7a16` a3, turn 14: Marisa
+    -- struck, then the mend's hand-off had her take a robbed unit's item, and the harness could
+    -- not move her: "could not perform trade: the move failed")
+    local function tradersWith(acted)
+        local H2 = blue(0x02, 1, 5, 5, { minRange = false, acted = acted == 0x02 or nil,
+                                         items = { { id = 0x6E, uses = 1 }, { id = 0x6D, uses = 1 } } })
+        local T2 = blue(0x03, 2, 5, 6, { minRange = false, items = {}, acted = acted == 0x03 or nil })
+        local o = {
+            reach = { [0x02] = tiles({ 5, 5 }), [0x03] = tiles({ 5, 6 }, { 6, 6 }, { 4, 6 }) },
+            enemyPhase = function(p)
+                for _, t in ipairs(p.trades or {}) do
+                    if t.holder == 0x02 and t.item == 0x6D then return {} end
+                end
+                return { thefts = { { thief = 0x81, target = 0x02, item = 0x6D, lock = false,
+                                      spoils = true } } }
+            end,
+        }
+        local _, p = Planner.plan(B, boardOf(H2, T2, X), sightOf(o), gifted("careful", 500))
+        local by = {}
+        for _, c in ipairs(p and p.considered or {}) do
+            for _, a in ipairs(c.acts or {}) do
+                local id = a:match("^(%d+)>trade@")
+                if id then by[tonumber(id)] = true end
+            end
+        end
+        return by
+    end
+    check(tradersWith(0x03)[0x03], nil, "hand-off: a teammate that has acted takes nothing")
+    check(tradersWith(0x02)[0x02], nil, "hand-off: a robbed unit that has acted gives nothing")
+    check(tradersWith(0x03)[0x02], true, "hand-off: the robbed unit still gives to an acted teammate")
+    check(tradersWith(0x02)[0x03], true, "hand-off: a teammate still takes from an acted robbed unit")
     -- the hand-off is the mend's, for a unit its judged phase robs: no board menu offers it, so a
     -- quiet turn trades nothing (replay l764d: Trades passed crests back and forth all game)
     local offered = 0
