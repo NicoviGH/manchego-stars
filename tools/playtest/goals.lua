@@ -165,6 +165,15 @@ end
 -- closings, and for a remembered one the red unit on `board` (default ctx.board) of the
 -- closer's memory key (Timeline.deadlines' closers; with no key, of its character and class,
 -- and none when not exactly one stands there). A plan that kills it keeps the tile (planner's chanceOf, ADR 0483).
+-- Whether unit `id` is a recruit to spare, never a foe to kill: one a blue may Talk over
+-- (ctx.recruits, ctx.recruitTalkers) or one owed that no one may Talk yet (ctx.looseRecruits,
+-- whose fall is a forfeit all the same). Bot.candidates sets all three, keyed by unit id. The
+-- one test the sparing menus, the blocker and looter releases and Goals.looters read.
+function M.isRecruit(ctx, id)
+    return (ctx.recruits or {})[id] or (ctx.looseRecruits or {})[id]
+        or (ctx.recruitTalkers or {})[id] and true or false
+end
+
 -- The looters still holding what they took from a chest (#767, R6's Ch16 witnesses): for each
 -- chest an enemy emptied (ctx.looted, botrun's exploreLog.looted: { x, y, charId, item }, none
 -- won back yet), the red on `board` that holds it as the game will give it back: alive, of that
@@ -180,10 +189,7 @@ function M.looters(board, ctx)
     local r = ctx.looterRead
     if r and r.board == board then return r.out end
     local out, taken = {}, {}
-    local function spared(u)
-        return (ctx.recruits or {})[u.id] or (ctx.looseRecruits or {})[u.id]
-            or (ctx.recruitTalkers or {})[u.id] or u.isBoss
-    end
+    local function spared(u) return M.isRecruit(ctx, u.id) or u.isBoss end
     for _, l in ipairs(ctx.looted or {}) do
         for _, u in ipairs(board and board.units or {}) do
             local last = u.items and u.items[#u.items]

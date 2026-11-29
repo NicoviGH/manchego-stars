@@ -2891,7 +2891,8 @@ do
             Planner.plan(B, board, sightOf(o), style("careful"))
             return
         end
-        local _, ctx = B.candidates(board, sightOf(o), style("careful"))
+        local _, ctx = B.candidates(board, sightOf(o), style("careful"),
+                                    opt.owed and { owedRecruits = { [0x88] = true } } or nil)
         return ctx, C
     end
     local ctx, C = case()
@@ -2916,6 +2917,11 @@ do
     any = false
     for _, x in ipairs(ctx.releases or {}) do any = any or x.key:match("^block:") ~= nil end
     check(any, false, "blocker: a boss holding the way gets no striker")
+    -- nor an owed recruit no one may Talk yet (Goals.isRecruit: a recruit to spare, not kill)
+    ctx = case({ owed = true })
+    any = false
+    for _, x in ipairs(ctx.releases or {}) do any = any or x.key:match("^block:") ~= nil end
+    check(any, false, "blocker: an owed recruit holding the way gets no striker")
     -- two holders in a row: each bars the way by itself, so each is a release
     ctx = case({ two = true })
     local keys = {}

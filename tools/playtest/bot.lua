@@ -1233,7 +1233,7 @@ local function sparingRecruit(ctx, u)
     if #ctx.sight.weapons(u) < 2 or (next(ctx.recruits) == nil and next(ctx.looseRecruits) == nil) then
         return nil
     end
-    return function(e) return ctx.recruits[e.id] or ctx.looseRecruits[e.id] end
+    return function(e) return Goals.isRecruit(ctx, e.id) end
 end
 
 -- The acts of `u` that spare a recruit (#730, ADRs 0451, 0453): per spot, where our counter
@@ -3545,7 +3545,7 @@ function M.blockersOf(ctx, out)
             if alone and alone > p.free + Goals.DUST then bars = p.t; break end
         end
         local e = byId[r.id]
-        if bars and not (ctx.recruits and ctx.recruits[r.id]) and not (e and e.isBoss) then
+        if bars and not Goals.isRecruit(ctx, r.id) and not (e and e.isBoss) then
             out[#out + 1] = M.redRelease(ctx, r, "block:" .. r.id)
         end
     end
