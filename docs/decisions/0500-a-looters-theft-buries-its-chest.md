@@ -52,4 +52,9 @@ wounded it to 9 HP, stood beside it, and was robbed twice).
 - `test_bot.lua`: a looter's theft of a non-spoiling item moves the robbed unit off the thief's
   tile and forfeits nothing; the same theft by a thief that looted nothing leaves it there.
   Fails on main.
-- Replay: see the PR.
+- Replay `l808b` (Ch16 s4005, 3 tries) against main's `l808a`. Try 1 is the same game (no
+  looting). Try 2 is the same game until turn 10, the first turn a loot goal exists and so the
+  first the rule can act. The west thief looted (3,12) in tries 2 and 3, and **the chest was
+  won back in both** (main: lost in both, to a chase in try 2 and a theft in try 3). Neither
+  try is clean: Innes died on turn 17 of try 2 and Moulder on turn 13 of try 3, both on turns
+  where every plan read over the cap, with no theft forfeit in the chosen plan (R8 item 3).
