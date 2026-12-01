@@ -13,7 +13,11 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-01; main is cb4019c7 + HANDOFF commits)
+## Next session starts here (2026-12-01; main is 3222fa12 + HANDOFF commits)
+
+**PR #807 merged (3222fa12, no ADR, refactor):** claims and prep shopping moved from `bot.lua`
+to `prep.lua` (bot.lua's 200-local ceiling: 1 -> 24 slots free); four tile-key copies folded
+into `Board.tileKey`. No behaviour change; no dead code found.
 
 **Do next: R8 order item 2** (below): a release's striker that is sent but never arrives. Item 1
 is merged. R7's numbers and sizing are on #764 (comments 7263877856 and 7263982596).
