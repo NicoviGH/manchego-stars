@@ -2598,7 +2598,13 @@ function M.plan(Bot, board, sight, style, opts)
         -- opener in a way past DUST is the mend's too (`locked`, kept as st.lockThieves): the
         -- beam never sees the chests it loses (vanilla Ch16 s4005, R5: Eirika's Chest Key).
         -- What either case takes (`stolen`, robbed id -> the item ids, kept as st.stolen) is
-        -- what the mend's hand-off moves out of reach (Bot.handoffsFor)
+        -- what the mend's hand-off moves out of reach (Bot.handoffsFor).
+        -- A looter's theft (st.loots: it holds a chest's item last) spoils whatever it takes:
+        -- ActionSteal's UnitAddItem puts the stolen item after the chest's and its death drops
+        -- only the last (bmmind.c), so the chest is lost though the theft is given back. A chest's
+        -- weapon is on no steal list, so sight.pilfer's displaced-item read never flags it
+        -- (vanilla Ch16, R7 s4005 a2, s4007 a1, l808a a3: the west thief looted (3,12)'s
+        -- Tomahawk, stole from a unit beside it, and its kill gave back only the theft)
         local robbed, keeps, spoiled, locked, stolen = {}, {}, {}, {}, {}
         local function took(th)
             stolen[th.target] = stolen[th.target] or {}
@@ -2617,7 +2623,8 @@ function M.plan(Bot, board, sight, style, opts)
                 -- a holder the same way surely kills loses the item with its life: that way's
                 -- death is the plan's cost, not a theft as well
                 local dies = res[th.target] and res[th.target].d >= 1 - M.DUST
-                if th.spoils and not th.drops and not dies and o.p > M.DUST then
+                local buries = st.loots and st.loots[th.thief]
+                if (th.spoils and not th.drops or buries) and not dies and o.p > M.DUST then
                     spoiled[th.target] = spoiled[th.target] or {}
                     spoiled[th.target][th.thief] = true
                     took(th)

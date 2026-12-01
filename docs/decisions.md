@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-496 decisions. Read this index, then open the two or three you need — the whole
+497 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -338,6 +338,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0497` | [A red that holds a one-tile way bars the walk and gets a striker](decisions/0497-a-red-that-holds-a-one-tile-way-bars-the-walk-and-gets-a-striker.md) | 2026-11-29 | #767 #764 #510 |
 | `0498` | [A looter's kill wins back its chest, and the looter gets a striker](decisions/0498-a-looters-kill-wins-back-its-chest.md) | 2026-11-29 | #767 #711 #764 #510 |
 | `0499` | [A release's front is read on the walk no holder bars, and a talker's spot is held for it](decisions/0499-a-releases-strikers-are-read-on-the-walk-no-holder-bars.md) | 2026-11-29 | #766 #767 #764 #510 |
+| `0500` | [A looter's theft buries its chest's item](decisions/0500-a-looters-theft-buries-its-chest.md) | 2026-12-01 | #767 #764 #510 |
 
 ---
 

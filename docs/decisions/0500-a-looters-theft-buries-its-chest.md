@@ -1,0 +1,55 @@
+---
+id: 500
+title: "A looter's theft buries its chest's item"
+date: "2026-12-01"
+section: "Combat System"
+issues: [767, 764, 510]
+---
+
+# A looter's theft buries its chest's item
+
+**Decided (2026-12-01, #764 R8 order item 2).** Builds on the looter's loot goal (ADR 0498) and
+the theft forfeit (ADR 0475). No new weight; the rank's order is untouched.
+
+**Why.** R8 item 2 read "a release's striker that is sent but never arrives" (Ch16 loot, Ch19's
+west chests). Three trace readers and one instrumented replay (`l808a`, Ch16 s4005, 3 tries)
+showed that the missing striker is not what loses Ch16's looted chest. In R7, four Ch16 tries
+lost the west thief's (3,12) chest. In three of them (R7 s4005 a2, s4007 a1, `l808a` a3), the
+thief stole from a unit beside it *after* looting and was then killed, and the kill gave back
+the stolen item, not the chest's. In one (`l808a` a2) the thief outran the striker and the
+chapter was won with it alive.
+
+The game decides it. `ActionSteal` puts the stolen item in the thief's first empty slot
+(`UnitAddItem`, bmmind.c), after the chest's item, and a US_DROP_ITEM unit drops only its last
+item (`GetUnitDropItem`, bmunit.c). So a looter's theft loses the chest whatever it takes.
+`sight.pilfer` already flags a theft that pushes a *spoiling* item out of the drop slot
+(`lostBefore`), but "spoiling" is the steal list's rank above the boosters (ADR 0379). (3,12)
+holds a Tomahawk, a weapon, which is on no steal list (`AiGetItemStealRank` -1). So the theft
+read as given back, and the planner left the unit beside the looter (in `l808a` a3, Marisa
+wounded it to 9 HP, stood beside it, and was robbed twice).
+
+## What changed
+
+- **Planner (judge's theft loop):** a theft by a red that holds a loot goal (`st.loots`)
+  spoils the clean clear like a theft by a thief that keeps its loot: it forfeits
+  `stolen:<robbed id>`, records the thief for the mend (`st.thieves`), and its item for the
+  hand-off (`st.stolen`). The mend then moves the robbed unit out of reach, kills the looter
+  first, or hands the item off, as for any spoiling theft. A holder the same way surely kills is
+  still charged its death only.
+- Nothing changes for a thief that looted nothing: its theft is still given back at its fall.
+
+## Not done
+
+- **The chase** (`l808a` a2): the loot release sits on the thief's current tile, and a thief
+  moving 6 a turn toward its escape stays ahead. One case of four.
+- **Ch19's west chests** are not a striker problem. The thief arrives in fog (ADR 0386: no
+  arrival is remembered unseen) and loots on turns 7-9 while the army is 6-10 tiles away. The
+  chest jobs drop once their route loss climbs past the middle wave, and 79% of loot-turn plans
+  were fallbacks with no admitted plan: R8 item 3.
+
+## Proof
+
+- `test_bot.lua`: a looter's theft of a non-spoiling item moves the robbed unit off the thief's
+  tile and forfeits nothing; the same theft by a thief that looted nothing leaves it there.
+  Fails on main.
+- Replay: see the PR.
