@@ -3159,7 +3159,9 @@ end
 -- true when the game ranks the item above the stat boosters, so the theft costs the clean
 -- clear (M.stealSpoils, the record's own line), or when it pushes a spoiling item a dropper held
 -- last out of its drop slot; drops = true when the thief holds the drop flag, so its death gives
--- the item back (M.dropsLoot), and false when that displaced item is lost }
+-- the item back (M.dropsLoot), and false when that displaced item is lost }. A displaced item
+-- that is a looted chest's is not read here: sight cannot tell a chest's from a unit's own drop
+-- item, so the planner, which holds the loot goals, charges a looter's theft (ADR 0500)
 function M.pilfer(api, call, S, Board, standOn, e, act)
     local addr = api.mem.u32(S.gUnitLookup + act.target * 4)
     local chests = M.LOCK_TERRAIN.chests

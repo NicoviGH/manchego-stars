@@ -6972,8 +6972,8 @@ end
 
 -- A looter's theft buries its chest's item (#767, R8): ActionSteal's UnitAddItem puts the stolen
 -- item in the thief's first empty slot, after the chest's, and its death drops only its last
--- (bmmind.c, bmunit.c GetUnitDropItem). So the steal costs the chest whatever the stolen item's
--- rank: a Tomahawk is on no steal list (sight.pilfer's `spoils` false) yet the chest is lost
+-- (bmmind.c ActionSteal; the drop is GetUnitLastItem, bmunit.c). So the steal costs the chest
+-- whatever the stolen item's rank: a Tomahawk is on no steal list (sight.pilfer's `spoils` false) yet the chest is lost
 -- (vanilla Ch16, R7 s4005 a2 and s4007 a1, replay l808a a3: the west thief looted (3,12), stole
 -- from a unit beside it, and its kill gave back the stolen item, the chest read closed). A at
 -- (0,1) is robbed of a non-spoiling item by thief `thief`; X (0x81) holds the (0,9) chest's item
@@ -7005,6 +7005,12 @@ do
     local moved, plan = robbedBy(0x81)
     check(moved ~= "0,1" and #(plan and plan.forfeited or { 1 }) == 0, true,
           "loot: a looter's theft buries its chest's item, so A steps out of its reach")
+    -- ... because the stay is charged the theft, not by chance of the march
+    local stay
+    for _, c in ipairs(plan and plan.considered or {}) do
+        if table.concat(c.acts, " ") == "1>wait@0,1>nil" then stay = c.rank.forfeits end
+    end
+    check(stay, 1, "loot: the plan that leaves A beside the looter forfeits its theft")
 end
 
 -- test_planner_prices_a_small_risk: the enemy phase the AI plays strikes A at the village with

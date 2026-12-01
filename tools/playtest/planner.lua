@@ -2623,11 +2623,14 @@ function M.plan(Bot, board, sight, style, opts)
                 -- a holder the same way surely kills loses the item with its life: that way's
                 -- death is the plan's cost, not a theft as well
                 local dies = res[th.target] and res[th.target].d >= 1 - M.DUST
+                local keepsLoot = th.spoils and not th.drops
                 local buries = st.loots and st.loots[th.thief]
-                if (th.spoils and not th.drops or buries) and not dies and o.p > M.DUST then
+                if (keepsLoot or buries) and not dies and o.p > M.DUST then
                     spoiled[th.target] = spoiled[th.target] or {}
                     spoiled[th.target][th.thief] = true
-                    took(th)
+                    -- a buried chest is lost whatever item the theft takes: handing that item
+                    -- off undoes nothing, so only a kept spoiling item is the hand-off's
+                    if keepsLoot then took(th) end
                 end
             end
             for _, u in ipairs(hitOf[o.way]) do

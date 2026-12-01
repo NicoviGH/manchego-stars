@@ -21,7 +21,8 @@ chapter was won with it alive.
 
 The game decides it. `ActionSteal` puts the stolen item in the thief's first empty slot
 (`UnitAddItem`, bmmind.c), after the chest's item, and a US_DROP_ITEM unit drops only its last
-item (`GetUnitDropItem`, bmunit.c). So a looter's theft loses the chest whatever it takes.
+item (`GetUnitLastItem`, bmunit.c:1374, read at bmmind.c:649). So a looter's theft loses the
+chest whatever it takes.
 `sight.pilfer` already flags a theft that pushes a *spoiling* item out of the drop slot
 (`lostBefore`), but "spoiling" is the steal list's rank above the boosters (ADR 0379). (3,12)
 holds a Tomahawk, a weapon, which is on no steal list (`AiGetItemStealRank` -1). So the theft
@@ -32,10 +33,12 @@ wounded it to 9 HP, stood beside it, and was robbed twice).
 
 - **Planner (judge's theft loop):** a theft by a red that holds a loot goal (`st.loots`)
   spoils the clean clear like a theft by a thief that keeps its loot: it forfeits
-  `stolen:<robbed id>`, records the thief for the mend (`st.thieves`), and its item for the
-  hand-off (`st.stolen`). The mend then moves the robbed unit out of reach, kills the looter
-  first, or hands the item off, as for any spoiling theft. A holder the same way surely kills is
-  still charged its death only.
+  `stolen:<robbed id>` and records the thief for the mend (`st.thieves`). The mend then moves
+  the robbed unit out of reach or kills the looter first. The stolen item is not offered to the
+  hand-off (`st.stolen`): the chest is buried whatever item is taken. A holder the same way
+  surely kills is still charged its death only.
+- **The planner owns this read, not `sight.pilfer`:** sight cannot tell a looted chest's item
+  from a unit's own drop item; the loot goals that can are the planner's.
 - Nothing changes for a thief that looted nothing: its theft is still given back at its fall.
 
 ## Not done
