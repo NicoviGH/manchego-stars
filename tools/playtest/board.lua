@@ -774,4 +774,12 @@ function Board.sortedKeys(set)
     return ks
 end
 
+-- whether `v` is one of `list`'s entries
+function Board.listed(list, v)
+    for _, x in ipairs(list) do
+        if x == v then return true end
+    end
+    return false
+end
+
 return Board
