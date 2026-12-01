@@ -45,10 +45,22 @@ holds such reds, so every front tile read unreached, and no unit read as a strik
   try won in 27 turns with 3 deaths (R7's a2 and `d766a`: 18 turns, 0 deaths). a1 has no
   release (no memory yet) and opened the door on turn 1, as before.
 
-## Not built (the next causes, `d766b` a2)
+## A talker's spot is held for it (same PR)
 
-- **Turn 2 had everything ready** (4 of 4 strikers, the talker at gap 0) and every plan that
-  opened the door read death 0.38, over the cap, so none was admitted.
-- **The talker's spot was taken.** From turn 3 the stage job held L'Arachel on (22,19), and unit
-  2 (charId 23) stood there; she ended at (23,19)-(24,19), at gap 1-3, so the door waited 11
-  turns for a talker who never came. One try: a lead, recorded on #766.
+**Why.** In `d766b` a2, from turn 3 the stage job sent L'Arachel to her spot (22,19), and the
+striker unit 2 (charId 23), sent to the door, stood on it: the nearest tile to the door it could
+reach, with the opener on (22,18). She ended at (23,19)-(24,19), 1-3 short, so the release never
+read talk-ready and the door waited 11 turns. Turn 2's over-cap door plans (death 0.38) are not
+a separate cause: in `d766c` the door waited for a turn that read under the cap.
+
+**What changed.** `waitTiles` (bot.lua, through `M.offHeldSpots`) leaves a release's stand-on
+goal (`sendStagers`' `wait`: a goal with `release` and no `kind`) to its talker: no other unit
+waits there while any other tile is left. Same shape as its rule that a unit that cannot Seize
+stays off the throne's approach.
+
+**Proof.** `test_bot` "held spot: no plan has the striker S wait on L's spot" fails without it
+and passes with it. **Replay `d766c`** (Ch14 s4007 a1-a2, bot 59efc795): on a2 the door opened
+on turn 5 and **L'Arachel talked Rennac over on turn 5**; won in 18 turns with every reward and
+1 death (`d766b`: 27 turns, 3 deaths, Rennac missed). The death is Lute (0x0C), killed on turn
+12 by Tana (0x22) with the berserk flag set: #743, not the gate. a1 has no memory yet: Rennac
+left on turn 10 and closed the (22,3) and (22,5) chests, 16 turns, 0 deaths.
