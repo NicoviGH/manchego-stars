@@ -378,7 +378,7 @@ end
 
 -- `act`'s standing exposure for a unit at `hp`, the enemies in `gone` left out: the chance
 -- it dies and the HP it loses if each enemy that reaches its tile strikes it.
-local function exposed(act, hp, gone, odds)
+local function exposureRisk(act, hp, gone, odds)
     local strikes = {}
     for _, s in ipairs(act.exposure or {}) do
         if not gone[s.id] then strikes[#strikes + 1] = s.dist end
@@ -1414,7 +1414,7 @@ function M.plan(Bot, board, sight, style, opts)
         local k = key(a) .. "#" .. hp .. "#" .. table.concat(ids, ",") .. "#" .. (a.map or "")
         local r = risks[k]
         if not r then
-            local die, taken = exposed(a, hp, gone, odds)
+            local die, taken = exposureRisk(a, hp, gone, odds)
             r = loss(W, start, a.unit) * die + W.taken * taken
             risks[k] = r
         end
@@ -1456,7 +1456,7 @@ function M.plan(Bot, board, sight, style, opts)
                 if not opens and (a.act == "visit" or a.act == "chest") then
                     offered[#offered + 1] = { id = a.unitId, charId = a.unit, x = a.move.x,
                                               y = a.move.y, kind = a.act,
-                                              die = (exposed(a, a.unitHp, {}, odds)) }
+                                              die = (exposureRisk(a, a.unitHp, {}, odds)) }
                 end
                 local v, fx = score(a, start, W, style, odds, likeliest)
                 -- the counter's chance to kill the attacker, for the record (botrun's `predicted`
@@ -2019,7 +2019,7 @@ function M.plan(Bot, board, sight, style, opts)
             for _, a in ipairs(goal and c.acts or {}) do
                 local t = turnsTo(c.unit, goal.tile, endTile(a), goal.beside)
                 if t and goal.turns - t > M.DUST
-                    and M.admits((exposed(a, a.unitHp, {}, odds)), cap) then
+                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), cap) then
                     ranked[#ranked + 1] = { a = a, g = goal.turns - t }
                 end
             end
@@ -3008,14 +3008,14 @@ function M.plan(Bot, board, sight, style, opts)
         best = i and judgedPlans[i].st
     end
     -- what the beam knew of a plan before the judge, for the trace (#510, the cheap screen's
-    -- offline test): its acts' summed score, and over its acts' standing exposure (exposed: the
+    -- offline test): its acts' summed score, and over its acts' standing exposure (exposureRisk: the
     -- enemies that reach the tile) at the plan's final kills and HP, the likeliest death and the
     -- summed chance. The beam scored each act at the kills and HP when it was added, so an
     -- early act here can read lower than it scored: the judge's view, which a screen must match.
     local function screen(st)
         local most, sum = 0, 0
         for _, a in ipairs(st.acts) do
-            local die = (exposed(a, st.hp[a.unitId] or a.unitHp, st.gone, odds))
+            local die = (exposureRisk(a, st.hp[a.unitId] or a.unitHp, st.gone, odds))
             if die > most then most = die end
             sum = sum + die
         end

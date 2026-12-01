@@ -47,7 +47,7 @@ function M.boardTurnOf(turn, phase)
 end
 local boardTurnOf = M.boardTurnOf
 
-local function tileKey(x, y) return x .. "," .. y end
+local tileKey = Board.tileKey
 
 -- A recorder: feed(ev) takes each trace event in order, result() returns the timeline.
 function M.recorder()

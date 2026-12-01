@@ -774,4 +774,15 @@ function Board.sortedKeys(set)
     return ks
 end
 
+-- a tile's key in a set or map keyed by tile
+function Board.tileKey(x, y) return x .. "," .. y end
+
+-- whether `v` is one of `list`'s entries
+function Board.listed(list, v)
+    for _, x in ipairs(list) do
+        if x == v then return true end
+    end
+    return false
+end
+
 return Board

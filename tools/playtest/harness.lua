@@ -2145,7 +2145,7 @@ local function procLine(i, p, prev)
 end
 
 -- The BattleUnit pair the engine is resolving/animating right now.
-local function battleSide(base)
+local function describeBattleSide(base)
     if base == nil or base == 0 then return "(null)" end
     local chptr = ru32(base)
     if chptr == 0 then return "(none)" end
@@ -2161,16 +2161,16 @@ freezeReport = function(tag, gap)
     local after = procPool()
     log(string.format("== FREEZE REPORT (%s) ch=%d turn=%d faction=0x%02X ==",
         tag, chapter(), turn(), faction()))
-    log(string.format("  battleActor: %s", battleSide(SYM.gBattleActor)))
-    log(string.format("  battleTarget: %s", battleSide(SYM.gBattleTarget)))
+    log(string.format("  battleActor: %s", describeBattleSide(SYM.gBattleActor)))
+    log(string.format("  battleTarget: %s", describeBattleSide(SYM.gBattleTarget)))
     log(string.format("  gBanimTerrain: L=0x%02X R=0x%02X   ekrBattle=%s",
         ru8(SYM.gBanimTerrain), ru8(SYM.gBanimTerrain + 1),
         tostring(procActive(SYM.gProc_ekrBattle))))
     -- The wait condition itself: ekrBattleInRoundIdle spins until BOTH done flags are set.
     log(string.format("  gBanimDoneFlag: [0]=%d [1]=%d   gEkrDistanceType=%d",
         ru32(SYM.gBanimDoneFlag), ru32(SYM.gBanimDoneFlag + 4), rs16(SYM.gEkrDistanceType)))
-    log(string.format("  ekrBattleUnit: left=%s", battleSide(ru32(SYM.gpEkrBattleUnitLeft))))
-    log(string.format("  ekrBattleUnit: right=%s", battleSide(ru32(SYM.gpEkrBattleUnitRight))))
+    log(string.format("  ekrBattleUnit: left=%s", describeBattleSide(ru32(SYM.gpEkrBattleUnitLeft))))
+    log(string.format("  ekrBattleUnit: right=%s", describeBattleSide(ru32(SYM.gpEkrBattleUnitRight))))
     for i = 0, 3 do
         local an = ru32(SYM.gAnims + i * 4)
         if an ~= 0 then

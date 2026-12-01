@@ -168,6 +168,8 @@
 local M = {}
 -- "a new low" in turns to a goal has one owner, shared with the planner's idle rule (#698)
 local Goals = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "goals.lua")
+-- board.lua: the one tile key (exploreLog's sets)
+local Board = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
 
 -- The spoiling thefts (t.spoils, ADR 0379) whose item the army has not got back: a drop the game
 -- gave a player unit later (`drops`: { from = the dropper's charId, fromId = its unit id, item,
@@ -462,7 +464,7 @@ end
 function M.exploreLog()
     local log, tiles, order = {}, {}, {}
     local drops, felled = {}, {}
-    local function key(x, y) return x .. "," .. y end
+    local key = Board.tileKey
     function log.open(list, turn, usable)
         local now = {}
         for _, t in ipairs(list) do
