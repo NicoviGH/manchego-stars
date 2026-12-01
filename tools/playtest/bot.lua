@@ -1035,6 +1035,7 @@ end
 -- unit waits there while any other tile is left. A striker sent to the door ended on the spot,
 -- the nearest tile it could reach, and the talker stood 1-3 short of it for eleven turns while
 -- the door waited for her (vanilla Ch14 s4007 a2, `d766b`: L'Arachel's (22,19), turns 3-13).
+-- (M.keepOr is defined below; these call it at run time, after the chunk has loaded.)
 -- `u`'s own spot is never held from it, though another talker (another recruit's) may share it.
 -- A talker sent to the door with no spot (kind STAGE, met beside it) holds nothing.
 -- M fields, not locals: bot.lua is at Lua's top-level local ceiling.
