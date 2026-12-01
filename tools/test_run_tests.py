@@ -139,6 +139,16 @@ class Records(unittest.TestCase):
             root = run_tests._real_root()
         self.assertEqual(run_tests._inside(os.path.join(link, 'AGENTS.md'), root), 'AGENTS.md')
 
+    def test_a_hooks_git_dir_does_not_reach_the_test(self):
+        # a test's `git -C <tmp> init` under a hook's GIT_DIR re-inits the real repo as bare
+        with mock.patch.dict(os.environ, {'GIT_DIR': '/nonexistent/hook-git-dir',
+                                          'GIT_INDEX_FILE': '/nonexistent/index'}):
+            rel, out = self.run_test_file('''
+                import os, sys
+                sys.exit(1 if 'GIT_DIR' in os.environ or 'GIT_INDEX_FILE' in os.environ else 0)
+            ''')
+        self.assertIsNone(out)
+
     def test_a_failing_test_keeps_no_record(self):
         rel, out = self.run_test_file('''
             import sys

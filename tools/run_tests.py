@@ -260,12 +260,24 @@ def affected(paths, staged):
     return out
 
 
+# Git exports these to a hook, in a worktree GIT_DIR among them. A test that runs
+# `git -C <tmpdir> init` (test_montecarlo's bot_commit) then re-inits the REAL repo, which
+# sets core.bare = true in the config every checkout shares. A test owns its own git.
+HOOK_GIT_ENV = ('GIT_DIR', 'GIT_WORK_TREE', 'GIT_INDEX_FILE', 'GIT_COMMON_DIR',
+                'GIT_OBJECT_DIRECTORY', 'GIT_PREFIX')
+
+
+def test_env():
+    """os.environ without the repo-locating variables a git hook exports."""
+    return {k: v for k, v in os.environ.items() if k not in HOOK_GIT_ENV}
+
+
 def run_one(path):
     """(relpath, None) when it passes, (relpath, combined_output) when it does not. Every run
     rewrites the test's read record (TRACE_DIR)."""
     rel = os.path.relpath(path, REPO)
     proc = subprocess.run([sys.executable, os.path.abspath(__file__), '--trace-run', path,
-                           trace_path(rel)], capture_output=True, text=True)
+                           trace_path(rel)], capture_output=True, text=True, env=test_env())
     if proc.returncode == 0:
         return rel, None
     # A failing test keeps no record, so the hook runs it until it passes again, whatever
