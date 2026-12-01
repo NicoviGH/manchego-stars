@@ -13,32 +13,30 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-11-29; main is 9a920ebc + HANDOFF commits)
+## Next session starts here (2026-12-01; main is cb4019c7 + HANDOFF commits)
 
-**Do next: Nicolas's call on `feat/766-release-gate` (below), then the R8 fix order.** R7 is
-done and sized; every check the last HANDOFF listed is answered on #764 (comments 7263877856,
-the counts, and 7263982596, the sizing). Read those two, not this file, for R7.
+**Do next: R8 order item 2** (below): a release's striker that is sent but never arrives. Item 1
+is merged. R7's numbers and sizing are on #764 (comments 7263877856 and 7263982596).
 
+- **Merged today: PR #806 (cb4019c7, ADR 0499; #766 comment 7326943215), R8 item 1, Ch14's
+  door gate.** A release reads the door's walk to its front with holders not counted as walls
+  (R7: the door's room held them, the release listed no strikers or talkers, and the door
+  opened on turn 1). A talker's waiting spot is kept for it: no other unit waits there while
+  any other tile is left (in `d766b` a striker stood on L'Arachel's (22,19) for 11 turns).
+  Replay `d766c` (Ch14 s4007 a2): door on turn 5, **L'Arachel talks Rennac over on turn 5**,
+  18 turns, every reward taken, 1 death (Lute, killed by a berserked Tana: #743). One start
+  only; the next R set measures it on all of Ch14.
+- **Leftover branch:** `origin/feat/766-release-gate` is the pre-rebase copy of PR #806
+  (force-push was refused). Its work is all in main. Nicolas: delete it when you like.
 - **R7 (main 0931b663, tags `r7a<N>`, R6's 34 starts, 3 tries each): 16 of 34 clean (R6 12).**
   Ch10 4/5, Ch13 5/5, Ch14 2/5, Ch15 3/5, Ch16 2/5, Ch19 0/5, Ch21 0/4. Blue deaths 131 (R6
-  119; Ch19 73, Ch21 23). Ch21 stuck 8 of 12 (R6 4). The "8 of 34" in older notes is R4's.
-- **Merged today: PR #805** (`Board.canAct`, #688; no ADR, a bug fix): a unit that has acted or is
-  asleep/berserked makes no hand-off Trade, is no ready talker, and is no kept act. It fixed
-  R7's Ch16 s4005 a3 crash; replay `h688a` won that try.
-- **Waiting on Nicolas: `feat/766-release-gate`** (pushed, ADR 0499, no PR; #766 comment
-  7264574200). Since ADR 0497 the walk walls off holders, so Ch14's (22,17) release listed no
-  strikers or talkers and read staged on turn 1 (root cause confirmed in trace `d766a`). The
-  branch reads a release's gaps on `sight.march(u, tile, open)` and traces each release's
-  `strikers`/`talkers`. Replay `d766b` (Ch14 s4007 a2): the gate now holds (door T13, was T1),
-  but Rennac is still missed and the try ran 27 turns, 3 deaths (was 18, 0): T2's door plans
-  read 0.38 (over the cap), and T3-T13 the talker's spot (22,19) was held by unit 2. The
-  recommendation put to him: add a fix for the occupied talker spot to the branch before a PR.
+  119; Ch19 73, Ch21 23).
 - **Settled by R7:** Ch15's stall rule (ADR 0439) stays and the item is closed: 0 deaths from
   forced over-cap assaults (R6: 5). #739 stays on hold (comment 7261185380: Ch19's read-0
   deaths are fog-hidden killers, not the copy's targeting). #711's Ch21 chest rows are not
   reproduced on main (comment 7261362052).
-- **The R8 order (my proposal from the sizing; not yet agreed):**
-  1. Ch14's gate (the branch above, with the talker spot).
+- **The R8 order (my proposal from the sizing; Nicolas took item 1 as proposed, 2026-12-01):**
+  1. ~~Ch14's gate~~: merged, PR #806.
   2. A release's striker that is sent but never arrives: Ch16 loot (4 of 8 lootings had no
      striker staged; the thief runs) and Ch19's west chests (0 of 12 won back).
   3. An army idle beside its objective with no plan under the cap that strikes: Ch15 (5
@@ -52,7 +50,7 @@ the counts, and 7263982596, the sizing). Read those two, not this file, for R7.
   --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6/R7's campaigns
   are `b640e-cs-s*`). Traces: `references/sim/vanilla/c25b145e3745/traces/<tag>-b640e-cs-s<seed>/`.
   A plan record's `considered[].rank` holds key/admitted/max_die; `jobs[].chosen` marks a fresh
-  solve only (a held job is in `goals`); `releases[]` now carries strikers/talkers on the branch.
+  solve only (a held job is in `goals`); `releases[]` carries each release's strikers and talkers.
 - **One checkout:** a replay reads this tree's code, so never switch branches while one runs.
 
 **The work is #764, the bot redesign** (Nicolas, 2026-11-24). Read its body, which is the plan.
