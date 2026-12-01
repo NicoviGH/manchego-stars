@@ -1034,8 +1034,26 @@ local function outOfReach(ctx, u, tiles)
     return #clear > 0 and clear or tiles
 end
 
+-- A talker's spot (sendStagers' `wait`: a release's stand-on goal) is held for it: no other
+-- unit waits there while any other tile is left. A striker sent to the door ended on the spot,
+-- the nearest tile it could reach, and the talker stood 1-3 short of it for eleven turns while
+-- the door waited for her (vanilla Ch14 s4007 a2, `d766b`: L'Arachel's (22,19), turns 3-13).
+-- An M field, not a local: bot.lua is at Lua's top-level local ceiling.
+function M.offHeldSpots(ctx, u, tiles)
+    local held = {}
+    for id, g in pairs(ctx.exploreGoal or {}) do
+        if id ~= u.id and g.release and g.kind == nil then held[tileKey(g.x, g.y)] = true end
+    end
+    if next(held) == nil then return tiles end
+    local clear = {}
+    for _, t in ipairs(tiles) do
+        if not held[tileKey(t.x, t.y)] then clear[#clear + 1] = t end
+    end
+    return #clear > 0 and clear or tiles
+end
+
 local function waitTiles(ctx, u)
-    local tiles, s = outOfReach(ctx, u, endTiles(ctx, u)), ctx.seizeTile
+    local tiles, s = M.offHeldSpots(ctx, u, outOfReach(ctx, u, endTiles(ctx, u))), ctx.seizeTile
     if not s or canSeize(ctx, u) then return tiles end
     local clear = {}
     for _, t in ipairs(tiles) do

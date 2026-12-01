@@ -3034,7 +3034,8 @@ do
         local o = {
             objective = { kind = "boss", gameOver = opt.lord and { 0x02 } or opt.talkerLord and { 0x04 } or nil },
             reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
-                      [0x02] = opt.stuck and tiles({ sx, 1 }, { sx, 2 }) or tiles({ sx, 1 }),
+                      [0x02] = opt.stuck and tiles({ sx, 1 }, { sx, 2 })
+                          or opt.sOnSpot and tiles({ sx, 1 }, { 1, 2 }) or tiles({ sx, 1 }),
                       [0x03] = tiles({ 7, 3 }) },
             field = fields(false),
             obstacles = {}, doors = doors, openers = { [0x01] = true },
@@ -3209,6 +3210,22 @@ do
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "true false",
           "release: a talker with no way to the shut door stages it")
+    -- S, sent to the door, reaches L's spot (1,2), its nearest tile to the door: it waits off
+    -- the spot, which is held for L (vanilla Ch14 s4007 a2, `d766b`: a striker stood on
+    -- L'Arachel's spot (22,19) on turns 3-13, she ended 1-3 short of it, and the door waited)
+    a, ctx, plan = case(7, { talker = { 7, 2 }, sOnSpot = true })
+    r = ctx.releases and ctx.releases[1]
+    spot = r and r.talkers[1] and r.talkers[1].spot
+    g = ctx.exploreGoal[0x04]
+    check(spot and g and g.x .. "," .. g.y .. " " .. spot.x .. "," .. spot.y, "1,2 1,2",
+          "held spot: L is sent to its spot (1,2)")
+    local onSpot = 0
+    for _, c in ipairs(plan and plan.considered or {}) do
+        for _, x in ipairs(c.acts or {}) do
+            if tostring(x):find("^2>wait@1,2>") then onSpot = onSpot + 1 end
+        end
+    end
+    check(onSpot, 0, "held spot: no plan has the striker S wait on L's spot")
     -- S may Talk him too: sent as a striker, it is his talker on its way, and L is not sent as well
     _, ctx = case(7, { talker = { 7, 2 }, sTalks = true })
     local gs, gl = ctx.exploreGoal[0x02], ctx.exploreGoal[0x04]
