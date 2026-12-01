@@ -300,7 +300,7 @@ function M.pickTarget(reachable, enemies, prefs)
     return nil
 end
 
-local function tileKey(x, y) return x .. "," .. y end
+local tileKey = Board.tileKey
 
 -- Off-field sentinel: a tile the BFS never reached must score worse than ANY real
 -- field distance. Real distances are bounded by map area (FE8 maps are < 65536

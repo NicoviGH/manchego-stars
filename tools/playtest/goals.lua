@@ -109,7 +109,7 @@ local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
 -- can go wrong (Claude's starting value, #510 comment 6534885686; tuned on the runs).
 M.GAMMA = 0.85
 
-local function key(x, y) return x .. "," .. y end
+local key = Board.tileKey
 
 local function mean(xs)
     if #xs == 0 then return 0 end
