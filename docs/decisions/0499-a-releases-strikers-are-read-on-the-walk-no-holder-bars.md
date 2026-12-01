@@ -1,12 +1,12 @@
 ---
 id: 499
-title: "A release's strikers are read on the walk no holder bars"
+title: "A release's front is read on the walk no holder bars, and a talker's spot is held for it"
 date: "2026-11-29"
 section: "Combat System"
 issues: [766, 767, 764, 510]
 ---
 
-# A release's strikers are read on the walk no holder bars
+# A release's front is read on the walk no holder bars, and a talker's spot is held for it
 
 **Decided (2026-11-29, #764's R7 sizing; #766).** Amends ADR 0497 for one reader: the release
 read of ADR 0478 and ADR 0494. No weight, cap or rank changes.
@@ -27,8 +27,10 @@ holds such reds, so every front tile read unreached, and no unit read as a strik
 
 - **`sight.march(u, tile, open)`**: `open` gives the walk no holder bars (`costGrid` with no
   solid set).
-- **`strikeGap` reads it** (through `walkFrom`/`fieldFor`'s `open`): the unit's walk to the door
-  and the door's walk to its front. The reds the room holds stand on or before the front, and
+- **`strikeGap` reads it** (through `walkFrom`/`fieldFor`'s `open`) for the door's walk to its
+  front. The unit's own walk to the door stays the barred one, the same read as the opener test
+  (`releasesOf`'s `toDoor`): a holder on the near side bars the unit today, and with the two
+  reads apart a unit could count as a ready striker and not as an opener (PR #806 review). The reds the room holds stand on or before the front, and
   they are what the strikers come to strike, not a wall in front of it. The talkers' gaps and
   spots (`talkSpots`) read it too, since they share `strikeGap`.
 - Every other walk keeps ADR 0497's holders.
@@ -44,6 +46,9 @@ holds such reds, so every front tile read unreached, and no unit read as a strik
   waited to turn 13 (`d766a`: turn 1). **Rennac was still missed** (left the map on turn 22), the
   try won in 27 turns with 3 deaths (R7's a2 and `d766a`: 18 turns, 0 deaths). a1 has no
   release (no memory yet) and opened the door on turn 1, as before.
+- **So the open walk is needed but not enough on its own:** it makes the door wait, but alone it
+  made the one replayed try worse. Rennac is recruited only with the held spot below (`d766c`).
+  Both rest on one start, s4007; the next R set over the batch measures them on all of Ch14.
 
 ## A talker's spot is held for it (same PR)
 
@@ -64,3 +69,5 @@ on turn 5 and **L'Arachel talked Rennac over on turn 5**; won in 18 turns with e
 1 death (`d766b`: 27 turns, 3 deaths, Rennac missed). The death is Lute (0x0C), killed on turn
 12 by Tana (0x22) with the berserk flag set: #743, not the gate. a1 has no memory yet: Rennac
 left on turn 10 and closed the (22,3) and (22,5) chests, 16 turns, 0 deaths.
+Replay `d766d`, after the review's barred walk to the door and own-spot rule: the same
+games, act for act (a2's acts hash 32cd0d8e in both).

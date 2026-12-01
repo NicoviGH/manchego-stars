@@ -4031,7 +4031,9 @@ function M.new(outer)
     -- A holder bars it as it bars turnsTo (s.solidFor); a unit it cuts off marches by the
     -- field past it (it walks up to the blocker, as it did before #767).
     -- `open`: the walk no holder bars (a release's read: the reds the door's room holds are
-    -- its front, the fight itself, not a wall before it: #766, R7's Ch14)
+    -- its front, the fight itself, not a wall before it: #766, R7's Ch14). It is costGrid with
+    -- no solid set, memoised under the same key as the barred read's fallback; a holder-aware
+    -- memo key must leave this read's entry holder-free
     function s.march(u, tile, open)
         if open then return costGrid(u, tile) end
         local solid = s.solidFor(tile)

@@ -3000,6 +3000,9 @@ do
         local openField = {}
         for k, v in pairs(shutField) do openField[k] = v end
         openField["3,0"], openField["4,0"], openField["9,0"] = 1, 2, 9
+        -- a holder on the near side (opt.detour): S at (1,1) walks round it, 9 to the door, on
+        -- every barred read; the walk no holder bars still reads 2
+        if opt.detour then shutField["1,1"] = 9 end
         local door2Field = { ["2,4"] = 0, ["3,4"] = 1, ["7,1"] = 6, ["7,3"] = 7 }
         local explorable = { { x = 3, y = 0, kind = "chest" } }
         local canExplore = { [0x01] = { ["3,0"] = "chest" } }
@@ -3100,6 +3103,12 @@ do
     check(r and #r.strikers .. " " .. tostring(r.staged), "1 false",
           "release: a holder in the room, S is still a striker and the release is not staged")
     check(a and a.act ~= "door", true, "release: a holder in the room, the door waits for S")
+    -- S one move from the door on the open walk, but a near-side holder detours it today: its
+    -- walk to the door is the barred one, as the opener's is, so it is not ready
+    _, ctx = case(1, { holder = true, detour = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and r.strikers[1] and r.strikers[1].gap .. " " .. tostring(r.staged), "4 false",
+          "release: a near-side holder detours S, its gap read on the barred walk to the door")
     _, ctx = case(7, { armedA = true })
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.staged) .. " " .. r.ready, "false 0",
@@ -3219,13 +3228,36 @@ do
     g = ctx.exploreGoal[0x04]
     check(spot and g and g.x .. "," .. g.y .. " " .. spot.x .. "," .. spot.y, "1,2 1,2",
           "held spot: L is sent to its spot (1,2)")
-    local onSpot = 0
+    -- every plan S moves in (its acts start "2>"), and those that end it on the spot
+    local sPlans, onSpot = 0, 0
     for _, c in ipairs(plan and plan.considered or {}) do
         for _, x in ipairs(c.acts or {}) do
-            if tostring(x):find("^2>wait@1,2>") then onSpot = onSpot + 1 end
+            local k = tostring(x)
+            if k:find("^2>") then sPlans = sPlans + 1 end
+            if k:find("^2>wait@1,2>") then onSpot = onSpot + 1 end
         end
     end
-    check(onSpot, 0, "held spot: no plan has the striker S wait on L's spot")
+    check(sPlans > 0 and onSpot, 0, "held spot: S is in the plans, and none has it wait on L's spot")
+    -- the hold, read alone: a teammate's spot is off u's wait tiles while another is left; u's own
+    -- spot is kept though another talker (another recruit's) is sent to it too; a talker sent to
+    -- the door with no spot (kind STAGE) holds nothing; with no other tile, u keeps the spot
+    do
+        local two = { { x = 1, y = 2 }, { x = 5, y = 5 } }
+        local function heldFor(id, goals, tiles)
+            local out = {}
+            for _, t in ipairs(B.offHeldSpots({ exploreGoal = goals }, { id = id }, tiles or two)) do
+                out[#out + 1] = t.x .. "," .. t.y
+            end
+            return table.concat(out, " ")
+        end
+        local spotOf = { x = 1, y = 2, stage = true, release = "2,0" }
+        check(heldFor(0x02, { [0x04] = spotOf }), "5,5", "held spot: a teammate's spot is off")
+        check(heldFor(0x05, { [0x04] = spotOf, [0x05] = spotOf }), "1,2 5,5",
+              "held spot: u's own spot is kept, shared with another talker")
+        check(heldFor(0x02, { [0x04] = { x = 1, y = 2, stage = true, release = "2,0", kind = Goals.STAGE } }),
+              "1,2 5,5", "held spot: a talker sent to the door holds no spot")
+        check(heldFor(0x02, { [0x04] = spotOf }, { two[1] }), "1,2", "held spot: no other tile, u keeps it")
+    end
     -- S may Talk him too: sent as a striker, it is his talker on its way, and L is not sent as well
     _, ctx = case(7, { talker = { 7, 2 }, sTalks = true })
     local gs, gl = ctx.exploreGoal[0x02], ctx.exploreGoal[0x04]

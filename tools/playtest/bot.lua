@@ -1023,43 +1023,49 @@ local function outOfReach(ctx, u, tiles)
         if listed(c.units, u.charId) then vs[#vs + 1] = c.vs end
     end
     if #vs == 0 then return tiles end
-    local clear = {}
-    for _, t in ipairs(tiles) do
-        local safe = true
+    return M.keepOr(tiles, function(t)
         for _, v in ipairs(vs) do
-            if nearestReaching(ctx, v, t.x, t.y) then safe = false end
+            if nearestReaching(ctx, v, t.x, t.y) then return false end
         end
-        if safe then clear[#clear + 1] = t end
-    end
-    return #clear > 0 and clear or tiles
+        return true
+    end)
 end
 
 -- A talker's spot (sendStagers' `wait`: a release's stand-on goal) is held for it: no other
 -- unit waits there while any other tile is left. A striker sent to the door ended on the spot,
 -- the nearest tile it could reach, and the talker stood 1-3 short of it for eleven turns while
 -- the door waited for her (vanilla Ch14 s4007 a2, `d766b`: L'Arachel's (22,19), turns 3-13).
--- An M field, not a local: bot.lua is at Lua's top-level local ceiling.
+-- `u`'s own spot is never held from it, though another talker (another recruit's) may share it.
+-- A talker sent to the door with no spot (kind STAGE, met beside it) holds nothing.
+-- M fields, not locals: bot.lua is at Lua's top-level local ceiling.
 function M.offHeldSpots(ctx, u, tiles)
+    local goals = ctx.exploreGoal or {}
+    local own = goals[u.id]
+    own = own and own.release and own.kind == nil and tileKey(own.x, own.y)
     local held = {}
-    for id, g in pairs(ctx.exploreGoal or {}) do
-        if id ~= u.id and g.release and g.kind == nil then held[tileKey(g.x, g.y)] = true end
+    for id, g in pairs(goals) do
+        if id ~= u.id and g.release and g.kind == nil and tileKey(g.x, g.y) ~= own then
+            held[tileKey(g.x, g.y)] = true
+        end
     end
     if next(held) == nil then return tiles end
-    local clear = {}
+    return M.keepOr(tiles, function(t) return not held[tileKey(t.x, t.y)] end)
+end
+
+-- Of `tiles`, those `keep` passes, or every tile when none does: waitTiles' filters keep a
+-- unit off a tile while any other is left, never boxed in with nowhere to wait.
+function M.keepOr(tiles, keep)
+    local out = {}
     for _, t in ipairs(tiles) do
-        if not held[tileKey(t.x, t.y)] then clear[#clear + 1] = t end
+        if keep(t) then out[#out + 1] = t end
     end
-    return #clear > 0 and clear or tiles
+    return #out > 0 and out or tiles
 end
 
 local function waitTiles(ctx, u)
     local tiles, s = M.offHeldSpots(ctx, u, outOfReach(ctx, u, endTiles(ctx, u))), ctx.seizeTile
     if not s or canSeize(ctx, u) then return tiles end
-    local clear = {}
-    for _, t in ipairs(tiles) do
-        if not M.needsToStepOff(t, s) then clear[#clear + 1] = t end
-    end
-    return #clear > 0 and clear or tiles
+    return M.keepOr(tiles, function(t) return not M.needsToStepOff(t, s) end)
 end
 
 -- The tiles `u` may strike `e` from: anywhere it may end when `e` stands on the seize tile
@@ -3383,11 +3389,13 @@ local function strikeGap(ctx, u, r, reach, tiles, from)
     if reach == 0 then return nil end
     local door = { x = r.x, y = r.y }
     from = from or u
-    -- the walk no holder bars (sight.march's `open`): the reds the door's room holds stand on
-    -- or before its front, and they are what the strikers come to strike. Barred, every front
-    -- tile past one read unreached, no unit was a striker or a talker, and the release read
-    -- staged on turn 1 (vanilla Ch14 s4007 a2, R7: the door opened, Rennac left unrecruited)
-    local here = walkFrom(ctx, door, from.x, from.y, u, true)
+    -- u's walk to the door is the barred one, as the opener's (releasesOf's toDoor): a holder
+    -- on the near side bars u today. The door's walk to its front is the one no holder bars
+    -- (sight.march's `open`): the reds the door's room holds stand on or before its front, and
+    -- they are what the strikers come to strike. Barred, every front tile past one read
+    -- unreached, no unit was a striker or a talker, and the release read staged on turn 1
+    -- (vanilla Ch14 s4007 a2, R7: the door opened, Rennac left unrecruited)
+    local here = walkFrom(ctx, door, from.x, from.y, u)
     if not here then return nil end
     local best
     for _, f in ipairs(tiles or r.front) do
