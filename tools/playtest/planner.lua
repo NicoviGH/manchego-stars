@@ -3813,9 +3813,18 @@ function M.plan(Bot, board, sight, style, opts)
     -- its board turn, and `due`, whether its stage job is on: ADR 0483)
     best.releases = {}
     for _, r in ipairs(ctx.releases or {}) do
+        -- who the release reads as its strikers and talkers (id, gap, and a talker's door
+        -- flag): `staged` and `talkReady` default true on empty lists, so the trace says which
+        -- held (#766, R7's Ch14 door read staged from turn 1 with none ready)
+        local strikers, talkers = {}, {}
+        for _, x in ipairs(r.strikers or {}) do strikers[#strikers + 1] = { id = x.u.id, gap = x.gap } end
+        for _, x in ipairs(r.talkers or {}) do
+            talkers[#talkers + 1] = { id = x.u.id, charId = x.charId, gap = x.gap, atDoor = x.atDoor }
+        end
         best.releases[#best.releases + 1] = { key = r.key, x = r.x, y = r.y, need = r.need, ready = r.ready,
                                               talkReady = r.talkReady, staged = r.staged,
-                                              arrival = r.arrival, due = r.due }
+                                              arrival = r.arrival, due = r.due,
+                                              strikers = strikers, talkers = talkers }
     end
     -- every job the strategy layer priced this decision (bot.lua notePrice), and which unit's
     -- chain took it (`chosen`: its place in the chain, ctx.jobs)

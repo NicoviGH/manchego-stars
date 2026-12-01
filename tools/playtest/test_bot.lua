@@ -413,7 +413,11 @@ local function sightOf(o)
     local s = {
         objective = o.objective or { kind = "rout" },
         -- the march field from a tile (sight.march): the test's field, none when it has none
-        march = function(u, tile) return o.field and o.field(tile, u) or nil end,
+        -- `open` (no holder bars it): the test's openField when it gives one
+        march = function(u, tile, open)
+            local f = open and o.openField or o.field
+            return f and f(tile, u) or nil
+        end,
         -- The game's march cost to a goal over MOV (sight.turnsTo, not rounded): the test's
         -- field when it gives one, else Manhattan; MOV 5 unless the unit says.
         -- the reds that hold their tile (sight.holders), the test's
@@ -2996,6 +3000,9 @@ do
         local openField = {}
         for k, v in pairs(shutField) do openField[k] = v end
         openField["3,0"], openField["4,0"], openField["9,0"] = 1, 2, 9
+        -- a holder on the near side (opt.detour): S at (1,1) walks round it, 9 to the door, on
+        -- every barred read; the walk no holder bars still reads 2
+        if opt.detour then shutField["1,1"] = 9 end
         local door2Field = { ["2,4"] = 0, ["3,4"] = 1, ["7,1"] = 6, ["7,3"] = 7 }
         local explorable = { { x = 3, y = 0, kind = "chest" } }
         local canExplore = { [0x01] = { ["3,0"] = "chest" } }
@@ -3030,7 +3037,8 @@ do
         local o = {
             objective = { kind = "boss", gameOver = opt.lord and { 0x02 } or opt.talkerLord and { 0x04 } or nil },
             reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
-                      [0x02] = opt.stuck and tiles({ sx, 1 }, { sx, 2 }) or tiles({ sx, 1 }),
+                      [0x02] = opt.stuck and tiles({ sx, 1 }, { sx, 2 })
+                          or opt.sOnSpot and tiles({ sx, 1 }, { 1, 2 }) or tiles({ sx, 1 }),
                       [0x03] = tiles({ 7, 3 }) },
             field = fields(false),
             obstacles = {}, doors = doors, openers = { [0x01] = true },
@@ -3040,7 +3048,12 @@ do
                            [0x02] = opt.sTalks and { ["arrival:28"] = true } or nil } or nil,
             explorable = explorable, canExplore = canExplore,
             change = function(c)
-                if c.opened and c.opened["2,0"] then return { field = fields(true) } end
+                if c.opened and c.opened["2,0"] then
+                    -- a holder in the room (opt.holder) bars the walk to the front: only the
+                    -- open walk (sight.march's `open`) reaches it
+                    if opt.holder then return { field = fields(false), openField = fields(true) } end
+                    return { field = fields(true) }
+                end
                 return {}
             end,
         }
@@ -3082,6 +3095,20 @@ do
     check(g and g.stage and g.kind, Goals.STAGE, "release: S is sent to the door, met beside it")
     a = case(1)
     check(a and a.act, "door", "release: staged (S one move from the door), the door opens")
+    -- a red that holds its tile in the room (sight.holders) bars the march past it: the front is
+    -- read on the walk no holder bars, so S is still its striker and the door waits for it
+    -- (vanilla Ch14 s4007 a2, R7: no striker or talker listed, the door opened on turn 1)
+    a, ctx = case(7, { holder = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and #r.strikers .. " " .. tostring(r.staged), "1 false",
+          "release: a holder in the room, S is still a striker and the release is not staged")
+    check(a and a.act ~= "door", true, "release: a holder in the room, the door waits for S")
+    -- S one move from the door on the open walk, but a near-side holder detours it today: its
+    -- walk to the door is the barred one, as the opener's is, so it is not ready
+    _, ctx = case(1, { holder = true, detour = true })
+    r = ctx.releases and ctx.releases[1]
+    check(r and r.strikers[1] and r.strikers[1].gap .. " " .. tostring(r.staged), "4 false",
+          "release: a near-side holder detours S, its gap read on the barred walk to the door")
     _, ctx = case(7, { armedA = true })
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.staged) .. " " .. r.ready, "false 0",
@@ -3192,6 +3219,45 @@ do
     r = ctx.releases and ctx.releases[1]
     check(r and tostring(r.staged) .. " " .. tostring(r.talkReady), "true false",
           "release: a talker with no way to the shut door stages it")
+    -- S, sent to the door, reaches L's spot (1,2), its nearest tile to the door: it waits off
+    -- the spot, which is held for L (vanilla Ch14 s4007 a2, `d766b`: a striker stood on
+    -- L'Arachel's spot (22,19) on turns 3-13, she ended 1-3 short of it, and the door waited)
+    a, ctx, plan = case(7, { talker = { 7, 2 }, sOnSpot = true })
+    r = ctx.releases and ctx.releases[1]
+    spot = r and r.talkers[1] and r.talkers[1].spot
+    g = ctx.exploreGoal[0x04]
+    check(spot and g and g.x .. "," .. g.y .. " " .. spot.x .. "," .. spot.y, "1,2 1,2",
+          "held spot: L is sent to its spot (1,2)")
+    -- every plan S moves in (its acts start "2>"), and those that end it on the spot
+    local sPlans, onSpot = 0, 0
+    for _, c in ipairs(plan and plan.considered or {}) do
+        for _, x in ipairs(c.acts or {}) do
+            local k = tostring(x)
+            if k:find("^2>") then sPlans = sPlans + 1 end
+            if k:find("^2>wait@1,2>") then onSpot = onSpot + 1 end
+        end
+    end
+    check(sPlans > 0 and onSpot, 0, "held spot: S is in the plans, and none has it wait on L's spot")
+    -- the hold, read alone: a teammate's spot is off u's wait tiles while another is left; u's own
+    -- spot is kept though another talker (another recruit's) is sent to it too; a talker sent to
+    -- the door with no spot (kind STAGE) holds nothing; with no other tile, u keeps the spot
+    do
+        local two = { { x = 1, y = 2 }, { x = 5, y = 5 } }
+        local function heldFor(id, goals, tiles)
+            local out = {}
+            for _, t in ipairs(B.offHeldSpots({ exploreGoal = goals }, { id = id }, tiles or two)) do
+                out[#out + 1] = t.x .. "," .. t.y
+            end
+            return table.concat(out, " ")
+        end
+        local spotOf = { x = 1, y = 2, stage = true, release = "2,0" }
+        check(heldFor(0x02, { [0x04] = spotOf }), "5,5", "held spot: a teammate's spot is off")
+        check(heldFor(0x05, { [0x04] = spotOf, [0x05] = spotOf }), "1,2 5,5",
+              "held spot: u's own spot is kept, shared with another talker")
+        check(heldFor(0x02, { [0x04] = { x = 1, y = 2, stage = true, release = "2,0", kind = Goals.STAGE } }),
+              "1,2 5,5", "held spot: a talker sent to the door holds no spot")
+        check(heldFor(0x02, { [0x04] = spotOf }, { two[1] }), "1,2", "held spot: no other tile, u keeps it")
+    end
     -- S may Talk him too: sent as a striker, it is his talker on its way, and L is not sent as well
     _, ctx = case(7, { talker = { 7, 2 }, sTalks = true })
     local gs, gl = ctx.exploreGoal[0x02], ctx.exploreGoal[0x04]
