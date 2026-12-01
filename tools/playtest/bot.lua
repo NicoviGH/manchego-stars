@@ -2901,7 +2901,7 @@ end
 -- `acts` of `u`, each told the ally its act's tile asks to move (`vacate`) and what can strike
 -- it where it ends (Board.endTile: a Canto move's tile) next phase (`exposure`, each enemy's own
 -- strike: the planner's odds).
-local function exposed(ctx, u, acts)
+local function withExposure(ctx, u, acts)
     for _, a in ipairs(acts) do
         local friend = vacated(ctx, u, a.move.x, a.move.y)
         a.vacate = friend and friend.id
@@ -2914,7 +2914,7 @@ local function exposed(ctx, u, acts)
         end
         -- a strike's spares (#642) too: what strikes the unit next phase depends on the weapon
         -- it holds, and a spare is played in its strike's place
-        if a.spares then exposed(ctx, u, a.spares) end
+        if a.spares then withExposure(ctx, u, a.spares) end
     end
     return acts
 end
@@ -2945,14 +2945,14 @@ local function mends(ctx, u, gate, heals)
 end
 
 -- One act `a` of `u` the planner builds itself (the heal swap's, the bait's), told its tile's
--- ally and its exposure as every offered act is (exposed): without the `vacate`, the swap's
+-- ally and its exposure as every offered act is (withExposure): without the `vacate`, the swap's
 -- heal took Kyle's (charId 0x11) tile before he left it, and the harness could not end the
 -- move there (vanilla E_19, 2026-11-16: "could not perform item").
-local function offeredAt(ctx, u, a) return exposed(ctx, u, { a })[1] end
+local function offeredAt(ctx, u, a) return withExposure(ctx, u, { a })[1] end
 
 -- The planner's mend of a unit a thief robs (ADR 0483): the Trades that move the items its
 -- judged phase takes (`taken`, item ids) to a teammate (M.handoffs), each offered as the menus'
--- acts are (exposed). ctx: M.candidates' second value.
+-- acts are (withExposure). ctx: M.candidates' second value.
 function M.handoffsFor(ctx, u, taken)
     local out = {}
     for _, h in ipairs(M.handoffs(ctx, u, taken)) do out[#out + 1] = offeredAt(ctx, h.unit, h.a) end
@@ -4223,7 +4223,7 @@ local function proposeOne(ctx, u)
     local held = benchedWait(ctx, u)
     if held then
         held.why = "hold"
-        return { unit = u, acts = exposed(ctx, u, { held }) }
+        return { unit = u, acts = withExposure(ctx, u, { held }) }
     end
     local sight, objective = ctx.sight, ctx.sight.objective
     local open = function() return true end
@@ -4423,7 +4423,7 @@ local function proposeOne(ctx, u)
     for _, a in ipairs(cantoMoves(ctx, u, acts, gain)) do add(a, a.why) end
     for _, a in ipairs(sparingWaits(ctx, u, acts)) do acts[#acts + 1] = a end
     for _, a in ipairs(sparingStrikes(ctx, u, acts, options)) do acts[#acts + 1] = a end
-    return { unit = u, acts = exposed(ctx, u, acts) }
+    return { unit = u, acts = withExposure(ctx, u, acts) }
 end
 
 -- `c` (a unit's proposal, propose's) with the step aside offered to `c.unit`: of the tiles
@@ -4449,7 +4449,7 @@ local function aside(ctx, c)
     a.why = "aside"
     local acts = {}
     for i, x in ipairs(c.acts) do acts[i] = x end
-    acts[#acts + 1] = exposed(ctx, u, { a })[1]
+    acts[#acts + 1] = withExposure(ctx, u, { a })[1]
     -- `base` is the proposal without the aside: propose keeps that one for a unit whose goal
     -- has not changed, so the next pass asks again who needs its tile
     return { unit = u, acts = acts, base = c }
