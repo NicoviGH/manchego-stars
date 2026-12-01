@@ -26,8 +26,6 @@ is merged. R7's numbers and sizing are on #764 (comments 7263877856 and 72639825
   Replay `d766c` (Ch14 s4007 a2): door on turn 5, **L'Arachel talks Rennac over on turn 5**,
   18 turns, every reward taken, 1 death (Lute, killed by a berserked Tana: #743). One start
   only; the next R set measures it on all of Ch14.
-- **Leftover branch:** `origin/feat/766-release-gate` is the pre-rebase copy of PR #806
-  (force-push was refused). Its work is all in main. Nicolas: delete it when you like.
 - **R7 (main 0931b663, tags `r7a<N>`, R6's 34 starts, 3 tries each): 16 of 34 clean (R6 12).**
   Ch10 4/5, Ch13 5/5, Ch14 2/5, Ch15 3/5, Ch16 2/5, Ch19 0/5, Ch21 0/4. Blue deaths 131 (R6
   119; Ch19 73, Ch21 23).
