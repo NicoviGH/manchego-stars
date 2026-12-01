@@ -6973,8 +6973,8 @@ end
 -- A looter's theft buries its chest's item (#767, R8): ActionSteal's UnitAddItem puts the stolen
 -- item in the thief's first empty slot, after the chest's, and its death drops only its last
 -- (bmmind.c ActionSteal; the drop is GetUnitLastItem, bmunit.c). So the steal costs the chest
--- whatever the stolen item's rank: a Tomahawk is on no steal list (sight.pilfer's `spoils` false) yet the chest is lost
--- (vanilla Ch16, R7 s4005 a2 and s4007 a1, replay l808a a3: the west thief looted (3,12), stole
+-- whatever the stolen item's rank: a Tomahawk is on no steal list (sight.pilfer's `spoils`
+-- false), yet the chest is lost (vanilla Ch16, R7 s4005 a2 and s4007 a1, replay l808a a3: the west thief looted (3,12), stole
 -- from a unit beside it, and its kill gave back the stolen item, the chest read closed). A at
 -- (0,1) is robbed of a non-spoiling item by thief `thief`; X (0x81) holds the (0,9) chest's item
 -- last, Y (0x82) is a thief that looted nothing. Robbed by X, A steps off (0,1) and forfeits
@@ -7001,7 +7001,8 @@ do
                                      { looted = { { x = 0, y = 9, charId = 0x40, item = 0x6C } } })
         return at(a), plan
     end
-    check(robbedBy(0x82), "0,1", "loot: a theft by a thief that looted nothing leaves A where it stands")
+    check(robbedBy(0x82), "0,1",
+          "loot: a theft by a thief that looted nothing leaves A where it stands")
     local moved, plan = robbedBy(0x81)
     check(moved ~= "0,1" and #(plan and plan.forfeited or { 1 }) == 0, true,
           "loot: a looter's theft buries its chest's item, so A steps out of its reach")
