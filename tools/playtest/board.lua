@@ -777,6 +777,11 @@ end
 -- a tile's key in a set or map keyed by tile
 function Board.tileKey(x, y) return x .. "," .. y end
 
+-- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
+-- is admitted by: the next phase's, kept as `capDie` once the lookahead adds a second (ADR
+-- 0470). The planner's admission and reseat and botrun's grading all read it here
+function Board.capDie(pr) return pr.capDie or pr.die end
+
 -- whether `v` is one of `list`'s entries
 function Board.listed(list, v)
     for _, x in ipairs(list) do

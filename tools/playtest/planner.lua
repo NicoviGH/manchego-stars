@@ -1947,12 +1947,13 @@ function M.plan(Bot, board, sight, style, opts)
         return out
     end
     -- -> the assault on `boss` (nil with fewer than two strikers: one is a plan the beam has),
-    -- the bait (nil when the strike counts the boss dead, or no tile offers it)
-    local function assault(boss)
+    -- the bait (nil when the strike counts the boss dead, or no tile offers it, or `without`
+    -- is given). `without` (optional): unit ids left out of the strikers (the reseat, below)
+    local function assault(boss, without)
         local strikers = {}
         for _, c in ipairs(cands) do
             local opts = {}
-            for _, a in ipairs(c.acts) do
+            for _, a in ipairs((without and without[c.unit.id]) and {} or c.acts) do
                 if a.act == "attack" and a.targetId == boss.id and a.f then
                     local kill, dealt = odds({ a.f.dealt }, boss.hp)
                     if dealt > M.DUST then opts[#opts + 1] = { a = a, dealt = dealt, kill = kill } end
@@ -2014,7 +2015,7 @@ function M.plan(Bot, board, sight, style, opts)
         local bait
         local heavy = strikers[1]
         local u = byId[heavy.uid]
-        for _, o in ipairs((not dead and u and Bot.baitAt) and heavy.opts or {}) do
+        for _, o in ipairs((not dead and u and Bot.baitAt and not without) and heavy.opts or {}) do
             local w = Bot.baitAt(ctx, u, boss, o.a.move, o.a.slot)
             if w then
                 w.why = "bait"
@@ -2167,6 +2168,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return st.nearRead
     end
+    local capDieOf = Board.capDie   -- the death a protected unit's admission reads
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
@@ -2177,7 +2179,7 @@ function M.plan(Bot, board, sight, style, opts)
         for _, pr in ipairs(st.protected) do
             if firstCall then pr.first = pr.die end
             local over = M.admits(pr.die, cap) and 0 or pr.die - cap
-            local capDie = pr.capDie or pr.die
+            local capDie = capDieOf(pr)
             local capOver = M.admits(capDie, cap) and 0 or capDie - cap
             capExceed = math.max(capExceed, capOver)
             rank.admitted = rank.admitted and capOver == 0
@@ -2913,7 +2915,7 @@ function M.plan(Bot, board, sight, style, opts)
     for _, boss in ipairs(bosses()) do
         local a, bait = assault(boss)
         baits[#baits + 1] = bait
-        if a then finals[#finals + 1] = { st = a, kind = "assault" } end
+        if a then finals[#finals + 1] = { st = a, kind = "assault", boss = boss } end
     end
     local have = {}
     for _, f in ipairs(finals) do have[planKey(f.st)] = true end
@@ -3191,6 +3193,48 @@ function M.plan(Bot, board, sight, style, opts)
         playable[c] = judgedPlans[#judgedPlans].ok
     end
     for _, f in ipairs(finals) do consider(f.st, f.kind) end
+    -- The reseat (#764 R8 item 3, ADR 0503): an assault over the cap is judged again without
+    -- the striker whose death reads worst over it. The assault seats the heaviest blows first,
+    -- so a fragile hard hitter put it over the cap while lighter strikers within it could kill
+    -- the boss together: vanilla Ch16 s4009 a2 (replay `k764k`), Myrrh (charId 0x1E) read 0.155
+    -- at Orson (0x6D), Ephraim, Gerik and Saleh 0.011, 0.013 and 0, and the army waited beside
+    -- him for 33 turns. One more plan for the rank each time, no ban and no weight (ADR 0396).
+    -- The death is the admission's (capDieOf): the striker's counter and the phase's strikes
+    -- alike. It stops once a plan is under the cap, fewer than two strikers are left, the build
+    -- was judged already, or a rebuild leaves the plan's worst death no lower: a death that is
+    -- not the strikes' (a second boss's phase) is not shed by dropping strikers one by one, and
+    -- each try costs a judged phase. So at most one plan per striker, per refused assault.
+    -- the worst death a judged plan admits, over every protected unit
+    local function worstDie(st)
+        local most = 0
+        for _, pr in ipairs(st.protected) do most = math.max(most, capDieOf(pr)) end
+        return most
+    end
+    for _, f in ipairs(finals) do
+        if f.kind == "assault" then
+            local st, without = f.st, {}
+            while not st.rank.admitted do
+                local seated, worst, most = {}, nil, nil
+                for _, a in ipairs(st.acts) do
+                    if a.act == "attack" and a.targetId == f.boss.id then seated[a.unitId] = true end
+                end
+                for _, pr in ipairs(st.protected) do
+                    local d = capDieOf(pr)
+                    if seated[pr.id] and not M.admits(d, cap) and (not most or d > most) then
+                        worst, most = pr.id, d
+                    end
+                end
+                if not worst then break end
+                without[worst] = true
+                local n = assault(f.boss, without)
+                n = n and fresh(n)
+                if not n then break end
+                consider(n, "assault")
+                if worstDie(n) >= worstDie(st) then break end
+                st = n
+            end
+        end
+    end
     pick()   -- the plan the mend starts from; once more after the mends
     -- A mirror of the best plan (ADR 0492, #764 After R6 item 4): each unit that takes a death
     -- the plan should not have (`takes`: its act, the Seize or a strike on one of `ends`; or its
@@ -3716,7 +3760,7 @@ function M.plan(Bot, board, sight, style, opts)
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
                         -- the cap's reading stays the one before this phase (ADR 0470)
-                        pr.capDie = pr.capDie or pr.die
+                        pr.capDie = capDieOf(pr)
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)
                     end
