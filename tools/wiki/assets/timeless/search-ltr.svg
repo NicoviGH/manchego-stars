@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="20" height="20">
+	<!-- Drawn for Manchego Stars in the vendored icons' style (20px, one
+	     grey path; at .6, not their .33, so it reads on the skin's dark search box): the search
+	     button's magnifier, which the vendored set lacked. -->
+	<path d="M12.2 13.6a6.5 6.5 0 1 1 1.4-1.4l4.7 4.7-1.4 1.4zM8.5 13a4.5 4.5 0 1 0 0-9 4.5 4.5 0 0 0 0 9" opacity=".6"/>
+</svg>

@@ -2155,9 +2155,10 @@ PAGE_CSS = """
 .mw-collapsible-toggle-default .mw-collapsible-text{cursor:pointer}
 section.page[hidden]{display:none!important}
 /* Added by Manchego Stars: the wordmark in the logo slot, gold on the banner, its "Wiki" set
-   larger as the Fire Emblem Wiki's logo sets its own. */
-#p-logo{transform:translate(-50%,58%)!important;white-space:nowrap}
-#p-logo a.ms-logo{display:block;font:italic 700 clamp(30px,5.4vw,76px)/1.1 'MS Logo',serif;
+   larger as the Fire Emblem Wiki's logo sets its own. The header bar keeps that wiki's own
+   name at its left, a link out to it, and the search box. */
+#p-logo{transform:translate(-50%,64%)!important;white-space:nowrap}
+#p-logo a.ms-logo{display:block;font:italic 700 clamp(28px,4.6vw,66px)/1.1 'MS Logo',serif;
   text-decoration:none;letter-spacing:.02em;
   background:linear-gradient(#fff6c8 0%,#f2cf63 38%,#c9922a 62%,#7a4e12 100%);
   -webkit-background-clip:text;background-clip:text;color:transparent;
@@ -2213,6 +2214,21 @@ JS = """
   var menu=e.target.closest&&e.target.closest('.dropdown-active');
   if(!menu||e.target.closest('a'))closeMenus();
  });
+ // The header's search box (Added by Manchego Stars): the wiki searches its server; this one
+ // page searches itself. Every page's title is offered as a suggestion; Go opens the page of
+ // that id (ch04) or title, else the first whose title holds the words, else the first whose
+ // own text does: the navbox at every page's foot names every page, so it is left out.
+ function searchHit(items,q){q=q.trim().toLowerCase();if(!q)return null;function first(f){return items.filter(f)[0];}return first(function(i){return i.id.toLowerCase()===q||i.title.toLowerCase()===q;})||first(function(i){return i.title.toLowerCase().indexOf(q)>=0;})||first(function(i){return i.text.toLowerCase().indexOf(q)>=0;})||null;}
+ var list=document.getElementById('ms-titles');
+ pages.forEach(function(p){var o=document.createElement('option');o.value=p.getAttribute('data-title');list.appendChild(o);});
+ document.getElementById('searchform').addEventListener('submit',function(e){
+  e.preventDefault();var box=document.getElementById('searchInput');if(!box.value.trim())return;
+  var hit=searchHit(pages.map(function(p){var t=p.textContent,n=p.querySelector('table.navbox');
+   if(n)t=t.split(n.textContent).join('');return {id:p.id,title:p.getAttribute('data-title'),text:t,page:p};}),box.value);
+  if(hit){box.value='';box.blur();location.hash='#'+hit.id;}
+  else{box.setCustomValidity('No page mentions that');box.reportValidity();
+   box.addEventListener('input',function(){box.setCustomValidity('');},{once:true});}
+ });
  window.addEventListener('hashchange',show);show();
  window.addEventListener('load',function(){setTimeout(show,0);});  // after the browser's own anchor jump
  document.addEventListener('click',function(e){
@@ -2258,8 +2274,17 @@ def chrome(pages_html, chs):
     return (
         '<div id="mw-wrapper">'
         '<div id="mw-header-container" class="ts-container"><div id="mw-header" class="ts-inner">'
-        '<div id="p-logo-text" class="mw-portlet" role="banner"><a id="p-banner" class="mw-wiki-'
-        'title long" href="#home">Manchego Stars Wiki</a></div><div class="visualClear"></div></div>'
+        '<div id="p-logo-text" class="mw-portlet"><a id="p-banner" class="mw-wiki-title long" '
+        'href="https://fireemblemwiki.org/" target="_blank" rel="noopener" title="The Fire Emblem '
+        'Wiki, whose layout this is">Fire Emblem Wiki</a></div>'
+        '<div class="mw-portlet" id="p-search"><h3 lang="en" dir="ltr"><label for="searchInput">'
+        'Search</label></h3><form id="searchform"><div id="simpleSearch"><div id="searchInput-'
+        'container"><input type="search" name="search" placeholder="Search Manchego Stars Wiki" '
+        'aria-label="Search Manchego Stars Wiki" autocomplete="off" list="ms-titles" '
+        'id="searchInput" /></div><input type="submit" value="Go" title="Go to a page with this '
+        'name, or the first that mentions it" id="searchButton" class="searchButton" /></div>'
+        '<datalist id="ms-titles"></datalist></form></div>'
+        '<div class="visualClear"></div></div>'
         + bar.replace('<div class="color-bar">', '<div id="mw-header-hack" class="color-bar">', 1)
         + '<div id="mw-header-nav-hack">' + bar + '</div></div>'
         '<div id="menus-cover"></div>'
