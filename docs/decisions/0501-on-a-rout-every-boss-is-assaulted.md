@@ -21,11 +21,15 @@ ended it, so no assault was built (0 assault plans in replay `k764a`). Each turn
 all-wait beams and one advance-builder strike, always over the cap, and the try stalled.
 
 **Decided.** The assault takes its boss as an argument, and one is built for each of these:
-the Defeat Boss boss and the seize tile's holder (as before), a Rout's last red (as before),
-and on a Rout every red the game marks a boss (`isBoss`, CA_BOSS). Every red is the Rout's
+the Defeat Boss boss and the seize tile's holder, a Rout's last red, and on a Rout every red
+the game marks a boss (`isBoss`, CA_BOSS). The first two were one boss before, the last match;
+now every match is assaulted, so a Defeat Boss goal whose boss has no row, which any CA_BOSS's
+death ends (`M.isWinBoss`), gets one per CA_BOSS. No such chapter was replayed for this record. Every red is the Rout's
 win, and the bosses are the ones the AI keeps on their tile, so they never come to the army.
 Each assault's bait (ADR 0425) is offered with it. They are more plans for the rank (ADR 0396).
-The bosses are few, so the cost stays at most one judged phase each.
+Each assault and each bait is one more judged plan. On the first board of every vanilla
+chapter in the recorded traces (0-22, 27), at most two reds are CA_BOSS (Ch15 and Ch20), so a
+turn judges at most two assaults and two baits.
 
 **Tried and dropped.** A second assault that seats only the strikes whose own counter reads
 within the cap. Replays `k764a` (Ch15 s4005) and `k764b` (Ch21 s4009) were unchanged by it. On

@@ -1919,6 +1919,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- AI keeps on their tile) are each an assault's boss before they are the last: vanilla
     -- Ch15 (a Rout, `DefeatAll`) ended on Valter and Caellach on forts, and with two left
     -- neither ended the chapter, so no assault was built and the army stood beside them.
+    -- Every match is a boss, where the last listed was before: a Defeat Boss goal whose boss has
+    -- no row ends on any CA_BOSS (M.isWinBoss), so each is the win. Sorted by id so the finals'
+    -- order, and a tie between two assaults, is the same every run.
     -- -> the bosses to assault, by id
     local function bosses()
         local out, throne, ends = {}, M.throne(sight.objective, ctx.enemies), endsIn(start)
