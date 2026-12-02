@@ -13,15 +13,23 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-01; main is 3222fa12 + HANDOFF commits)
+## Next session starts here (2026-12-01; main is 524d7bb6 + HANDOFF commits)
 
-**PR #807 merged (3222fa12, no ADR, refactor):** claims and prep shopping moved from `bot.lua`
-to `prep.lua` (bot.lua's 200-local ceiling: 1 -> 24 slots free); four tile-key copies folded
-into `Board.tileKey`. No behaviour change; no dead code found.
+**Do next: R8 order item 3** (below): an army idle beside its objective with no plan under the
+cap that strikes. Items 1 and 2 are merged.
 
-**Do next: R8 order item 2** (below): a release's striker that is sent but never arrives. Item 1
-is merged. R7's numbers and sizing are on #764 (comments 7263877856 and 7263982596).
-
+- **Merged: PR #808 (524d7bb6, ADR 0500; #764 comment 7328753175), R8 item 2.** The item was
+  not one cause. Ch16's looted (3,12) chest was lost in 3 of 4 tries because the thief stole
+  after looting: the game appends the stolen item, and the thief drops only its last, so the
+  kill gives back the theft, not the chest's Tomahawk. The planner now counts a looter's theft
+  as spoiling. Replay `l808b` (Ch16 s4005, vs main's `l808a`): the chest was won back in both
+  tries that looted; not clean (two over-cap deaths, item 3). **Left:** a thief that outruns
+  its striker (1 of 4: the loot release sits on its current tile). **Ch19's west chests are
+  item 3's:** the thief arrives fogged (ADR 0386 keeps it out of memory), the chest jobs drop
+  once route loss climbs, and 79% of loot turns had no admitted plan.
+- **PR #807 merged (3222fa12, no ADR, refactor):** claims and prep shopping moved from `bot.lua`
+  to `prep.lua` (bot.lua's 200-local ceiling: 1 -> 24 slots free); four tile-key copies folded
+  into `Board.tileKey`. No behaviour change.
 - **Merged today: PR #806 (cb4019c7, ADR 0499; #766 comment 7326943215), R8 item 1, Ch14's
   door gate.** A release reads the door's walk to its front with holders not counted as walls
   (R7: the door's room held them, the release listed no strikers or talkers, and the door
@@ -39,8 +47,7 @@ is merged. R7's numbers and sizing are on #764 (comments 7263877856 and 72639825
   reproduced on main (comment 7261362052).
 - **The R8 order (my proposal from the sizing; Nicolas took item 1 as proposed, 2026-12-01):**
   1. ~~Ch14's gate~~: merged, PR #806.
-  2. A release's striker that is sent but never arrives: Ch16 loot (4 of 8 lootings had no
-     striker staged; the thief runs) and Ch19's west chests (0 of 12 won back).
+  2. ~~A release's striker that never arrives~~: merged, PR #808 (above).
   3. An army idle beside its objective with no plan under the cap that strikes: Ch15 (5
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
