@@ -1413,7 +1413,12 @@ WIKI_ARTICLE = {'Garcia': 'Garcia (The Sacred Stones)'}
 
 def jpeg_uri(img, longest=640):
     """Artwork as a JPEG data URI, scaled so its longest side is `longest`: the HD sources
-    are megabytes each and the published page has a size cap."""
+    are megabytes each and the published page has a size cap. A JPEG already within `longest`
+    (the wiki's own assets, stored at their final size) is embedded as stored, so it is
+    compressed once, not again here."""
+    if img.format == 'JPEG' and max(img.size) <= longest and getattr(img, 'filename', None):
+        with open(img.filename, 'rb') as f:
+            return 'data:image/jpeg;base64,' + base64.b64encode(f.read()).decode(), img.size
     img = img.convert('RGB')
     img.thumbnail((longest, longest))
     buf = io.BytesIO()
@@ -2032,12 +2037,14 @@ def home_page(chs, units, navbox_html=''):
     built = [c for c in chs if c.get('status') != 'planned']
     pcs = [k for k, u in units.items() if u['_kind'] == 'pcs']
     recruits = [r for c in chs for r in recruits_of(c) if r not in pcs]
-    box = mk.infobox(title, '', [
+    from PIL import Image
+    box = mk.infobox(title, '<img alt="Box art" src="%s" width="200" />'
+                     % jpeg_uri(Image.open(BOX_ART), longest=440)[0], [
         ('Base game', '<i>%s</i>' % mk.fe(BASE_GAME)),
         ('Campaign', '<i>Rime of the Frostmaiden</i> (<i>Dungeons &amp; Dragons</i> 5th edition)'),
         ('Platform(s)', mk.fe('Game Boy Advance')),
         ('Built from', '<code>fireemblem8u</code> (the FE8 decompilation)'),
-    ])
+    ], caption='Box art.')
     lead = ('<p><i><b>%s</b></i> is a <i>%s</i> ROM hack for the %s, built from the game\'s '
             'decompilation. It turns a finished <i>Rime of the Frostmaiden</i> campaign into a '
             'tactics game: the %d player characters become units, and the campaign\'s story '
@@ -2130,19 +2137,32 @@ def inline_urls(text):
 
 
 # Added by Manchego Stars, not the wiki's: one file holds every page, so the router shows one at a
-# time; and the site's banner slot (#p-logo, over the 15.25rem the content leaves it) shows our
-# title screen where the Fire Emblem Wiki shows its logo, embedded since the viewer loads nothing
-# remote.
-TITLE_SCREEN = os.path.join(TOOLS, 'wiki', 'assets', 'title-screen.png')
+# time. The Fire Emblem Wiki paints its header art across the page's top (site.css's body
+# background, which inline_urls drops as remote); our banner takes that place at the window's full
+# width, fading into the wiki's own background gradient. The logo slot (#p-logo, over the
+# 15.25rem the content leaves above it) holds the Manchego Stars wordmark: the wiki's logo is
+# custom lettering, so the wordmark is set in Cinzel Decorative (SIL OFL, fonts/OFL.txt), slanted
+# and gold. The box art heads the home page's infobox, where the wiki's game page shows its box
+# art. All are embedded since the viewer loads nothing remote; the two JPEGs are stored at the
+# size they are shown (the banner 2560px wide, so a wide screen does not blur it).
+BANNER = os.path.join(TOOLS, 'wiki', 'assets', 'banner.jpg')
+BOX_ART = os.path.join(TOOLS, 'wiki', 'assets', 'box-art.jpg')
+LOGO_FONT = os.path.join(TOOLS, 'wiki', 'assets', 'fonts', 'CinzelDecorative-Bold.ttf')
 PAGE_CSS = """
 /* jquery.makeCollapsible.styles (MediaWiki core; not in the vendored skin) */
 .mw-collapsible-toggle-default::before{content:'['}
 .mw-collapsible-toggle-default::after{content:']'}
 .mw-collapsible-toggle-default .mw-collapsible-text{cursor:pointer}
 section.page[hidden]{display:none!important}
-.mw-wiki-logo.fallback{width:288px!important;height:192px;background-size:contain;
-  image-rendering:pixelated;border-radius:6px}
-#p-logo{transform:translate(-50%,26%)!important}
+/* Added by Manchego Stars: the wordmark in the logo slot, gold on the banner, its "Wiki" set
+   larger as the Fire Emblem Wiki's logo sets its own. */
+#p-logo{transform:translate(-50%,58%)!important;white-space:nowrap}
+#p-logo a.ms-logo{display:block;font:italic 700 clamp(30px,5.4vw,76px)/1.1 'MS Logo',serif;
+  text-decoration:none;letter-spacing:.02em;
+  background:linear-gradient(#fff6c8 0%,#f2cf63 38%,#c9922a 62%,#7a4e12 100%);
+  -webkit-background-clip:text;background-clip:text;color:transparent;
+  filter:drop-shadow(0 0 1px #2a1600) drop-shadow(0 0 1px #2a1600) drop-shadow(2px 4px 3px rgba(0,0,0,.75))}
+#p-logo a.ms-logo span{font-size:1.32em}
 /* Added by Manchego Stars: Page tools on a phone. The skin hides that sidebar's heading there
    (Timeless reaches page actions through a header menu we do not ship), so it opens from the
    header's right with Timeless's own page icon, where its own user menu sits (right:1.2em
@@ -2256,8 +2276,8 @@ def chrome(pages_html, chs):
         'catlinks" class="mw-normal-catlinks">Categories: <ul><li id="ms-cat"></li></ul></div></div>'
         '</div></div>'
         '<div id="mw-site-navigation"><div id="p-logo" class="mw-portlet" role="banner"><a class='
-        '"mw-wiki-logo fallback" href="#home" title="Visit the main page"></a></div>'
-        '<div id="site-navigation" class="sidebar-chunk"><h2><span>'
+        '"ms-logo" href="#home" title="Visit the main page">Manchego Stars <span>Wiki</span></a>'
+        '</div><div id="site-navigation" class="sidebar-chunk"><h2><span>'
         'Navigation</span></h2><div class="sidebar-inner">'
         + portlet % ('p-navigation', 'Navigation', '', nav)
         + portlet % ('p-chapters', 'Chapters', '', chap_nav) + '</div></div></div>'
@@ -2345,7 +2365,18 @@ def build():
     if wsite_.missing_files:
         print('wiki: %d file(s) no template could find: %s' % (
             len(wsite_.missing_files), ', '.join(sorted(wsite_.missing_files)[:12])))
-    banner = '.mw-wiki-logo{background-image:url(%s)!important}' % png_uri(TITLE_SCREEN)
+    # The banner is a layer behind the page, as wide as the page (not 100vw, which counts the
+    # scrollbar) at its own aspect, its foot masked away into the gradient beneath it.
+    from PIL import Image
+    uri, (w, h) = jpeg_uri(Image.open(BANNER), longest=2560)
+    with open(LOGO_FONT, 'rb') as f:
+        font = base64.b64encode(f.read()).decode()
+    banner = ("@font-face{font-family:'MS Logo';src:url(data:font/ttf;base64,%s)}" % font
+              + 'body{background-image:var(--background-gradient)!important}'
+              'body::before{content:"";position:absolute;top:45px;left:0;right:0;z-index:-1;'
+              'aspect-ratio:%d/%d;background:url(%s) center/100%% 100%% no-repeat;'
+              '-webkit-mask-image:linear-gradient(#000 55%%,transparent);'
+              'mask-image:linear-gradient(#000 55%%,transparent)}' % (w, h, uri))
     # The doctype and viewport are the wiki's own <head>: without the viewport a phone lays the
     # page out at desktop width and the skin's phone rules (max-width:850px) never fire (#493).
     doc = ('<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,'

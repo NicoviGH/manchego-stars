@@ -55,6 +55,22 @@ class TestGenWiki(unittest.TestCase):
         for c in self.chapters:
             self.assertTrue(c.get('act'), c['_slug'])
 
+    def test_the_box_art_banner_and_wordmark_are_embedded(self):
+        # The home infobox shows the box art, captioned, as the wiki's game page does; the logo
+        # slot holds the gold wordmark in its embedded font; the banner sits behind the page,
+        # embedded as stored (one JPEG pass).
+        import base64
+        home = section(self.page, 'home')
+        self.assertRegex(home, r'(?s)<table class="infobox">.*?<img alt="Box art" '
+                               r'src="data:image/jpeg;base64,.*?Box art\.</span>')
+        self.assertIn('<a class="ms-logo" href="#home" title="Visit the main page">Manchego '
+                      'Stars <span>Wiki</span></a>', self.page)
+        self.assertIn("@font-face{font-family:'MS Logo';src:url(data:font/ttf;base64,", self.page)
+        with open(gen_wiki.BANNER, 'rb') as f:
+            stored = base64.b64encode(f.read()).decode()
+        self.assertIn('body::before{', self.page)
+        self.assertIn('url(data:image/jpeg;base64,%s)' % stored, self.page)
+
     def test_every_page_ends_on_the_game_navbox(self):
         # Template:Nav8's shape, at the foot of every page (#493).
         pages = re.findall(r'<section class="page".*?</section>', self.page, re.S)
