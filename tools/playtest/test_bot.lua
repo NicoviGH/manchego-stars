@@ -9220,6 +9220,58 @@ do
     end
 end
 
+-- test_planner_reseats_an_assault_without_its_deadly_striker (#764 R8 item 3, vanilla Ch16
+-- s4009 a2): the assault seats the heaviest blows first. F's 12 is the heaviest, and E's counter
+-- kills F; A's 10 then finishes E (20 HP). That plan is over the cap, and no other assault was
+-- built, so the army waited beside Orson (charId 0x6D) for 33 turns while Ephraim, Gerik and
+-- Saleh each struck him within the cap. The assault is judged again without the striker whose
+-- death puts it over: A and C (10 each) kill E with no death, and that plan is played.
+do
+    local F = blue(0x01, 0, 3, 0)
+    local A = blue(0x02, 1, 5, 2)
+    local C = blue(0x03, 2, 7, 0)
+    local E = red(0x81, 5, 0, { minRange = 1, hp = 20, isBoss = true })
+    local o = {
+        objective = { kind = "boss" },
+        reach = { [0x01] = tiles({ 3, 0 }, { 4, 0 }), [0x02] = tiles({ 5, 2 }, { 5, 1 }),
+                  [0x03] = tiles({ 7, 0 }, { 6, 0 }) },
+        fc = { [0x01] = { [0x81] = { ["4,0"] = fc { hit = 100, dmg = 12, hits = 1, counters = true,
+                                                    counterHit = 100, counterDmg = 99, counterHits = 1 } } },
+               [0x02] = { [0x81] = { ["5,1"] = fc { hit = 100, dmg = 10, hits = 1 } } },
+               [0x03] = { [0x81] = { ["6,0"] = fc { hit = 100, dmg = 10, hits = 1 } } } },
+        -- E alive strikes a unit beside it dead, so a lone strike that leaves E standing reads
+        -- a death: only the strikers together are a plan under the cap (Orson's own phase)
+        enemyPhase = function(plan)
+            if (plan.gone or {})[0x81] then return {} end
+            for _, b in ipairs(plan.blues) do
+                if Board.distance(b.x, b.y, 5, 0) == 1 then
+                    return { { enemy = 0x81, target = b.unit.id, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0 } }
+                end
+            end
+            return {}
+        end,
+    }
+    local _, plan = Planner.plan(B, boardOf(F, A, C, E), sightOf(o), style("careful"), { idle = true })
+    -- the assaults judged: their strikers, and whether each is under the cap. On the 3-unit
+    -- board the beam finds A and C too; on vanilla's 11 it kept only waits, so the test reads
+    -- the assaults themselves
+    local seen = {}
+    for _, c in ipairs(plan and plan.considered or {}) do
+        if c.kind == "assault" then
+            local s = {}
+            for _, k in ipairs(c.acts) do
+                if k:find(">attack@") then s[#s + 1] = k:match("^(%d+)>") end
+            end
+            table.sort(s)
+            seen[#seen + 1] = table.concat(s, "+") .. (c.rank.admitted and " admitted" or " over")
+        end
+    end
+    table.sort(seen)   -- `considered` is best first
+    check(table.concat(seen, ", "), "1+2 over, 2+3 admitted",
+          "assault: judged again without the striker whose death is over the cap")
+end
+
 -- test_planner_plays_an_uncertain_kill_both_ways: L can attack E from (1,0), killing it 40%
 -- of the time. Standing, E holds J off; dead, it frees J to strike L there for sure, and L's
 -- death ends the game. The average keeps E standing (kill < 0.5), so only the branch where the
