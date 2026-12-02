@@ -762,7 +762,7 @@ end
 function M.deathRead(plan, id)
     for _, pr in ipairs(plan and plan.protected or {}) do
         -- the chance admission read (ADR 0470): before the lookahead's second phase, if any
-        if pr.id == id then return M.givenCounter(pr.capDie or pr.die, pr.counter) end
+        if pr.id == id then return M.givenCounter(Board.capDie(pr), pr.counter) end
     end
     local p = M.predictOf(plan, id)
     return p and p.die

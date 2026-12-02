@@ -2168,9 +2168,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return st.nearRead
     end
-    -- the death a protected unit's admission reads: the next phase's, kept as `capDie` once the
-    -- lookahead adds a second (ADR 0470). The admission and the reseat (below) read it here
-    local function capDieOf(pr) return pr.capDie or pr.die end
+    local capDieOf = Board.capDie   -- the death a protected unit's admission reads
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
@@ -3762,7 +3760,7 @@ function M.plan(Bot, board, sight, style, opts)
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
                         -- the cap's reading stays the one before this phase (ADR 0470)
-                        pr.capDie = pr.capDie or pr.die
+                        pr.capDie = capDieOf(pr)
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)
                     end
