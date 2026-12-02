@@ -2168,6 +2168,9 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return st.nearRead
     end
+    -- the death a protected unit's admission reads: the next phase's, kept as `capDie` once the
+    -- lookahead adds a second (ADR 0470). The admission and the reseat (below) read it here
+    local function capDieOf(pr) return pr.capDie or pr.die end
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
@@ -2178,7 +2181,7 @@ function M.plan(Bot, board, sight, style, opts)
         for _, pr in ipairs(st.protected) do
             if firstCall then pr.first = pr.die end
             local over = M.admits(pr.die, cap) and 0 or pr.die - cap
-            local capDie = pr.capDie or pr.die
+            local capDie = capDieOf(pr)
             local capOver = M.admits(capDie, cap) and 0 or capDie - cap
             capExceed = math.max(capExceed, capOver)
             rank.admitted = rank.admitted and capOver == 0
@@ -3192,14 +3195,23 @@ function M.plan(Bot, board, sight, style, opts)
         playable[c] = judgedPlans[#judgedPlans].ok
     end
     for _, f in ipairs(finals) do consider(f.st, f.kind) end
-    -- The reseat (#764 R8 item 3): an assault over the cap is judged again without the striker
-    -- whose death reads worst over it, until one is under the cap or fewer than two strikers
-    -- are left. The assault seats the heaviest blows first, so a fragile hard hitter put it over
-    -- the cap while lighter strikers within it could kill the boss together: vanilla Ch16 s4009
-    -- a2 (replay `k764k`), Myrrh (charId 0x1E) read 0.155 at Orson (0x6D), Ephraim, Gerik and
-    -- Saleh 0.011, 0.013 and 0, and the army waited beside him for 33 turns. One more plan for
-    -- the rank each time, no ban and no weight (ADR 0396). Its death is read off the judged
-    -- phase, its counter and the boss's own strike alike (the admission's reading, capDie).
+    -- The reseat (#764 R8 item 3, ADR 0503): an assault over the cap is judged again without
+    -- the striker whose death reads worst over it. The assault seats the heaviest blows first,
+    -- so a fragile hard hitter put it over the cap while lighter strikers within it could kill
+    -- the boss together: vanilla Ch16 s4009 a2 (replay `k764k`), Myrrh (charId 0x1E) read 0.155
+    -- at Orson (0x6D), Ephraim, Gerik and Saleh 0.011, 0.013 and 0, and the army waited beside
+    -- him for 33 turns. One more plan for the rank each time, no ban and no weight (ADR 0396).
+    -- The death is the admission's (capDieOf): the striker's counter and the phase's strikes
+    -- alike. It stops once a plan is under the cap, fewer than two strikers are left, the build
+    -- was judged already, or a rebuild leaves the plan's worst death no lower: a death that is
+    -- not the strikes' (a second boss's phase) is not shed by dropping strikers one by one, and
+    -- each try costs a judged phase. So at most one plan per striker, per refused assault.
+    -- the worst death a judged plan admits, over every protected unit
+    local function worstDie(st)
+        local most = 0
+        for _, pr in ipairs(st.protected) do most = math.max(most, capDieOf(pr)) end
+        return most
+    end
     for _, f in ipairs(finals) do
         if f.kind == "assault" then
             local st, without = f.st, {}
@@ -3209,7 +3221,7 @@ function M.plan(Bot, board, sight, style, opts)
                     if a.act == "attack" and a.targetId == f.boss.id then seated[a.unitId] = true end
                 end
                 for _, pr in ipairs(st.protected) do
-                    local d = pr.capDie or pr.die
+                    local d = capDieOf(pr)
                     if seated[pr.id] and not M.admits(d, cap) and (not most or d > most) then
                         worst, most = pr.id, d
                     end
@@ -3220,6 +3232,7 @@ function M.plan(Bot, board, sight, style, opts)
                 n = n and fresh(n)
                 if not n then break end
                 consider(n, "assault")
+                if worstDie(n) >= worstDie(st) then break end
                 st = n
             end
         end
