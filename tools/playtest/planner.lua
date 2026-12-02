@@ -1915,15 +1915,27 @@ function M.plan(Bot, board, sight, style, opts)
     -- meets the counter and the next turn finishes it (the lookahead's win, M.secondRead). It is
     -- one more plan for the rank: no ban and no weight beyond its outcomes (ADR 0396). The boss
     -- is the enemy whose death ends the chapter (M.endsIn), or the throne's holder.
-    -- -> the assault (nil with fewer than two strikers: one is a plan the beam has), the bait
-    -- (nil when the strike counts the boss dead, or no tile offers it)
-    local function assault()
-        local boss
-        local throne, ends = M.throne(sight.objective, ctx.enemies), endsIn(start)
+    -- On a Rout every red is the win's, so the reds the game marks a boss (CA_BOSS, which the
+    -- AI keeps on their tile) are each an assault's boss before they are the last: vanilla
+    -- Ch15 (a Rout, `DefeatAll`) ended on Valter and Caellach on forts, and with two left
+    -- neither ended the chapter, so no assault was built and the army stood beside them.
+    -- Every match is a boss, where the last listed was before: a Defeat Boss goal whose boss has
+    -- no row ends on any CA_BOSS (M.isWinBoss), so each is the win. Sorted by id so the finals'
+    -- order, and a tie between two assaults, is the same every run.
+    -- -> the bosses to assault, by id
+    local function bosses()
+        local out, throne, ends = {}, M.throne(sight.objective, ctx.enemies), endsIn(start)
         for _, e in ipairs(ctx.enemies) do
-            if ends(e.id) or e.id == throne then boss = e end
+            if ends(e.id) or e.id == throne or (objective == "rout" and e.isBoss) then
+                out[#out + 1] = e
+            end
         end
-        if not boss then return nil end
+        table.sort(out, function(x, y) return x.id < y.id end)
+        return out
+    end
+    -- -> the assault on `boss` (nil with fewer than two strikers: one is a plan the beam has),
+    -- the bait (nil when the strike counts the boss dead, or no tile offers it)
+    local function assault(boss)
         local strikers = {}
         for _, c in ipairs(cands) do
             local opts = {}
@@ -2884,8 +2896,12 @@ function M.plan(Bot, board, sight, style, opts)
     local stalled = opts and opts.stalled
     local finals = {}
     for i = 1, math.min(M.FINAL, #beam) do finals[#finals + 1] = { st = beam[i], kind = "beam" } end
-    local a, bait = assault()
-    if a then finals[#finals + 1] = { st = a, kind = "assault" } end
+    local baits = {}
+    for _, boss in ipairs(bosses()) do
+        local a, bait = assault(boss)
+        baits[#baits + 1] = bait
+        if a then finals[#finals + 1] = { st = a, kind = "assault" } end
+    end
     local have = {}
     for _, f in ipairs(finals) do have[planKey(f.st)] = true end
     -- `st` completed (every unit it leaves holding) and marked had, or nil when a plan with the
@@ -2903,7 +2919,7 @@ function M.plan(Bot, board, sight, style, opts)
         st = fresh(st)
         if st then finals[#finals + 1] = { st = st, kind = kind } end
     end
-    if bait then offer(bait, "bait") end
+    for _, bait in ipairs(baits) do offer(bait, "bait") end
     local adv = advance(have)
     if adv then finals[#finals + 1] = { st = adv, kind = "advance" } end
     -- the rest of the plan in hand (opts.rest, botrun's on a replan): its acts as this board
