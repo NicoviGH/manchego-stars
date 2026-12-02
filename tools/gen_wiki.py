@@ -2216,15 +2216,15 @@ JS = """
  });
  // The header's search box (Added by Manchego Stars): the wiki searches its server; this one
  // page searches itself. Every page's title is offered as a suggestion; Go opens the page of
- // that title, else the first whose title holds the words, else the first whose text does.
+ // that id (ch04) or title, else the first whose title holds the words, else the first whose
+ // own text does: the navbox at every page's foot names every page, so it is left out.
+ function searchHit(items,q){q=q.trim().toLowerCase();if(!q)return null;function first(f){return items.filter(f)[0];}return first(function(i){return i.id.toLowerCase()===q||i.title.toLowerCase()===q;})||first(function(i){return i.title.toLowerCase().indexOf(q)>=0;})||first(function(i){return i.text.toLowerCase().indexOf(q)>=0;})||null;}
  var list=document.getElementById('ms-titles');
  pages.forEach(function(p){var o=document.createElement('option');o.value=p.getAttribute('data-title');list.appendChild(o);});
  document.getElementById('searchform').addEventListener('submit',function(e){
-  e.preventDefault();var box=document.getElementById('searchInput'),q=box.value.trim().toLowerCase();
-  if(!q)return;function title(p){return p.getAttribute('data-title').toLowerCase();}
-  var hit=pages.filter(function(p){return title(p)===q;})[0]
-   ||pages.filter(function(p){return title(p).indexOf(q)>=0;})[0]
-   ||pages.filter(function(p){return p.textContent.toLowerCase().indexOf(q)>=0;})[0];
+  e.preventDefault();var box=document.getElementById('searchInput');if(!box.value.trim())return;
+  var hit=searchHit(pages.map(function(p){var t=p.textContent,n=p.querySelector('table.navbox');
+   if(n)t=t.split(n.textContent).join('');return {id:p.id,title:p.getAttribute('data-title'),text:t,page:p};}),box.value);
   if(hit){box.value='';box.blur();location.hash='#'+hit.id;}
   else{box.setCustomValidity('No page mentions that');box.reportValidity();
    box.addEventListener('input',function(){box.setCustomValidity('');},{once:true});}

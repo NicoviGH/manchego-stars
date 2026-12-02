@@ -73,6 +73,8 @@ class TestGenWiki(unittest.TestCase):
                                     r'type="search"[^>]*id="searchInput" />')
         self.assertIn("document.getElementById('searchform').addEventListener('submit'",
                       self.page)
+        # Every page ends on the navbox, which names every page: search reads a page without it.
+        self.assertIn("n=p.querySelector('table.navbox')", self.page)
         # The search button's magnifier is a vendored-style icon, inlined like the others.
         self.assertRegex(self.page, r'#searchButton,#mw-searchButton\{[^}]*background-image:'
                                     r'url\(data:image/svg\+xml;base64,')
@@ -124,6 +126,38 @@ class TestGenWiki(unittest.TestCase):
         self.assertEqual(gen_wiki.our_item('iron-blade')[1], 'ITEM_BLADE_IRON')
         # FE8 keeps one name per item id: a campaign rename is what the ROM shows
         self.assertEqual(gen_wiki.rom_item_name('ITEM_VULNERARY'), 'Goodberry')
+
+
+@unittest.skipUnless(__import__('shutil').which('node'), 'node runs the page script')
+class TestSearch(unittest.TestCase):
+    """The header search's ranking, run as the page runs it: an id or title, then a title that
+    holds the words, then a page's own text (its navbox already left out by the caller)."""
+
+    def hit(self, q):
+        import json
+        import subprocess
+        fn = re.search(r'^ (function searchHit\(items,q\)\{.*\})$', gen_wiki.JS, re.M).group(1)
+        items = [{'id': 'home', 'title': 'Manchego Stars', 'text': 'Auril and the moose'},
+                 {'id': 'ch04', 'title': 'The White Moose', 'text': 'A moose hunt'},
+                 {'id': 'unit-hlin', 'title': 'Hlin Trollbane', 'text': 'Auril\'s rime'}]
+        out = subprocess.run(['node', '-e', '%s;var h=searchHit(%s,%s);console.log(h?h.id:"")'
+                              % (fn, json.dumps(items), json.dumps(q))],
+                             capture_output=True, text=True, check=True).stdout.strip()
+        return out or None
+
+    def test_an_id_or_title_opens_its_page(self):
+        self.assertEqual(self.hit('ch04'), 'ch04')
+        self.assertEqual(self.hit('  the white moose '), 'ch04')
+
+    def test_a_title_holding_the_words_outranks_text(self):
+        self.assertEqual(self.hit('moose'), 'ch04')     # home's text mentions it first
+        self.assertEqual(self.hit('trollbane'), 'unit-hlin')
+
+    def test_else_the_first_page_whose_text_mentions_it(self):
+        self.assertEqual(self.hit('auril'), 'home')
+        self.assertEqual(self.hit('rime'), 'unit-hlin')
+        self.assertIsNone(self.hit('frost giant'))
+        self.assertIsNone(self.hit('   '))
 
 
 class TestEnemySlots(unittest.TestCase):
