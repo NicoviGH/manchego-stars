@@ -965,6 +965,11 @@ end
 -- 0), which lands and costs nothing (vanilla Ch19, campaign 4006, #684). `worn` = { actor,
 -- target }: the uses the game took (M.worn). This reading of the hit array must count the
 -- same, else it is wrong and fails loudly. Pure.
+-- Whether a landed hit takes the target's HP: the actor's own blow, or the target's Devil Axe
+-- striking its own wielder (a devil blow of the actor's strikes the actor). wornBy's and cutOf's
+-- one rule.
+local function hurtsTarget(h) return (h.by == "actor") ~= (h.devil == true) end
+
 function M.wornBy(hits, sides, worn)
     local out, spent, lost = { actor = {}, target = {} }, { actor = 0, target = 0 }, 0
     for _, h in ipairs(hits) do
@@ -974,12 +979,34 @@ function M.wornBy(hits, sides, worn)
             out[h.by][lost] = (out[h.by][lost] or 0) + 1
             spent[h.by] = spent[h.by] + 1
         end
-        if not h.miss and (h.by == "actor") ~= (h.devil == true) then lost = lost + h.dmg end
+        if not h.miss and hurtsTarget(h) then lost = lost + h.dmg end
     end
     for _, by in ipairs({ "actor", "target" }) do
         if spent[by] ~= worn[by] then
             error(string.format("sight: the hit array reads %d uses spent by the %s, the game "
                 .. "took %d (weaponBefore less weapon)", spent[by], by, worn[by]))
+        end
+    end
+    return out
+end
+
+-- One played way's counter by where our blows had brought the target (#764 R8 item 3): for each
+-- blow that takes the target's HP, { dealt = the HP it had lost once that blow landed, back =
+-- the HP our unit had lost before it }, in order. Read off the way's hits (Board.hits) by
+-- hurtsTarget, wornBy's rule. At a target with less
+-- HP, the first blow whose `dealt` reaches it is the one that kills, and `back` is all the
+-- counter our unit took. A drain heals our unit outside the hit array: `back` counts the hits'
+-- damage alone, never less than the counter took. Pure.
+function M.cutOf(hits)
+    local out, dealt, back = {}, 0, 0
+    for _, h in ipairs(hits) do
+        if not h.miss then
+            if hurtsTarget(h) then
+                dealt = dealt + h.dmg
+                out[#out + 1] = { dealt = dealt, back = back }
+            else
+                back = back + h.dmg
+            end
         end
     end
     return out
@@ -1025,7 +1052,9 @@ end
 -- two distributions { [hp lost] = probability }: the target's (dealt) and the actor's (back),
 -- and the two together (joint: { { p, dealt, back } }, one per pair that can happen, in
 -- dealt-then-back order): whether a counter lands depends on whether our blow killed first,
--- and the planner plays the enemy phase on each pair (T100b). wear = { actor, target,
+-- and the planner plays the enemy phase on each pair (T100b); a pair's `cuts` ({ { p, steps } },
+-- its leaves' M.cutOf, by their order) say what its counter is at less target HP
+-- (M.counterAt). wear = { actor, target,
 -- actorAt, targetAt }: the weapon uses each side is expected to spend, over the same ways (a
 -- leaf's `wear` and `counterWear`, M.worn's; a leaf without them spent none), and the same by
 -- the HP the target had lost when each blow came (a leaf's `wornAt`, M.wornBy's), #644.
@@ -1045,7 +1074,23 @@ function M.exchangeOf(leaves)
         local k = l.dealt .. ":" .. l.back
         pair[k] = pair[k] or { p = 0, dealt = l.dealt, back = l.back }
         pair[k].p = pair[k].p + l.p
+        if l.cut then
+            -- the pair's ways by their blows' order (M.cutOf): two ways with the same totals can
+            -- reach a lower HP after different counters
+            local sig = {}
+            for _, c in ipairs(l.cut) do sig[#sig + 1] = c.dealt .. "/" .. c.back end
+            sig = table.concat(sig, " ")
+            local x = pair[k]
+            x.cuts = x.cuts or {}
+            x.byCut = x.byCut or {}
+            if not x.byCut[sig] then
+                x.byCut[sig] = { p = 0, steps = l.cut }
+                x.cuts[#x.cuts + 1] = x.byCut[sig]
+            end
+            x.byCut[sig].p = x.byCut[sig].p + l.p
+        end
     end
+    for _, x in pairs(pair) do x.byCut = nil end
     local joint = {}
     for _, x in pairs(pair) do joint[#joint + 1] = x end
     table.sort(joint, function(a, b)
@@ -1116,8 +1161,9 @@ end
 -- simulation returns in place of rolling) forced, depth first: pass where it can, then fail. A roll
 -- that cannot go the other way (threshold 0, or 100 and up) is not split. `lost()` -> the HP the
 -- target and the actor lost in the run just made, then the weapon uses the actor and the target
--- spent in it (M.worn) and the same by the target's HP lost (M.wornBy); all optional.
--- -> { { p, dealt, back, wear, counterWear, wornAt } }. Inside a sandbox; the breakpoints are
+-- spent in it (M.worn), the same by the target's HP lost (M.wornBy), and the way's counter by
+-- the target's HP lost (M.cutOf); all optional.
+-- -> { { p, dealt, back, wear, counterWear, wornAt, cut } }. Inside a sandbox; the breakpoints are
 -- set only for these calls (mGBA steps while one is set).
 function M.played(cpu, call, sim, S, lost)
     local path, odds, at = {}, {}, 0
@@ -1139,9 +1185,9 @@ function M.played(cpu, call, sim, S, lost)
             call(sim[1], sim[2])
             local p = 1
             for i = 1, at do p = p * (path[i] and odds[i] or 1 - odds[i]) end
-            local dealt, back, wear, counterWear, wornAt = lost()
+            local dealt, back, wear, counterWear, wornAt, cut = lost()
             leaves[#leaves + 1] = { p = p, dealt = dealt, back = back, wear = wear,
-                                    counterWear = counterWear, wornAt = wornAt }
+                                    counterWear = counterWear, wornAt = wornAt, cut = cut }
             -- the next outcome: the deepest roll forced to pass that can also fail
             split = at
             while split > 0 and not (path[split] and odds[split] < 1) do split = split - 1 end
@@ -1407,6 +1453,48 @@ function M.jointAt(joint, hp)
         end
     end
     return ways
+end
+
+-- The counter our unit takes from an exchange (`joint`, exchangeOf's, played at a
+-- target of `hp`) once the plan's earlier blows on that target (`earlier`, M.damage's dists) have
+-- landed, as { [hp lost] = probability } (#764 R8 item 3, H4): the plan's later striker on a
+-- boss others wore down was charged the counter of the boss at full HP, so a fragile striker
+-- seated after a heavy blow read a sure death. A pair that deals less than the HP left is the
+-- same battle. One that deals it or more kills the target with the first blow that reaches it,
+-- and our unit took the counter before that blow (its `cuts`, M.cutOf): the game's own order,
+-- read exactly. Where the earlier blows already killed the target, the strike is never made: no
+-- counter. A pair cut short with no `cuts` is a broken caller, never a guess. Pure.
+function M.counterAt(joint, earlier, hp)
+    local out = {}
+    local function add(back, p)
+        if p > 0 then out[back] = (out[back] or 0) + p end
+    end
+    for d, q in pairs(M.damage(earlier, hp)) do
+        local left = hp - d
+        if left <= 0 then
+            add(0, q)
+        else
+            for _, x in ipairs(joint) do
+                if x.dealt < left then
+                    add(x.back, q * x.p)
+                else
+                    assert(x.cuts, "sight.counterAt: a joint pair with no cuts")
+                    for _, c in ipairs(x.cuts) do
+                        -- no landed blow reaching the HP left: the way ended on a status, not
+                        -- damage (a petrify counts the target's whole HP lost, M.lost, with no hit
+                        -- for it), so the battle up to that blow is the same and its counter is
+                        -- the pair's own
+                        local back = x.back
+                        for _, step in ipairs(c.steps) do
+                            if step.dealt >= left then back = step.back break end
+                        end
+                        add(back, q * c.p)
+                    end
+                end
+            end
+        end
+    end
+    return out
 end
 
 -- A side of a split is real only above this chance: a sure death sums its outcomes to 0.9999999999
@@ -3849,7 +3937,8 @@ function M.new(outer)
     -- outer.strikeCheck (PT_STRIKECHECK=1): the run's log for the bot's strike-memo guard
     -- (bot.lua strike), which reads it as s.strikeCheck
     local s = { cache = {}, odds = M.odds, jointAt = M.jointAt, likeliestLeft = M.likeliestLeft,
-                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR,
+                counterAt = M.counterAt, leastLeft = M.leastLeft, uncapped = M.uncapped,
+                splitFloor = M.SPLIT_FLOOR,
                 strikeCheck = outer.strikeCheck }
     -- Every read `fn` makes, in ONE save and load (see sandbox above).
     function s.batch(fn) return sandbox(function() return fn() end) end
@@ -4471,8 +4560,9 @@ function M.new(outer)
                     function()
                         local worn = { actor = M.worn(mem, S.gBattleActor),
                                        target = M.worn(mem, S.gBattleTarget) }
+                        local hits = Board.hits()
                         return lost(S.gBattleTarget), lost(S.gBattleActor), worn.actor,
-                               worn.target, M.wornBy(Board.hits(), sides, worn)
+                               worn.target, M.wornBy(hits, sides, worn), M.cutOf(hits)
                     end))
                 return { dealt, back, joint, wear = wear }
             end)
