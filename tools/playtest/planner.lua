@@ -1046,6 +1046,12 @@ function M.plan(Bot, board, sight, style, opts)
     local objective = M.winKind(sight.objective)
     local winBoss = sight.objective and sight.objective.boss
     local gameOver = Bot.gameOver(sight)
+    -- the chance the plan's blows on red `id` together kill it, at its own HP (sight.odds over
+    -- st.kill): the advance's materiality, the judge's gone-or-standing and the forfeit's sure
+    -- kill all read this one composition
+    local function killOdds(st, id)
+        return (odds(st.kill[id], byId[id].hp))
+    end
     -- the HP a heal tile gives each enemy at its own phase's start (sight.terrainHeal), read once
     -- an enemy for the whole search: its tile and max HP do not move through our phase. Required:
     -- a sight without it would hide the bug (#709).
@@ -1118,20 +1124,23 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return pos
     end
+    -- the goal as a plan that kills its looter reads it: no closing date (ADR 0483). One open
+    -- copy per goal, shared by every plan that kills its looter
+    local function keptOf(g)
+        if not g.kept then
+            g.kept = copy(g)
+            g.kept.closes = nil
+        end
+        return g.kept
+    end
     -- a goal's chance on the board a plan leaves. A carried recruit is talked to only once set
     -- down (TalkCommandUsability lists units on the map), so its goal is at its carrier's tile
-    -- and a turn later (GAMMA) while carried; at the drop tile once dropped
-    local function chanceOf(st, g, pos, read)
+    -- and a turn later (GAMMA) while carried; at the drop tile once dropped. `kills`: read it
+    -- as a plan that kills its looter would, whatever `st` does to it (the ledger's read)
+    local function chanceOf(st, g, pos, read, kills)
         -- the looter that closes the tile dies in the plan: the tile stays open (ADR 0483;
         -- vanilla Ch16's east thief looted (20,5) while no strike on it was worth anything)
-        if g.closer and st.gone[g.closer] then
-            -- one open copy per goal, shared by every plan that kills its looter
-            if not g.kept then
-                g.kept = copy(g)
-                g.kept.closes = nil
-            end
-            g = g.kept
-        end
+        if g.closer and (kills or st.gone[g.closer]) then g = keptOf(g) end
         local c = g.kind == "recruit" and (st.carry or {})[g.unitId]
         read = read or turnsOn(st, pos)
         if not c then return Goals.chance(g, pos, Goals.GAMMA, read) end
@@ -1143,14 +1152,27 @@ function M.plan(Bot, board, sight, style, opts)
         moved.tile = { x = at.x, y = at.y }
         return Goals.chance(moved, pos, Goals.GAMMA, read) * late
     end
-    local before = {}
+    -- `open`: the ledger's read, each goal a looter closes read as a plan that kills it would
+    -- (keptOf). A goal its looter closes before any taker arrives reads 0 on the decision's
+    -- board, and a chance-0 goal has no row; but a kill keeps it, so it is still to get, and a
+    -- win that leaves it, or a plan that lets its looter take it, forfeits it (ADR 0504; vanilla
+    -- Ch16 s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from turn 13, both read closed,
+    -- and the turn-14 win that killed it and the boss read no forfeit). Whether an act strikes
+    -- the looter at this decision is no test: the units that can have often acted by the
+    -- turn's last replan (k764o lost both chests so). The hold on the win is bounded as any
+    -- row's: the looter's loot ends the goal, and a row no unit nears stalls (ctx.quietGoals)
+    local before, open = {}, {}
     do
         local pos = positions(start)
-        for _, g in ipairs(goals) do before[g.id] = chanceOf(start, g, pos) end
+        local read = turnsOn(start, pos)
+        for _, g in ipairs(goals) do
+            before[g.id] = chanceOf(start, g, pos, read)
+            open[g.id] = g.closer and chanceOf(start, g, pos, read, true) or before[g.id]
+        end
     end
     -- the completion ledger (FR-014): what is still to get at this decision, for the rank's
     -- forfeits and botrun's seize skips
-    local ledger = Goals.ledger(goals, sight, style, ctx, before)
+    local ledger = Goals.ledger(goals, sight, style, ctx, open)
     -- the chance of each dated, feasible ledger goal (the only rows `forfeited` reads this for) on
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
@@ -1345,8 +1367,8 @@ function M.plan(Bot, board, sight, style, opts)
             if material(p) then return true, false end
         end
         local kills = {}
-        for id, blows in pairs(st.kill) do
-            kills[id] = (odds(blows, byId[id].hp))
+        for id in pairs(st.kill) do
+            kills[id] = killOdds(st, id)
             if not st.recruits[id] and material(kills[id]) then return true, false end
         end
         for id, hp in pairs(st.enemyHp) do
@@ -2292,7 +2314,7 @@ function M.plan(Bot, board, sight, style, opts)
             -- likeliest HP all the blows leave it alive at (`reds`, ADR 0463), never the mean
             -- st.enemyHp scores by; a way that lives keeps the same (`left`)
             local hp = byId[id].hp
-            local p = odds(blows, hp)
+            local p = killOdds(st, id)
             reds[id] = likeliest(blows, hp)
             gone[id] = p >= M.GONE or nil
             local uid = only[id]
@@ -2837,7 +2859,18 @@ function M.plan(Bot, board, sight, style, opts)
         for _, r in ipairs(ctx.releases or {}) do
             if not r.staged and st.opened[r.key] then released[#released + 1] = r.stake end
         end
+        -- the looters the plan kills for certain: a goal's forfeit is counted in any branch
+        -- (FR-014), so a kill short of sure leaves the branches where the looter lives and takes
+        -- its tile (st.gone's M.GONE floor is the score's expectation, not this; ADR 0504)
+        local killed = {}
+        for _, g in ipairs(goals) do
+            local id = g.closer
+            if id and st.kill[id] and byId[id] and killOdds(st, id) >= 1 - M.DUST then
+                killed[id] = true
+            end
+        end
         st.forfeited = Goals.forfeited(ledger, goals, { win = winOf(st, fell), took = st.took,
+                                                       killed = killed,
                                                        lost = lost, owed = owed,
                                                        stolen = spoiled, reach = reached(st),
                                                        gone = M.GONE, released = released })

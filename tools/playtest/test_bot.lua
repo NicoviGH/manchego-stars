@@ -6932,6 +6932,46 @@ do
     check(target({ ["0,9"] = 0x81 }), 0x81, "looter: D kills the looter that would take the chest")
 end
 
+-- A chest its known looter closes before any taker arrives is still to get: it has a ledger
+-- row, and a plan that does not kill the looter for certain forfeits it (ADR 0504; vanilla Ch16
+-- s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from turn 13, both read 0 on the
+-- decision's board, so neither had a row and the turn-14 win read no forfeit). The board is the
+-- looter test's above, the chest closing after this phase by X. A sure kill of X keeps the row
+-- feasible (in the forfeit too); a 60% kill leaves the branches where X lives and loots, so the
+-- row is closed; with no act striking X the row is still there, closed (the striker may have
+-- acted already this turn; k764o lost both chests to a strike gate so). The row's hold on the
+-- win is bounded by the stall (ctx.quietGoals), not by reach.
+do
+    local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
+    local Y = red(0x82, 1, 4, { hp = 40, minRange = false })
+    local function row(hitX)
+        -- out of every reach tile's range when no act is to strike it
+        local X = red(0x81, hitX and 1 or 5, hitX and 0 or 8, { hp = 20, minRange = false })
+        local fcs = { [0x82] = { ["0,4"] = fc { hit = 100, dmg = 50, hits = 1, killsTarget = true } } }
+        if hitX then
+            fcs[0x81] = { ["0,0"] = fc { hit = hitX, dmg = 30, hits = 1, killsTarget = true } }
+        end
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 }) },
+            fc = { [0x01] = fcs },
+            explorable = { { x = 0, y = 9, kind = "chest" } },
+            canExplore = { [0x01] = { ["0,9"] = "chest" } },
+            closings = { ["0,9"] = 1 }, closers = { ["0,9"] = 0x81 },
+        }
+        local beam, final = Planner.BEAM, Planner.FINAL
+        Planner.BEAM, Planner.FINAL = 1, 1
+        local _, plan = Planner.plan(B, boardOf(D, X, Y), sightOf(o), gifted("careful", 5000))
+        Planner.BEAM, Planner.FINAL = beam, final
+        for _, r in ipairs(plan and plan.ledger or {}) do
+            if r.id == "chest:0,9" then return r.status end
+        end
+        return "no row"
+    end
+    check(row(100), "feasible", "looter-closed chest: the plan that kills its looter for sure keeps the row")
+    check(row(60), "closed", "looter-closed chest: a kill short of sure forfeits it")
+    check(row(nil), "closed", "looter-closed chest: a looter no act strikes still has a row, closed")
+end
+
 -- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
 -- Ch16 s4003 a1, a2 and s4009 a1: the west thief looted (3,12), and with the chest off the goals
 -- its kill was worth nothing). The game gives a US_DROP_ITEM unit's last item to the blue unit
