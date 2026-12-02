@@ -13,20 +13,22 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-02; main is 14380906 + HANDOFF commits)
+## Next session starts here (2026-12-02; main is 8e592584 + HANDOFF commits)
 
-**Do next: R8 item 3's other half, the lone fort boss no strike under the cap reaches** (Ch21's
-Lyon; Ch15's Valter now too). **H4 is confirmed in the code, and the fix is sketched: #764 comment
-7354942735. Build it next; the replay below is its proof.** Test H4 first, with one instrumented replay of `k764b`'s turn 34
-(#764 comment 7331686751): the counter is read at the boss's full HP, and the assault orders its
-strikers heaviest first. Then do Ch16 s4009 a2.
-In the same replay, also read what the dropped capped assault (strikers whose own counter is
-within the cap; ADR 0501 "Tried and dropped") would read on Valter's stuck turns (`k764d` a2).
-ADR 0501 overstates why it was dropped. In `k764c` (with it) try 2 was clean; in `k764d`
-(without) try 2 stalled. Its only play was the over-cap strike on Caellach in a1 T20, but a2
-inherits a1's memory, so one pair is a lead, not a cause. If its strikes come in under the cap,
-restore it in that PR and correct ADR 0501 there.
+**Do next: R8 item 3's last start, Ch16 s4009 a2** (an army idle beside its objective; the
+R8 order below), then item 4 (Ch13's west-edge walk, Ch10 s4009's Amelia Talk).
 
+- **Merged: PR #810 (8e592584, ADR 0502; #764 comment 7356337521), the lone fort boss.** A
+  strike's counter is now read at the HP the plan's earlier blows leave the boss, exactly, off the
+  game's hit order (`Sight.counterAt`, `Sight.cutOf`). Replays (2 tries each): **Ch21 s4009
+  `k764i`: try 1 won in 24 turns** (main's `k764b`: stuck 48), three strikers on Lyon at death
+  0.004; try 2 still stuck at 49. Ch15 s4005 `k764h`: try 2 won in 29 (`k764d`: stuck 39), but
+  by an over-cap plan that landed; Valter's assault reads fell to 0.15-0.19, still over the cap.
+- **Left, a cap question for Nicolas, not a fix:** on Ch21 s4009 a2 Lyon's counter kills every
+  striker but Duessel (Ephraim 0.834 after Duessel's blow, instrumented `k764g`), so only a
+  wear-down over turns wins; R6 won that start so. A safest-first assault order and the capped
+  assault were both tried and dropped (ADR 0502). Recommend the next R set measure how often
+  this shape stalls before any cap change.
 - **Merged: PR #809 (14380906, ADR 0501; #764 comment 7352669724), item 3's Ch15 half.** Ch15
   is a Rout, and the assault's boss was only the last red, so with Valter and Caellach left on
   forts no assault was built. Now each boss gets one. Replay `k764d` (Ch15 s4005, vs `k764a`
@@ -63,7 +65,8 @@ restore it in that PR and correct ADR 0501 there.
   1. ~~Ch14's gate~~: merged, PR #806.
   2. ~~A release's striker that never arrives~~: merged, PR #808 (above).
   3. An army idle beside its objective with no plan under the cap that strikes: Ch15's half
-     merged (PR #809); left: the lone fort boss (Ch15 Valter, Ch21 Lyon). Was: Ch15 (5
+     merged (PR #809); the lone fort boss's counter read merged (PR #810); left: Ch16 s4009 a2,
+     and Ch21 s4009 a2's cap question (above). Was: Ch15 (5
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
   4. Ch13: Eirika walks to the west edge on T5 at a read of 0-0.17 and Cormag lands beside her
