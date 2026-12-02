@@ -66,6 +66,10 @@ class TestGenWiki(unittest.TestCase):
         self.assertIn('<a class="ms-logo" href="#home" title="Visit the main page">Manchego '
                       'Stars <span>Wiki</span></a>', self.page)
         self.assertIn("@font-face{font-family:'MS Logo';src:url(data:font/ttf;base64,", self.page)
+        # Where the wordmark shows, the header bar's title would repeat it; on a phone, where the
+        # skin hides the logo slot, the bar's title is the only one left.
+        self.assertIn('@media screen and (min-width:851px){#p-logo-text{visibility:hidden}}',
+                      self.page)
         with open(gen_wiki.BANNER, 'rb') as f:
             stored = base64.b64encode(f.read()).decode()
         self.assertIn('body::before{', self.page)

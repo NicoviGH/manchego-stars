@@ -2155,9 +2155,12 @@ PAGE_CSS = """
 .mw-collapsible-toggle-default .mw-collapsible-text{cursor:pointer}
 section.page[hidden]{display:none!important}
 /* Added by Manchego Stars: the wordmark in the logo slot, gold on the banner, its "Wiki" set
-   larger as the Fire Emblem Wiki's logo sets its own. */
-#p-logo{transform:translate(-50%,58%)!important;white-space:nowrap}
-#p-logo a.ms-logo{display:block;font:italic 700 clamp(30px,5.4vw,76px)/1.1 'MS Logo',serif;
+   larger as the Fire Emblem Wiki's logo sets its own. Where it shows (the skin hides the slot
+   on a phone) the header bar's own title would repeat it, so that text is hidden there, its
+   bar kept. */
+#p-logo{transform:translate(-50%,78%)!important;white-space:nowrap}
+@media screen and (min-width:851px){#p-logo-text{visibility:hidden}}
+#p-logo a.ms-logo{display:block;font:italic 700 clamp(24px,3.4vw,48px)/1.1 'MS Logo',serif;
   text-decoration:none;letter-spacing:.02em;
   background:linear-gradient(#fff6c8 0%,#f2cf63 38%,#c9922a 62%,#7a4e12 100%);
   -webkit-background-clip:text;background-clip:text;color:transparent;
