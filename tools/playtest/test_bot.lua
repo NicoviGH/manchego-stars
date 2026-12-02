@@ -6932,21 +6932,23 @@ do
     check(target({ ["0,9"] = 0x81 }), 0x81, "looter: D kills the looter that would take the chest")
 end
 
--- A chest its looter closes before any taker arrives is still to get while the looter can be
--- killed: it has a ledger row, and a plan that lets the looter take it forfeits it (ADR 0504;
--- vanilla Ch16 s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from turn 13, both read 0 on
--- the decision's board, so neither had a row and the turn-14 win read no forfeit). The board is
--- the looter test's above, the chest closing after this phase by X. With D able to kill X, the
--- chosen plan does and leaves the row feasible (a kill of the closer keeps it, in the forfeit
--- too); with D able to strike only Y, the row is there and the plan closes it.
+-- A chest its known looter closes before any taker arrives is still to get: it has a ledger
+-- row, and a plan that does not kill the looter for certain forfeits it (ADR 0504; vanilla Ch16 s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from
+-- turn 13, both read 0 on the decision's board, so neither had a row and the turn-14 win read
+-- no forfeit). The board is the looter test's above, the chest closing after this phase by X.
+-- A sure kill of X keeps the row feasible (in the forfeit too); a 60% kill leaves the branches
+-- where X lives and loots, so the row is closed; with no act striking X the row is still there
+-- and closed (the striker may have acted already this turn; k764o lost both chests to a strike
+-- gate so). The row's hold on the win is bounded by the stall (ctx.quietGoals), not by reach.
 do
     local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
-    local X = red(0x81, 1, 0, { hp = 20, minRange = false })
     local Y = red(0x82, 1, 4, { hp = 40, minRange = false })
-    local function row(killsX)
+    local function row(hitX)
+        -- out of every reach tile's range when no act is to strike it
+        local X = red(0x81, hitX and 1 or 5, hitX and 0 or 8, { hp = 20, minRange = false })
         local fcs = { [0x82] = { ["0,4"] = fc { hit = 100, dmg = 50, hits = 1, killsTarget = true } } }
-        if killsX then
-            fcs[0x81] = { ["0,0"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } }
+        if hitX then
+            fcs[0x81] = { ["0,0"] = fc { hit = hitX, dmg = 30, hits = 1, killsTarget = true } }
         end
         local o = {
             reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 }) },
@@ -6964,8 +6966,9 @@ do
         end
         return "no row"
     end
-    check(row(true), "feasible", "looter-closed chest: the plan that kills its looter keeps the row")
-    check(row(false), "closed", "looter-closed chest: a plan that leaves its looter forfeits it")
+    check(row(100), "feasible", "looter-closed chest: the plan that kills its looter for sure keeps the row")
+    check(row(60), "closed", "looter-closed chest: a kill short of sure forfeits it")
+    check(row(nil), "closed", "looter-closed chest: a looter no act strikes keeps its row")
 end
 
 -- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
