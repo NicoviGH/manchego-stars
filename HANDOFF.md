@@ -13,20 +13,17 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-02; main is d68fff60 + HANDOFF commits)
+## Next session starts here (2026-12-02; main is 20efd818 + HANDOFF commits)
 
-**Do next: the looter-closed chest in the ledger** (found on Ch16 s4009 a2; #764 comment
-7359370701), then R8 item 4 (Ch13's west-edge walk, Ch10 s4009's Amelia Talk). Item 3 is done
-but for Ch21 s4009 a2's cap question (below).
+**Do next: R8 item 4** (Ch13's west-edge walk, Ch10 s4009's Amelia Talk). Item 3 is done but
+for Ch21 s4009 a2's cap question (below).
 
-- **Next fix, the ledger:** in `k764m` try 2 a red Thief (charId 0x64) with a Lockpick stood by
-  chests (20,1)/(20,3) from turn 13, so the decision board read both closed before Colm arrived
-  (`goal.closes` < his trip, `Goals.chance` 0). `planner.lua` builds the ledger from that board
-  (`before`), and `Goals.ledger` drops a chance-0 goal, so neither chest had a row, and the
-  turn-14 plan that killed the Thief and Orson read no forfeit. A plan that kills the closer
-  already reopens the chest for its own worth (`chanceOf`'s `g.closer`, ADR 0483); the ledger
-  does not. Proof replay: Ch16 s4009 `--attempts 2` (try 2 should open the chests or decline
-  the win while they are open).
+- **Merged: PR #814 (20efd818, ADR 0504; #764 comment 7360676640), the looter-closed chest.**
+  The ledger reads a chest its known looter closes as a kill of the looter would, so the chest
+  keeps a row; only a sure kill (composed odds >= 1 - DUST, `killOdds`) keeps it unforfeited.
+  Replay `k764p` (Ch16 s4009 a2): both chests opened, won on turn 18 (main's `k764m`: turn 14,
+  both missed); one RNG-tail death on both. A strike gate on the row was tried and dropped
+  (`k764o` played as main: the striker had acted by the turn's last replan).
 - **Merged: PR #812 (d68fff60, ADR 0503; #764 comment 7359370701), Ch16 s4009 a2.** The
   assault seats the heaviest blows first; Myrrh (0x1E) carried it to 0.155 while Ephraim,
   Gerik and Saleh read 0.011, 0.013, 0 (instrumented `k764k`). A refused assault is now judged
