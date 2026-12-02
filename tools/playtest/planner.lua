@@ -1046,6 +1046,12 @@ function M.plan(Bot, board, sight, style, opts)
     local objective = M.winKind(sight.objective)
     local winBoss = sight.objective and sight.objective.boss
     local gameOver = Bot.gameOver(sight)
+    -- the chance the plan's blows on red `id` together kill it, at its own HP (sight.odds over
+    -- st.kill): the advance's materiality, the judge's gone-or-standing and the forfeit's sure
+    -- kill all read this one composition
+    local function killOdds(st, id)
+        return (odds(st.kill[id], byId[id].hp))
+    end
     -- the HP a heal tile gives each enemy at its own phase's start (sight.terrainHeal), read once
     -- an enemy for the whole search: its tile and max HP do not move through our phase. Required:
     -- a sight without it would hide the bug (#709).
@@ -1361,8 +1367,8 @@ function M.plan(Bot, board, sight, style, opts)
             if material(p) then return true, false end
         end
         local kills = {}
-        for id, blows in pairs(st.kill) do
-            kills[id] = (odds(blows, byId[id].hp))
+        for id in pairs(st.kill) do
+            kills[id] = killOdds(st, id)
             if not st.recruits[id] and material(kills[id]) then return true, false end
         end
         for id, hp in pairs(st.enemyHp) do
@@ -2308,7 +2314,7 @@ function M.plan(Bot, board, sight, style, opts)
             -- likeliest HP all the blows leave it alive at (`reds`, ADR 0463), never the mean
             -- st.enemyHp scores by; a way that lives keeps the same (`left`)
             local hp = byId[id].hp
-            local p = odds(blows, hp)
+            local p = killOdds(st, id)
             reds[id] = likeliest(blows, hp)
             gone[id] = p >= M.GONE or nil
             local uid = only[id]
@@ -2859,8 +2865,7 @@ function M.plan(Bot, board, sight, style, opts)
         local killed = {}
         for _, g in ipairs(goals) do
             local id = g.closer
-            if id and st.kill[id] and byId[id]
-                    and odds(st.kill[id], byId[id].hp) >= 1 - M.DUST then
+            if id and st.kill[id] and byId[id] and killOdds(st, id) >= 1 - M.DUST then
                 killed[id] = true
             end
         end

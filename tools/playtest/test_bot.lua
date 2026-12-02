@@ -6933,13 +6933,14 @@ do
 end
 
 -- A chest its known looter closes before any taker arrives is still to get: it has a ledger
--- row, and a plan that does not kill the looter for certain forfeits it (ADR 0504; vanilla Ch16 s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from
--- turn 13, both read 0 on the decision's board, so neither had a row and the turn-14 win read
--- no forfeit). The board is the looter test's above, the chest closing after this phase by X.
--- A sure kill of X keeps the row feasible (in the forfeit too); a 60% kill leaves the branches
--- where X lives and loots, so the row is closed; with no act striking X the row is still there
--- and closed (the striker may have acted already this turn; k764o lost both chests to a strike
--- gate so). The row's hold on the win is bounded by the stall (ctx.quietGoals), not by reach.
+-- row, and a plan that does not kill the looter for certain forfeits it (ADR 0504; vanilla Ch16
+-- s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from turn 13, both read 0 on the
+-- decision's board, so neither had a row and the turn-14 win read no forfeit). The board is the
+-- looter test's above, the chest closing after this phase by X. A sure kill of X keeps the row
+-- feasible (in the forfeit too); a 60% kill leaves the branches where X lives and loots, so the
+-- row is closed; with no act striking X the row is still there, closed (the striker may have
+-- acted already this turn; k764o lost both chests to a strike gate so). The row's hold on the
+-- win is bounded by the stall (ctx.quietGoals), not by reach.
 do
     local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
     local Y = red(0x82, 1, 4, { hp = 40, minRange = false })
@@ -6968,7 +6969,7 @@ do
     end
     check(row(100), "feasible", "looter-closed chest: the plan that kills its looter for sure keeps the row")
     check(row(60), "closed", "looter-closed chest: a kill short of sure forfeits it")
-    check(row(nil), "closed", "looter-closed chest: a looter no act strikes keeps its row")
+    check(row(nil), "closed", "looter-closed chest: a looter no act strikes still has a row, closed")
 end
 
 -- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
