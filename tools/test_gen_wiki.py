@@ -66,10 +66,16 @@ class TestGenWiki(unittest.TestCase):
         self.assertIn('<a class="ms-logo" href="#home" title="Visit the main page">Manchego '
                       'Stars <span>Wiki</span></a>', self.page)
         self.assertIn("@font-face{font-family:'MS Logo';src:url(data:font/ttf;base64,", self.page)
-        # Where the wordmark shows, the header bar's title would repeat it; on a phone, where the
-        # skin hides the logo slot, the bar's title is the only one left.
-        self.assertIn('@media screen and (min-width:851px){#p-logo-text{visibility:hidden}}',
+        # The header bar keeps the Fire Emblem Wiki's name as a link out to it, and its search.
+        self.assertRegex(self.page, r'<div id="p-logo-text" class="mw-portlet"><a [^>]*href='
+                                    r'"https://fireemblemwiki.org/"[^>]*>Fire Emblem Wiki</a>')
+        self.assertRegex(self.page, r'<div class="mw-portlet" id="p-search">.*?<input '
+                                    r'type="search"[^>]*id="searchInput" />')
+        self.assertIn("document.getElementById('searchform').addEventListener('submit'",
                       self.page)
+        # The search button's magnifier is a vendored-style icon, inlined like the others.
+        self.assertRegex(self.page, r'#searchButton,#mw-searchButton\{[^}]*background-image:'
+                                    r'url\(data:image/svg\+xml;base64,')
         with open(gen_wiki.BANNER, 'rb') as f:
             stored = base64.b64encode(f.read()).decode()
         self.assertIn('body::before{', self.page)
