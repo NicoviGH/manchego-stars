@@ -36,8 +36,11 @@ first replay, `k764e`, crashed on turn 1 without it). `score` takes its pure rea
 
 The first version read a pair the target's death cut short as our unit left at `unitHp - 1`,
 the most it can lose and live (review of PR #810): exact for the death, but the striker's HP was
-read at 1 into the judged phase. The replays below ran that version; the exact read changes
-only the HP of a striker whose blow kills first.
+read at 1 into the judged phase. The replays below ran that version. The exact read changes
+only the HP of a striker whose blow kills first; replay `k764i` (Ch21 s4009, the final code)
+played the same: try 1 won in 24 turns by the same turn-24 strike on Lyon, try 2 stuck at 49.
+A way that ends on a status, not damage (a petrify: no landed blow reaches the HP left), keeps
+its pair's counter: the battle up to that blow is the same.
 
 **Tried and dropped.** The assault seated a second time, safest first: each seat to the striker
 whose counter at the HP left reads least deadly. Replay `k764g` (Ch21 s4009, an instrumented

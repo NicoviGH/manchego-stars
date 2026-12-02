@@ -2931,6 +2931,11 @@ do
     check(low[0] .. "/" .. low[8], "0.75/0.25", "counterAt: C's first blow kills, before the 2")
     local half = Sight.counterAt(joint, { { [10] = 0.5, [0] = 0.5 } }, 10)
     check(half[0] .. "/" .. half[8], "0.5/0.375", "counterAt: a target already dead draws no counter")
+    -- a petrify (M.lost: the target's whole 10 HP lost) after a landed 2 and a counter of 3: no
+    -- landed blow reaches 6 left, so the battle is the same and its counter the pair's own
+    local _, _, stone = Sight.exchangeOf({ { p = 1, dealt = 10, back = 3,
+                                             cut = { { dealt = 2, back = 0 } } } })
+    check(Sight.counterAt(stone, { { [4] = 1 } }, 10)[3], 1, "counterAt: a status end keeps its counter")
     -- a pair cut short with no cuts is a broken caller
     local bare = { { p = 1, dealt = 6, back = 8 } }
     check((pcall(Sight.counterAt, bare, { { [4] = 1 } }, 10)), false, "counterAt: no cuts, an error")

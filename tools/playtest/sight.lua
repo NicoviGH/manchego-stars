@@ -965,6 +965,11 @@ end
 -- 0), which lands and costs nothing (vanilla Ch19, campaign 4006, #684). `worn` = { actor,
 -- target }: the uses the game took (M.worn). This reading of the hit array must count the
 -- same, else it is wrong and fails loudly. Pure.
+-- Whether a landed hit takes the target's HP: the actor's own blow, or the target's Devil Axe
+-- striking its own wielder (a devil blow of the actor's strikes the actor). wornBy's and cutOf's
+-- one rule.
+local function hurtsTarget(h) return (h.by == "actor") ~= (h.devil == true) end
+
 function M.wornBy(hits, sides, worn)
     local out, spent, lost = { actor = {}, target = {} }, { actor = 0, target = 0 }, 0
     for _, h in ipairs(hits) do
@@ -974,7 +979,7 @@ function M.wornBy(hits, sides, worn)
             out[h.by][lost] = (out[h.by][lost] or 0) + 1
             spent[h.by] = spent[h.by] + 1
         end
-        if not h.miss and (h.by == "actor") ~= (h.devil == true) then lost = lost + h.dmg end
+        if not h.miss and hurtsTarget(h) then lost = lost + h.dmg end
     end
     for _, by in ipairs({ "actor", "target" }) do
         if spent[by] ~= worn[by] then
@@ -988,7 +993,7 @@ end
 -- One played way's counter by where our blows had brought the target (#764 R8 item 3): for each
 -- blow that takes the target's HP, { dealt = the HP it had lost once that blow landed, back =
 -- the HP our unit had lost before it }, in order. Read off the way's hits (Board.hits) by
--- wornBy's rule of who loses HP (a devil blow strikes its own wielder). At a target with less
+-- hurtsTarget, wornBy's rule. At a target with less
 -- HP, the first blow whose `dealt` reaches it is the one that kills, and `back` is all the
 -- counter our unit took. A drain heals our unit outside the hit array: `back` counts the hits'
 -- damage alone, never less than the counter took. Pure.
@@ -996,7 +1001,7 @@ function M.cutOf(hits)
     local out, dealt, back = {}, 0, 0
     for _, h in ipairs(hits) do
         if not h.miss then
-            if (h.by == "actor") ~= (h.devil == true) then
+            if hurtsTarget(h) then
                 dealt = dealt + h.dmg
                 out[#out + 1] = { dealt = dealt, back = back }
             else
@@ -1475,6 +1480,10 @@ function M.counterAt(joint, earlier, hp)
                 else
                     assert(x.cuts, "sight.counterAt: a joint pair with no cuts")
                     for _, c in ipairs(x.cuts) do
+                        -- no landed blow reaching the HP left: the way ended on a status, not
+                        -- damage (a petrify counts the target's whole HP lost, M.lost, with no hit
+                        -- for it), so the battle up to that blow is the same and its counter is
+                        -- the pair's own
                         local back = x.back
                         for _, step in ipairs(c.steps) do
                             if step.dealt >= left then back = step.back break end
