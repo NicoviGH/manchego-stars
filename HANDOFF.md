@@ -19,6 +19,12 @@ log that used to sit here is in this file's git history and on the issues.
 Lyon; Ch15's Valter now too). Test H4 first, with one instrumented replay of `k764b`'s turn 34
 (#764 comment 7331686751): the counter is read at the boss's full HP, and the assault orders its
 strikers heaviest first. Then do Ch16 s4009 a2.
+In the same replay, also read what the dropped capped assault (strikers whose own counter is
+within the cap; ADR 0501 "Tried and dropped") would read on Valter's stuck turns (`k764d` a2).
+ADR 0501 overstates why it was dropped. In `k764c` (with it) try 2 was clean; in `k764d`
+(without) try 2 stalled. Its only play was the over-cap strike on Caellach in a1 T20, but a2
+inherits a1's memory, so one pair is a lead, not a cause. If its strikes come in under the cap,
+restore it in that PR and correct ADR 0501 there.
 
 - **Merged: PR #809 (14380906, ADR 0501; #764 comment 7352669724), item 3's Ch15 half.** Ch15
   is a Rout, and the assault's boss was only the last red, so with Valter and Caellach left on
