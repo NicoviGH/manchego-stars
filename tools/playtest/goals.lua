@@ -68,8 +68,10 @@
 -- the way) stays feasible: only a closure loses it. One with no chance at all is no goal of
 -- the bot's: the game lets no player unit use it (a chest with no key in the army and none on
 -- an enemy that drops it), none has a way
--- there (sight.turnsTo reads the terrain, through a breach), or a looter takes it first. Kept,
--- it would close with every win and so forbid the win for good. A reward needing one of those
+-- there (sight.turnsTo reads the terrain, through a breach), or a looter no plan can kill
+-- takes it first. Kept, it would close with every win and so forbid the win for good. A looter
+-- the bot knows (g.closer) is no such bar: the planner reads `chances` for its goal as a plan
+-- that kills it would (ADR 0504). A reward needing one of those
 -- can never be had, and is no row either.
 -- Goals.forfeited(ledger, goals, closes) -> the sorted ids of the feasible rows a plan loses
 -- for good (FR-011's forfeits), "owed:<unit id>" for each owed recruit with no feasible row
@@ -79,7 +81,8 @@
 -- lost = { [recruit unit id] = chance it dies }, owed = { [unit id] = true } (every owed recruit
 -- on the field whose death is not the win), stolen = { [unit id] = true } (robbed of an item the
 -- game ranks above the stat boosters in some branch), reach = { [goal id] = { before, after } },
--- gone }.
+-- gone, killed = { [unit id] = true } (the reds the plan kills, the planner's st.gone: a goal
+-- whose looter, g.closer, is one has no closing date, ADR 0504) }.
 -- Counted conservatively (FR-014): a goal is lost when it is lost in any branch with p > 0, so
 -- any chance at all is the whole goal. A win
 -- closes every goal the plan does not take; a recruit's death closes its Talk; a looter's
@@ -593,13 +596,16 @@ function M.forfeited(ledger, goals, closes)
     local took, lost, shut = closes.took or {}, closes.lost or {}, {}
     local wins = (closes.win or 0) > M.DUST
     assert((closes.reach == nil) == (closes.gone == nil), "forfeited: reach and gone come together")
-    local reach = closes.reach or {}
+    local reach, killed = closes.reach or {}, closes.killed or {}
     for _, g in ipairs(goals) do
         if g.kind ~= "objective" and not took[g.id] then
+            -- a plan that kills the looter that closes it leaves it no closing date (ADR 0483,
+            -- 0504: the planner's chanceOf reads it so)
+            local dated = g.closes ~= nil and not (g.closer and killed[g.closer])
             shut[g.id] = wins
                 or (g.kind == "recruit" and (lost[g.unitId] or 0) > M.DUST)
-                or (g.closes ~= nil and g.closes <= 1)
-                or (g.closes ~= nil and reach[g.id] ~= nil and reach[g.id].before >= closes.gone
+                or (dated and g.closes <= 1)
+                or (dated and reach[g.id] ~= nil and reach[g.id].before >= closes.gone
                     and reach[g.id].after <= M.DUST)
                 or M.released(g, closes.released)
         end

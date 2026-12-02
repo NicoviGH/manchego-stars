@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-500 decisions. Read this index, then open the two or three you need — the whole
+501 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -342,6 +342,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0501` | [On a Rout, every boss is assaulted](decisions/0501-on-a-rout-every-boss-is-assaulted.md) | 2026-12-02 | #764 #510 |
 | `0502` | [A strike's counter is read at the HP the plan's earlier blows leave](decisions/0502-a-counter-is-read-at-the-hp-the-plan-leaves.md) | 2026-12-02 | #764 #510 |
 | `0503` | [An over-cap assault is judged again without its deadliest striker](decisions/0503-an-over-cap-assault-is-judged-again-without-its-deadliest-striker.md) | 2026-12-02 | #764 #510 |
+| `0504` | [A chest a known looter closes stays in the ledger while the looter can be killed](decisions/0504-a-looter-closed-chest-stays-in-the-ledger.md) | 2026-12-02 | #764 #510 |
 
 ---
 

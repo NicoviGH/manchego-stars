@@ -1121,17 +1121,19 @@ function M.plan(Bot, board, sight, style, opts)
     -- a goal's chance on the board a plan leaves. A carried recruit is talked to only once set
     -- down (TalkCommandUsability lists units on the map), so its goal is at its carrier's tile
     -- and a turn later (GAMMA) while carried; at the drop tile once dropped
+    -- the goal as a plan that kills its looter reads it: no closing date (ADR 0483). One open
+    -- copy per goal, shared by every plan that kills its looter
+    local function keptOf(g)
+        if not g.kept then
+            g.kept = copy(g)
+            g.kept.closes = nil
+        end
+        return g.kept
+    end
     local function chanceOf(st, g, pos, read)
         -- the looter that closes the tile dies in the plan: the tile stays open (ADR 0483;
         -- vanilla Ch16's east thief looted (20,5) while no strike on it was worth anything)
-        if g.closer and st.gone[g.closer] then
-            -- one open copy per goal, shared by every plan that kills its looter
-            if not g.kept then
-                g.kept = copy(g)
-                g.kept.closes = nil
-            end
-            g = g.kept
-        end
+        if g.closer and st.gone[g.closer] then g = keptOf(g) end
         local c = g.kind == "recruit" and (st.carry or {})[g.unitId]
         read = read or turnsOn(st, pos)
         if not c then return Goals.chance(g, pos, Goals.GAMMA, read) end
@@ -1143,14 +1145,27 @@ function M.plan(Bot, board, sight, style, opts)
         moved.tile = { x = at.x, y = at.y }
         return Goals.chance(moved, pos, Goals.GAMMA, read) * late
     end
-    local before = {}
+    -- `open`: the ledger's read, each goal a looter closes read as a plan that kills it would
+    -- (keptOf). A goal its looter closes before any taker arrives reads 0 on the decision's
+    -- board, and a chance-0 goal has no row; but a kill keeps it, so it is still to get, and a
+    -- win that leaves it, or a plan that lets its looter take it, forfeits it (ADR 0504; vanilla
+    -- Ch16 s4009 a2, k764m: a Thief stood by (20,1) and (20,3) from turn 13, both read closed,
+    -- and the turn-14 win that killed it and the boss read no forfeit)
+    local before, open = {}, {}
     do
         local pos = positions(start)
-        for _, g in ipairs(goals) do before[g.id] = chanceOf(start, g, pos) end
+        local read = turnsOn(start, pos)
+        for _, g in ipairs(goals) do
+            before[g.id] = chanceOf(start, g, pos, read)
+            open[g.id] = before[g.id]
+            if g.closer and not start.gone[g.closer] then
+                open[g.id] = Goals.chance(keptOf(g), pos, Goals.GAMMA, read)
+            end
+        end
     end
     -- the completion ledger (FR-014): what is still to get at this decision, for the rank's
     -- forfeits and botrun's seize skips
-    local ledger = Goals.ledger(goals, sight, style, ctx, before)
+    local ledger = Goals.ledger(goals, sight, style, ctx, open)
     -- the chance of each dated, feasible ledger goal (the only rows `forfeited` reads this for) on
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
@@ -2838,6 +2853,7 @@ function M.plan(Bot, board, sight, style, opts)
             if not r.staged and st.opened[r.key] then released[#released + 1] = r.stake end
         end
         st.forfeited = Goals.forfeited(ledger, goals, { win = winOf(st, fell), took = st.took,
+                                                       killed = st.gone,
                                                        lost = lost, owed = owed,
                                                        stolen = spoiled, reach = reached(st),
                                                        gone = M.GONE, released = released })
