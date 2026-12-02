@@ -333,11 +333,16 @@ local function attackPlayed(f, uHp, tHp)
     local leaves = {}
     local whole = f.counters and Sight.damage(blowsOf(f.counterHit, f.counterDmg, f.counterHits,
                                                       f.counterCrit), uHp) or { [0] = 1 }
+    -- each way's cut (sight.cutOf): our blows land before any counter, so the counter taken
+    -- before each is none
     for d, pd in pairs(dealt) do
+        local cut = d > 0 and { { dealt = d, back = 0 } } or {}
         if d >= tHp then
-            leaves[#leaves + 1] = { p = pd, dealt = d, back = 0 }
+            leaves[#leaves + 1] = { p = pd, dealt = d, back = 0, cut = cut }
         else
-            for b, pb in pairs(whole) do leaves[#leaves + 1] = { p = pd * pb, dealt = d, back = b } end
+            for b, pb in pairs(whole) do
+                leaves[#leaves + 1] = { p = pd * pb, dealt = d, back = b, cut = cut }
+            end
         end
     end
     local _, _, joint = Sight.exchangeOf(leaves)
@@ -6763,15 +6768,15 @@ do
         return { act = "trade", unitId = from, targetId = 3, gives = true, item = item, uses = 1,
                  back = { id = 0x01, uses = 30 }, handoff = true, unitHp = 20 }
     end
-    local _, first = Planner.score(give(2, 0x6D), { hp = {}, took = {} }, W)
+    local _, first = Planner.score(give(2, 0x6D), { hp = {}, took = {} }, W, nil, {})
     local took = { [first.took] = true, [first.tookBack] = true }
-    local _, second = Planner.score(give(4, 0x6E), { hp = {}, took = took }, W)
+    local _, second = Planner.score(give(4, 0x6E), { hp = {}, took = took }, W, nil, {})
     check(second.blocked, true, "hand-off: a second Trade of the taker's one give-back is no act")
     local _, take = Planner.score({ act = "trade", unitId = 5, targetId = 3, item = 0x01, uses = 30,
-                                    unitHp = 20 }, { hp = {}, took = {} }, W)
-    local _, after = Planner.score(give(2, 0x6D), { hp = {}, took = { [take.took] = true } }, W)
+                                    unitHp = 20 }, { hp = {}, took = {} }, W, nil, {})
+    local _, after = Planner.score(give(2, 0x6D), { hp = {}, took = { [take.took] = true } }, W, nil, {})
     check(after.blocked, true, "hand-off: nor one whose give-back an earlier Take moved")
-    local _, other = Planner.score(give(4, 0x6E), { hp = {}, took = { [first.took] = true } }, W)
+    local _, other = Planner.score(give(4, 0x6E), { hp = {}, took = { [first.took] = true } }, W, nil, {})
     check(other.blocked, false, "hand-off: another item's Trade to the same taker, with no give-back taken, is an act")
     check(Planner.tradesIn({ { act = "trade", unitId = 2, targetId = 3, gives = true, item = 0x6D,
                                uses = 1 },

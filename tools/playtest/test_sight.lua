@@ -2896,20 +2896,44 @@ do
           "jointAt: groups by death and counter, left = the likeliest HP (a tie: the larger loss)")
 end
 
--- Sight.counterAt (#764 R8 item 3): a striker's counter at the HP earlier blows leave its target.
--- A 10-HP target: our blow of 6 lands half the time, then a counter of 8 that kills our 8-HP unit
--- (dealt 6 back 8 and dealt 0 back 8: both deaths). At 10 HP every way ends in the counter.
--- After an earlier sure 4, a landed 6 kills first (dealt 6 >= 6): no death there, read alive at
--- the most it can take (7); the miss still dies. After a sure 10 the strike is never made.
+-- Sight.cutOf (#764 R8 item 3): a way's counter by where our blows had brought the target. We hit
+-- for 3, the counter misses, the counter hits for 2, we hit for 3, our devil blow strikes us for
+-- 1: the target lost 3 with none taken, then 6 with 2 taken. Our miss and the devil blow on us
+-- move nothing of the target's.
 do
-    local joint = { { p = 0.5, dealt = 0, back = 8 }, { p = 0.5, dealt = 6, back = 8 } }
-    local full = Sight.counterAt(joint, {}, 10, 8)
-    check(full[8], 1, "counterAt: no earlier blow, the exchange's own counter")
-    local worn = Sight.counterAt(joint, { { [4] = 1 } }, 10, 8)
-    check(worn[8] .. "/" .. worn[7], "0.5/0.5", "counterAt: a kill before the counter is read alive")
-    check((Sight.odds({ worn }, 8)), 0.5, "counterAt: the death is only the miss's")
-    local half = Sight.counterAt(joint, { { [10] = 0.5, [0] = 0.5 } }, 10, 8)
-    check(half[0] .. "/" .. half[8], "0.5/0.5", "counterAt: a target already dead draws no counter")
+    local cut = Sight.cutOf({ { by = "actor", dmg = 3 }, { by = "target", dmg = 5, miss = true },
+                              { by = "target", dmg = 2 }, { by = "actor", dmg = 3 },
+                              { by = "actor", dmg = 1, devil = true },
+                              { by = "actor", dmg = 9, miss = true } })
+    local out = {}
+    for _, c in ipairs(cut) do out[#out + 1] = c.dealt .. "/" .. c.back end
+    check(table.concat(out, " "), "3/0 6/2", "cutOf: the HP each landed blow left, the counter before it")
+end
+
+-- Sight.counterAt (#764 R8 item 3): a striker's counter at the HP earlier blows leave its target,
+-- through exchangeOf's cuts. A 10-HP target, our unit on 8 HP. Way A (1/2): our 6 lands, then a
+-- counter of 8 kills us. Way B (1/4): our blow misses, the counter of 8 kills us. Way C (1/4): we
+-- double, 3 and 3, with a counter of 2 between. At 10 HP: A and B die (3/4), C takes 2.
+do
+    local _, _, joint = Sight.exchangeOf({
+        { p = 0.5, dealt = 6, back = 8, cut = { { dealt = 6, back = 0 } } },
+        { p = 0.25, dealt = 0, back = 8, cut = {} },
+        { p = 0.25, dealt = 6, back = 2, cut = { { dealt = 3, back = 0 }, { dealt = 6, back = 2 } } } })
+    local full = Sight.counterAt(joint, {}, 10)
+    check(full[8] .. "/" .. full[2], "0.75/0.25", "counterAt: no earlier blow, the exchange's own counter")
+    -- after a sure 4 (6 left): A's blow kills first, no counter; C's second blow kills, after the 2
+    local worn = Sight.counterAt(joint, { { [4] = 1 } }, 10)
+    check(worn[0] .. "/" .. worn[8] .. "/" .. worn[2], "0.5/0.25/0.25",
+          "counterAt: a blow that kills first draws none; the counter before it is kept")
+    check((Sight.odds({ worn }, 8)), 0.25, "counterAt: the death is only the miss's")
+    -- after a sure 7 (3 left): C's first blow kills, before any counter
+    local low = Sight.counterAt(joint, { { [7] = 1 } }, 10)
+    check(low[0] .. "/" .. low[8], "0.75/0.25", "counterAt: C's first blow kills, before the 2")
+    local half = Sight.counterAt(joint, { { [10] = 0.5, [0] = 0.5 } }, 10)
+    check(half[0] .. "/" .. half[8], "0.5/0.375", "counterAt: a target already dead draws no counter")
+    -- a pair cut short with no cuts is a broken caller
+    local bare = { { p = 1, dealt = 6, back = 8 } }
+    check((pcall(Sight.counterAt, bare, { { [4] = 1 } }, 10)), false, "counterAt: no cuts, an error")
 end
 
 -- Sight.watched: the watch is asked before every game call's frames, and what it raises ends

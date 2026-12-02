@@ -473,7 +473,8 @@ end
 
 -- An act's own score, given the partial plan `st` before it (enemy HP already taken, enemies
 -- already counted gone). Returns the score and the act's effects on the plan.
-local function score(act, st, W, style, odds, likeliest, counterAt)
+local function score(act, st, W, style, reads)
+    local odds, likeliest, counterAt = reads.odds, reads.likeliest, reads.counterAt
     -- the HP the plan has left its unit so far: a heal earlier in the plan stays (from the start
     -- board's, a staff heal before its target's wait was undone; ADR 0408). An attack's own HP
     -- is set below, on the HP it fought at (the counter's ways add the plan's heals back)
@@ -522,7 +523,7 @@ local function score(act, st, W, style, odds, likeliest, counterAt)
             -- where no pairs were given, or no blow came first.
             local back = f.counterDist
             if f.joint and st.kill[e.id] then
-                back = counterAt(f.joint, st.kill[e.id], e.hp, act.unitHp)
+                back = counterAt(f.joint, st.kill[e.id], e.hp)
             end
             local die = odds({ back }, act.unitHp)
             fx.die = die
@@ -1016,6 +1017,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- the HP a unit keeps at its likeliest surviving outcome (ADR 0463); 1 when none is left
     -- alive (a sure death: the plan's `gone` or the counter's `die` carries it)
     local function likeliest(dists, hp) return sight.likeliestLeft(dists, hp) or 1 end
+    -- score's pure reads, one table so no call passes them out of order
+    local reads = { odds = odds, likeliest = likeliest, counterAt = counterAt }
     -- sight's split floor, one bound for the whole judged plan (ADR 0415)
     local floor = assert(sight.splitFloor, "planner.lua: the sight gives no splitFloor")
     -- opts.offer: the acts read on another board (a full-information replay's: the fogged
@@ -1442,7 +1445,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function readied(b)
         if not b.unitHp then
             annotate(b, byId[b.unitId])
-            b.die = select(2, score(b, start, W, style, odds, likeliest, counterAt)).die or 0
+            b.die = select(2, score(b, start, W, style, reads)).die or 0
         end
         return b
     end
@@ -1468,7 +1471,7 @@ function M.plan(Bot, board, sight, style, opts)
                                               y = a.move.y, kind = a.act,
                                               die = (exposureRisk(a, a.unitHp, {}, odds)) }
                 end
-                local v, fx = score(a, start, W, style, odds, likeliest, counterAt)
+                local v, fx = score(a, start, W, style, reads)
                 -- the counter's chance to kill the attacker, for the record (botrun's `predicted`
                 -- on a player-phase death): every attack act passes through here, mends included
                 if a.act == "attack" then a.die = fx.die or 0 end
@@ -1760,7 +1763,7 @@ function M.plan(Bot, board, sight, style, opts)
                     or st.tiles[a.dropAt.x .. "," .. a.dropAt.y])) then
             return nil
         end
-        local v, fx = score(a, st, W, style, odds, likeliest, counterAt)
+        local v, fx = score(a, st, W, style, reads)
         if fx.blocked then return nil end
         local n = { base = st.base + v, acts = copy(st.acts), expect = copy(st.expect),
                     used = copy(st.used), tiles = copy(st.tiles), gone = copy(st.gone),
@@ -3597,7 +3600,7 @@ function M.plan(Bot, board, sight, style, opts)
                 h.map, h.needs = x.map, x.needs
                 annotate(h, u)
                 local gain = math.min(h.amount, h.unitMaxHp - (now.hp[h.unitId] or h.unitHp))
-                local gains = score(h, now, W, style, odds, likeliest, counterAt) + W.taken * gain
+                local gains = score(h, now, W, style, reads) + W.taken * gain
                 if gains > most then pick, most = h, gains end
             end
             return pick

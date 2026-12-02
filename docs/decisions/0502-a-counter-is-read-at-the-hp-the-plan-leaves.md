@@ -21,15 +21,23 @@ the counter ignored them.
 
 **Decided.** `Sight.counterAt` reads a strike's counter off its exchange's own pairs (`joint`,
 `exchangeOf`'s), over the ways the plan's earlier blows on that target leave its HP
-(`M.damage` of `st.kill`). Exact for the death: a pair where our unit dies ends the battle
-there, so its `dealt` is all our blows dealt before the killing counter, and at a target of
-`h` it kills only while `dealt < h`. A pair that deals less than `h` is the same battle. One
-that deals `h` or more killed the target first: its counter is unknown but less than it took,
-so a death there is read as `unitHp - 1`, the most a unit can lose and live. Where the earlier
-blows already killed the target, the strike is never made and draws no counter. A strike with
-no pairs (a fixture's) or no earlier blow keeps the game's own spread. The live sight
-(`Sight.new`) carries `counterAt`; a test checks it carries every read the planner asserts
-(the first replay, `k764e`, crashed on turn 1 without it).
+(`M.damage` of `st.kill`). A pair that deals less than the HP left is the same battle. One that
+deals it or more kills the target with the first of our blows that reaches it, and our unit took
+only the counter thrown before that blow. Each played way records that from the game's hit
+array (`Sight.cutOf`: per landed blow, the HP the target had lost and the counter taken before
+it), and `exchangeOf` keeps a pair's ways by that order (`cuts`), so the counter at a lower HP
+is read exactly, its death and its HP alike. A pair cut short with no `cuts` raises. Where the
+earlier blows already killed the target, the strike is never made and draws no counter. A
+strike with no earlier blow keeps the game's own spread. A drain's heal is outside the hit array,
+so `back` counts the counter hits' damage alone, never less than the counter took. The read
+feeds `fx.die`, the HP the counter leaves (`fx.hp`) and the judge's counter ways. The live sight
+(`Sight.new`) carries `counterAt`; a test checks it carries every read the planner asserts (the
+first replay, `k764e`, crashed on turn 1 without it). `score` takes its pure reads as one table.
+
+The first version read a pair the target's death cut short as our unit left at `unitHp - 1`,
+the most it can lose and live (review of PR #810): exact for the death, but the striker's HP was
+read at 1 into the judged phase. The replays below ran that version; the exact read changes
+only the HP of a striker whose blow kills first.
 
 **Tried and dropped.** The assault seated a second time, safest first: each seat to the striker
 whose counter at the HP left reads least deadly. Replay `k764g` (Ch21 s4009, an instrumented
