@@ -13,11 +13,18 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-01; main is 524d7bb6 + HANDOFF commits)
+## Next session starts here (2026-12-02; main is 14380906 + HANDOFF commits)
 
-**Do next: R8 order item 3** (below): an army idle beside its objective with no plan under the
-cap that strikes. Items 1 and 2 are merged.
+**Do next: R8 item 3's other half, the lone fort boss no strike under the cap reaches** (Ch21's
+Lyon; Ch15's Valter now too). Test H4 first, with one instrumented replay of `k764b`'s turn 34
+(#764 comment 7331686751): the counter is read at the boss's full HP, and the assault orders its
+strikers heaviest first. Then do Ch16 s4009 a2.
 
+- **Merged: PR #809 (14380906, ADR 0501; #764 comment 7352669724), item 3's Ch15 half.** Ch15
+  is a Rout, and the assault's boss was only the last red, so with Valter and Caellach left on
+  forts no assault was built. Now each boss gets one. Replay `k764d` (Ch15 s4005, vs `k764a`
+  stuck/stuck): won in 27 turns with 3 deaths, then stuck with Valter alone (every assault on
+  him over the even cap, 0.15-0.99).
 - **Merged: PR #808 (524d7bb6, ADR 0500; #764 comment 7328753175), R8 item 2.** The item was
   not one cause. Ch16's looted (3,12) chest was lost in 3 of 4 tries because the thief stole
   after looting: the game appends the stolen item, and the thief drops only its last, so the
@@ -48,7 +55,8 @@ cap that strikes. Items 1 and 2 are merged.
 - **The R8 order (my proposal from the sizing; Nicolas took item 1 as proposed, 2026-12-01):**
   1. ~~Ch14's gate~~: merged, PR #806.
   2. ~~A release's striker that never arrives~~: merged, PR #808 (above).
-  3. An army idle beside its objective with no plan under the cap that strikes: Ch15 (5
+  3. An army idle beside its objective with no plan under the cap that strikes: Ch15's half
+     merged (PR #809); left: the lone fort boss (Ch15 Valter, Ch21 Lyon). Was: Ch15 (5
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
   4. Ch13: Eirika walks to the west edge on T5 at a read of 0-0.17 and Cormag lands beside her
