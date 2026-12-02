@@ -635,6 +635,7 @@ local function sightOf(o)
     end
     s.odds = Sight.odds
     s.jointAt = Sight.jointAt
+    s.counterAt = Sight.counterAt
     s.likeliestLeft = Sight.likeliestLeft
     s.leastLeft = Sight.leastLeft
     s.uncapped = Sight.uncapped
@@ -9297,6 +9298,38 @@ do
     Planner.plan(B, boardOf(A, E), sightOf(o), style("bold"))
     check(tostring(seen.dead) .. " " .. tostring(seen["4"]), "true true",
           "planner: a lone blow's joint is played dead and alive at 4 HP")
+end
+
+-- test_planner_reads_a_counter_at_the_hp_the_plan_leaves (#764 R8 item 3, H4): E has 20 HP. A
+-- strikes it for a sure 15 and lives its counter; B (10 HP) strikes for a sure 10, and E's
+-- counter kills B, at E's full HP. Seated after A, B's blow kills E first: B's counter death is
+-- read at the 5 HP A leaves (0), never at E's 20 (1), and the plan takes both strikes.
+-- (The act's own `die`, the record's menu read, stays the strike's alone.)
+do
+    local A = blue(0x01, 0, 1, 0, { hp = 30 })
+    local Bu = blue(0x02, 1, 3, 0, { hp = 10 })
+    local E = red(0x81, 2, 0, { hp = 20 })
+    local o = {
+        reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ 3, 0 }) },
+        fc = { [0x01] = { [0x81] = { ["1,0"] = fc { hit = 100, dmg = 15, hits = 1, counters = true,
+                                                   counterHit = 100, counterDmg = 5,
+                                                   counterHits = 1 } } },
+               [0x02] = { [0x81] = { ["3,0"] = fc { hit = 100, dmg = 10, hits = 1, counters = true,
+                                                   counterHit = 100, counterDmg = 10,
+                                                   counterHits = 1 } } } },
+        enemyPhase = function() return {} end,
+    }
+    local _, plan = Planner.plan(B, boardOf(A, Bu, E), sightOf(o), style("bold"))
+    local seen = {}
+    for _, x in ipairs(plan and plan.acts or {}) do
+        if x.act == "attack" then seen[#seen + 1] = x.unitId end
+    end
+    check(table.concat(seen, " "), "1 2", "planner: A strikes, then B finishes")
+    local counter
+    for _, pr in ipairs(plan and plan.protected or {}) do
+        if pr.id == 0x02 then counter = pr.counter end
+    end
+    check(counter, 0, "planner: B's counter is read at the 5 HP A leaves E, not at its 20")
 end
 
 -- test_planner_prices_a_game_over_greens_death_as_the_chapter: as the green test above, in

@@ -2896,6 +2896,22 @@ do
           "jointAt: groups by death and counter, left = the likeliest HP (a tie: the larger loss)")
 end
 
+-- Sight.counterAt (#764 R8 item 3): a striker's counter at the HP earlier blows leave its target.
+-- A 10-HP target: our blow of 6 lands half the time, then a counter of 8 that kills our 8-HP unit
+-- (dealt 6 back 8 and dealt 0 back 8: both deaths). At 10 HP every way ends in the counter.
+-- After an earlier sure 4, a landed 6 kills first (dealt 6 >= 6): no death there, read alive at
+-- the most it can take (7); the miss still dies. After a sure 10 the strike is never made.
+do
+    local joint = { { p = 0.5, dealt = 0, back = 8 }, { p = 0.5, dealt = 6, back = 8 } }
+    local full = Sight.counterAt(joint, {}, 10, 8)
+    check(full[8], 1, "counterAt: no earlier blow, the exchange's own counter")
+    local worn = Sight.counterAt(joint, { { [4] = 1 } }, 10, 8)
+    check(worn[8] .. "/" .. worn[7], "0.5/0.5", "counterAt: a kill before the counter is read alive")
+    check((Sight.odds({ worn }, 8)), 0.5, "counterAt: the death is only the miss's")
+    local half = Sight.counterAt(joint, { { [10] = 0.5, [0] = 0.5 } }, 10, 8)
+    check(half[0] .. "/" .. half[8], "0.5/0.5", "counterAt: a target already dead draws no counter")
+end
+
 -- Sight.watched: the watch is asked before every game call's frames, and what it raises ends
 -- the call before it runs (botrun's decision budget, ADR 0411); set(nil) asks no more.
 do

@@ -1409,6 +1409,32 @@ function M.jointAt(joint, hp)
     return ways
 end
 
+-- The counter our unit of `unitHp` takes from an exchange (`joint`, exchangeOf's, played at a
+-- target of `hp`) once the plan's earlier blows on that target (`earlier`, M.damage's dists) have
+-- landed, as { [hp lost] = probability } (#764 R8 item 3, H4): the plan's later striker on a
+-- boss others wore down was charged the counter of the boss at full HP, so a fragile striker
+-- seated after a heavy blow read a sure death. Exact for the death: a pair where our unit dies
+-- ends the battle there, so its `dealt` is all our blows dealt before the killing counter, and at
+-- a target of h it kills only when dealt < h. A pair that deals less than h is the same battle;
+-- one that deals h or more killed the target first, its counter unknown but less than it took
+-- (a death read as unitHp - 1, the most it can be alive). Where the earlier blows already
+-- killed the target, the strike is never made: no counter. Pure.
+function M.counterAt(joint, earlier, hp, unitHp)
+    local out = {}
+    for d, q in pairs(M.damage(earlier, hp)) do
+        if d >= hp then
+            out[0] = (out[0] or 0) + q
+        else
+            for _, x in ipairs(joint) do
+                local back = x.back
+                if x.dealt >= hp - d and back >= unitHp then back = unitHp - 1 end
+                if q * x.p > 0 then out[back] = (out[back] or 0) + q * x.p end
+            end
+        end
+    end
+    return out
+end
+
 -- A side of a split is real only above this chance: a sure death sums its outcomes to 0.9999999999
 -- and a float's dust is no way of the game.
 M.SPLIT_DUST = 1e-9

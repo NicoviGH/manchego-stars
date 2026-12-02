@@ -473,7 +473,7 @@ end
 
 -- An act's own score, given the partial plan `st` before it (enemy HP already taken, enemies
 -- already counted gone). Returns the score and the act's effects on the plan.
-local function score(act, st, W, style, odds, likeliest)
+local function score(act, st, W, style, odds, likeliest, counterAt)
     -- the HP the plan has left its unit so far: a heal earlier in the plan stays (from the start
     -- board's, a staff heal before its target's wait was undone; ADR 0408). An attack's own HP
     -- is set below, on the HP it fought at (the counter's ways add the plan's heals back)
@@ -516,16 +516,24 @@ local function score(act, st, W, style, odds, likeliest)
             -- the counter's risk is its chance to kill (a target dead before it answers takes
             -- nothing: the game's play of the exchange); the HP it takes, its likeliest loss, is
             -- paid once, at the end, after any heal the plan gives back (the judge's deficit)
-            local die = odds({ f.counterDist }, act.unitHp)
+            -- The counter at the HP the plan's earlier blows leave the target, over their ways
+            -- (sight.counterAt, off the exchange's own pairs; #764 R8 item 3): a striker seated
+            -- after a heavy blow is not charged the full-HP boss's answer. The game's spread
+            -- where no pairs were given, or no blow came first.
+            local back = f.counterDist
+            if f.joint and st.kill[e.id] then
+                back = counterAt(f.joint, st.kill[e.id], e.hp, act.unitHp)
+            end
+            local die = odds({ back }, act.unitHp)
             fx.die = die
             v = v - loss(W, st, act.unit) * die
             -- the HP the board is left at: the likeliest the counter leaves it alive at (ADR
             -- 0463), never the mean, an HP the game cannot produce. A heal after it is worth only
             -- what that HP lacks: none for a counter that most likely misses
-            fx.hp = likeliest({ f.counterDist }, act.unitHp)
+            fx.hp = likeliest({ back }, act.unitHp)
             -- the judge chains it with the enemy phase's strikes, so a counter that lands is
             -- not averaged away
-            fx.counter = { f.counterDist }
+            fx.counter = { back }
             -- the exchange's pairs (what it deals, what its counter takes) as the game plays
             -- them, for the judge to play the enemy phase on the HP each pair leaves (T100b)
             if f.joint then fx.exchange = { target = e.id, joint = f.joint } end
@@ -1003,6 +1011,8 @@ function M.plan(Bot, board, sight, style, opts)
     local cap = M.CAPS[style.aggression]
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
     local odds = sight.odds
+    -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
+    local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
     -- the HP a unit keeps at its likeliest surviving outcome (ADR 0463); 1 when none is left
     -- alive (a sure death: the plan's `gone` or the counter's `die` carries it)
     local function likeliest(dists, hp) return sight.likeliestLeft(dists, hp) or 1 end
@@ -1432,7 +1442,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function readied(b)
         if not b.unitHp then
             annotate(b, byId[b.unitId])
-            b.die = select(2, score(b, start, W, style, odds, likeliest)).die or 0
+            b.die = select(2, score(b, start, W, style, odds, likeliest, counterAt)).die or 0
         end
         return b
     end
@@ -1458,7 +1468,7 @@ function M.plan(Bot, board, sight, style, opts)
                                               y = a.move.y, kind = a.act,
                                               die = (exposureRisk(a, a.unitHp, {}, odds)) }
                 end
-                local v, fx = score(a, start, W, style, odds, likeliest)
+                local v, fx = score(a, start, W, style, odds, likeliest, counterAt)
                 -- the counter's chance to kill the attacker, for the record (botrun's `predicted`
                 -- on a player-phase death): every attack act passes through here, mends included
                 if a.act == "attack" then a.die = fx.die or 0 end
@@ -1750,7 +1760,7 @@ function M.plan(Bot, board, sight, style, opts)
                     or st.tiles[a.dropAt.x .. "," .. a.dropAt.y])) then
             return nil
         end
-        local v, fx = score(a, st, W, style, odds, likeliest)
+        local v, fx = score(a, st, W, style, odds, likeliest, counterAt)
         if fx.blocked then return nil end
         local n = { base = st.base + v, acts = copy(st.acts), expect = copy(st.expect),
                     used = copy(st.used), tiles = copy(st.tiles), gone = copy(st.gone),
@@ -3587,7 +3597,7 @@ function M.plan(Bot, board, sight, style, opts)
                 h.map, h.needs = x.map, x.needs
                 annotate(h, u)
                 local gain = math.min(h.amount, h.unitMaxHp - (now.hp[h.unitId] or h.unitHp))
-                local gains = score(h, now, W, style, odds, likeliest) + W.taken * gain
+                local gains = score(h, now, W, style, odds, likeliest, counterAt) + W.taken * gain
                 if gains > most then pick, most = h, gains end
             end
             return pick

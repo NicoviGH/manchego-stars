@@ -108,6 +108,7 @@ local function fakeGame(o)
                 splitFloor = Sight.SPLIT_FLOOR,
                 -- the planner's kill ways read a lone blow's joint through it (#743, ADR 0460)
                 jointAt = Sight.jointAt,
+                counterAt = Sight.counterAt,
                 likeliestLeft = Sight.likeliestLeft,
                 nextTurnEvent = function(turn)
                     g.eventAsks = (g.eventAsks or 0) + 1
