@@ -1413,7 +1413,12 @@ WIKI_ARTICLE = {'Garcia': 'Garcia (The Sacred Stones)'}
 
 def jpeg_uri(img, longest=640):
     """Artwork as a JPEG data URI, scaled so its longest side is `longest`: the HD sources
-    are megabytes each and the published page has a size cap."""
+    are megabytes each and the published page has a size cap. A JPEG already within `longest`
+    (the wiki's own assets, stored at their final size) is embedded as stored, so it is
+    compressed once, not again here."""
+    if img.format == 'JPEG' and max(img.size) <= longest and getattr(img, 'filename', None):
+        with open(img.filename, 'rb') as f:
+            return 'data:image/jpeg;base64,' + base64.b64encode(f.read()).decode(), img.size
     img = img.convert('RGB')
     img.thumbnail((longest, longest))
     buf = io.BytesIO()
@@ -2134,11 +2139,12 @@ def inline_urls(text):
 # Added by Manchego Stars, not the wiki's: one file holds every page, so the router shows one at a
 # time. The Fire Emblem Wiki paints its header art across the page's top (site.css's body
 # background, which inline_urls drops as remote); our banner takes that place at the window's full
-# width, fading into the wiki's own background gradient. The logo slot (#p-logo, over the 15.25rem
-# the content leaves above it) holds the Manchego Stars wordmark: the wiki's logo is custom
-# lettering, so the wordmark is set in Cinzel Decorative (SIL OFL, fonts/OFL.txt), slanted and gold. The box art heads the home
-# page's infobox, where the wiki's game page shows its box art. All are embedded since the viewer
-# loads nothing remote.
+# width, fading into the wiki's own background gradient. The logo slot (#p-logo, over the
+# 15.25rem the content leaves above it) holds the Manchego Stars wordmark: the wiki's logo is
+# custom lettering, so the wordmark is set in Cinzel Decorative (SIL OFL, fonts/OFL.txt), slanted
+# and gold. The box art heads the home page's infobox, where the wiki's game page shows its box
+# art. All are embedded since the viewer loads nothing remote; the two JPEGs are stored at the
+# size they are shown (the banner 2560px wide, so a wide screen does not blur it).
 BANNER = os.path.join(TOOLS, 'wiki', 'assets', 'banner.jpg')
 BOX_ART = os.path.join(TOOLS, 'wiki', 'assets', 'box-art.jpg')
 LOGO_FONT = os.path.join(TOOLS, 'wiki', 'assets', 'fonts', 'CinzelDecorative-Bold.ttf')
@@ -2359,17 +2365,18 @@ def build():
     if wsite_.missing_files:
         print('wiki: %d file(s) no template could find: %s' % (
             len(wsite_.missing_files), ', '.join(sorted(wsite_.missing_files)[:12])))
-    # The banner's height at full width is 100vw scaled by its aspect; the fade layer covers the
-    # same box so its foot meets the gradient below it.
+    # The banner is a layer behind the page, as wide as the page (not 100vw, which counts the
+    # scrollbar) at its own aspect, its foot masked away into the gradient beneath it.
     from PIL import Image
-    uri, (w, h) = jpeg_uri(Image.open(BANNER), longest=1920)
-    box = 'center 45px/100%% calc(100vw * %d / %d)' % (h, w)
+    uri, (w, h) = jpeg_uri(Image.open(BANNER), longest=2560)
     with open(LOGO_FONT, 'rb') as f:
         font = base64.b64encode(f.read()).decode()
     banner = ("@font-face{font-family:'MS Logo';src:url(data:font/ttf;base64,%s)}" % font
-              + 'body{background:linear-gradient(rgba(1,1,1,0) 55%%,#010101) %s no-repeat,'
-              'url(%s) %s no-repeat,var(--background-gradient)!important}'
-              % (box, uri, box))
+              + 'body{background-image:var(--background-gradient)!important}'
+              'body::before{content:"";position:absolute;top:45px;left:0;right:0;z-index:-1;'
+              'aspect-ratio:%d/%d;background:url(%s) center/100%% 100%% no-repeat;'
+              '-webkit-mask-image:linear-gradient(#000 55%%,transparent);'
+              'mask-image:linear-gradient(#000 55%%,transparent)}' % (w, h, uri))
     # The doctype and viewport are the wiki's own <head>: without the viewport a phone lays the
     # page out at desktop width and the skin's phone rules (max-width:850px) never fire (#493).
     doc = ('<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,'
