@@ -7248,6 +7248,18 @@ do
                                  sightOf(o), style("careful"))
     Planner.BEAM = beam
     check(held and held.kind, "assault", "assault: the enemy holding the seize tile")
+    -- a Rout with two bosses left (vanilla Ch15's Valter and Caellach, each on a fort): the win
+    -- needs both dead, so each is an assault's boss, though neither is the last red
+    local seize = o.objective
+    o.objective = { kind = "rout" }
+    o.reach[0x82] = tiles({ 12, 8 })
+    Planner.BEAM = 2
+    local _, rout = Planner.plan(B, boardOf(blue(0x01, 0, 0, 0), blue(0x02, 1, 0, 2), X,
+                                            red(0x82, 12, 8, { isBoss = true, hp = 20 })),
+                                 sightOf(o), style("careful"))
+    Planner.BEAM = beam
+    check(rout and rout.kind, "assault", "assault: on a Rout, a boss before it is the last red")
+    o.reach[0x82], o.objective = nil, seize
     check(Planner.throne(o.objective, { { id = 0x81, x = 1, y = 1 } }), 0x81,
           "throne: the enemy on the seize tile")
     check(Planner.throne(o.objective, { { id = 0x81, x = 2, y = 1 } }), nil,
