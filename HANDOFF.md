@@ -16,7 +16,8 @@ log that used to sit here is in this file's git history and on the issues.
 ## Next session starts here (2026-12-02; main is 14380906 + HANDOFF commits)
 
 **Do next: R8 item 3's other half, the lone fort boss no strike under the cap reaches** (Ch21's
-Lyon; Ch15's Valter now too). Test H4 first, with one instrumented replay of `k764b`'s turn 34
+Lyon; Ch15's Valter now too). **H4 is confirmed in the code, and the fix is sketched: #764 comment
+7354942735. Build it next; the replay below is its proof.** Test H4 first, with one instrumented replay of `k764b`'s turn 34
 (#764 comment 7331686751): the counter is read at the boss's full HP, and the assault orders its
 strikers heaviest first. Then do Ch16 s4009 a2.
 In the same replay, also read what the dropped capped assault (strikers whose own counter is
