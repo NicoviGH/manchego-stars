@@ -13,11 +13,27 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-02; main is 8e592584 + HANDOFF commits)
+## Next session starts here (2026-12-02; main is d68fff60 + HANDOFF commits)
 
-**Do next: R8 item 3's last start, Ch16 s4009 a2** (an army idle beside its objective; the
-R8 order below), then item 4 (Ch13's west-edge walk, Ch10 s4009's Amelia Talk).
+**Do next: the looter-closed chest in the ledger** (found on Ch16 s4009 a2; #764 comment
+7359370701), then R8 item 4 (Ch13's west-edge walk, Ch10 s4009's Amelia Talk). Item 3 is done
+but for Ch21 s4009 a2's cap question (below).
 
+- **Next fix, the ledger:** in `k764m` try 2 a red Thief (charId 0x64) with a Lockpick stood by
+  chests (20,1)/(20,3) from turn 13, so the decision board read both closed before Colm arrived
+  (`goal.closes` < his trip, `Goals.chance` 0). `planner.lua` builds the ledger from that board
+  (`before`), and `Goals.ledger` drops a chance-0 goal, so neither chest had a row, and the
+  turn-14 plan that killed the Thief and Orson read no forfeit. A plan that kills the closer
+  already reopens the chest for its own worth (`chanceOf`'s `g.closer`, ADR 0483); the ledger
+  does not. Proof replay: Ch16 s4009 `--attempts 2` (try 2 should open the chests or decline
+  the win while they are open).
+- **Merged: PR #812 (d68fff60, ADR 0503; #764 comment 7359370701), Ch16 s4009 a2.** The
+  assault seats the heaviest blows first; Myrrh (0x1E) carried it to 0.155 while Ephraim,
+  Gerik and Saleh read 0.011, 0.013, 0 (instrumented `k764k`). A refused assault is now judged
+  again without its deadliest striker, until admitted, under two strikers, or no lower. Replay
+  `k764m` vs main's `k764j`: **try 2 won on turn 14** (was stuck on 47); try 1 unchanged. Cost:
+  try 1's judged enemy phases 777 -> 894 (+15%). `Board.capDie` is now the one read of a
+  protected unit's admitted death (planner and botrun).
 - **Merged: PR #810 (8e592584, ADR 0502; #764 comment 7356337521), the lone fort boss.** A
   strike's counter is now read at the HP the plan's earlier blows leave the boss, exactly, off the
   game's hit order (`Sight.counterAt`, `Sight.cutOf`). Replays (2 tries each): **Ch21 s4009
@@ -65,8 +81,8 @@ R8 order below), then item 4 (Ch13's west-edge walk, Ch10 s4009's Amelia Talk).
   1. ~~Ch14's gate~~: merged, PR #806.
   2. ~~A release's striker that never arrives~~: merged, PR #808 (above).
   3. An army idle beside its objective with no plan under the cap that strikes: Ch15's half
-     merged (PR #809); the lone fort boss's counter read merged (PR #810); left: Ch16 s4009 a2,
-     and Ch21 s4009 a2's cap question (above). Was: Ch15 (5
+     merged (PR #809); the lone fort boss's counter read merged (PR #810); Ch16 s4009 a2's
+     reseat merged (PR #812); left: Ch21 s4009 a2's cap question (above). Was: Ch15 (5
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
   4. Ch13: Eirika walks to the west edge on T5 at a read of 0-0.17 and Cormag lands beside her
