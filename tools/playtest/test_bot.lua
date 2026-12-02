@@ -6970,6 +6970,50 @@ do
           "loot: nor one whose last item is another")
 end
 
+-- A looter's theft buries its chest's item (#767, R8): ActionSteal's UnitAddItem puts the stolen
+-- item in the thief's first empty slot, after the chest's, and its death drops only its last
+-- (bmmind.c ActionSteal; the drop is GetUnitLastItem, bmunit.c). So the steal costs the chest
+-- whatever the stolen item's rank: a Tomahawk is on no steal list (sight.pilfer's `spoils`
+-- false), yet the chest is lost (vanilla Ch16, R7 s4005 a2 and s4007 a1, replay l808a a3: the west thief looted (3,12), stole
+-- from a unit beside it, and its kill gave back the stolen item, the chest read closed). A at
+-- (0,1) is robbed of a non-spoiling item by thief `thief`; X (0x81) holds the (0,9) chest's item
+-- last, Y (0x82) is a thief that looted nothing. Robbed by X, A steps off (0,1) and forfeits
+-- nothing; robbed by Y, it stays (the base: a theft its death gives back costs nothing).
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local X = red(0x81, 9, 9, { minRange = false, charId = 0x40, state = Board.US_DROP_ITEM,
+                                items = { { id = 0x01, uses = 30 }, { id = 0x6C, uses = 1 } } })
+    local Y = red(0x82, 9, 8, { minRange = false, charId = 0x41, state = Board.US_DROP_ITEM })
+    local function robbedBy(thief)
+        local o = { reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }, { 0, 1 }) },
+                    explorable = {},
+                    enemyPhase = function(plan)
+                        for _, b in ipairs(plan.blues) do
+                            if b.x == 0 and b.y == 1 then
+                                return { thefts = { { thief = thief, target = b.unit.id,
+                                                      item = 0x6D, lock = false,
+                                                      spoils = false, drops = true } } }
+                            end
+                        end
+                        return {}
+                    end }
+        local a, plan = Planner.plan(B, boardOf(A, X, Y), sightOf(o), gifted("careful", 500),
+                                     { looted = { { x = 0, y = 9, charId = 0x40, item = 0x6C } } })
+        return at(a), plan
+    end
+    check(robbedBy(0x82), "0,1",
+          "loot: a theft by a thief that looted nothing leaves A where it stands")
+    local moved, plan = robbedBy(0x81)
+    check(moved ~= "0,1" and #(plan and plan.forfeited or { 1 }) == 0, true,
+          "loot: a looter's theft buries its chest's item, so A steps out of its reach")
+    -- ... because the stay is charged the theft, not by chance of the march
+    local stay
+    for _, c in ipairs(plan and plan.considered or {}) do
+        if table.concat(c.acts, " ") == "1>wait@0,1>nil" then stay = c.rank.forfeits end
+    end
+    check(stay, 1, "loot: the plan that leaves A beside the looter forfeits its theft")
+end
+
 -- test_planner_prices_a_small_risk: the enemy phase the AI plays strikes A at the village with
 -- a small chance to kill (2RN 10: 2.1%). Careful leaves it at 500 gold and at 100000 too: the
 -- chance is over careful's 1% cap, and no gold buys risk over the cap (ADR 0384).
