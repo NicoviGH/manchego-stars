@@ -4347,6 +4347,12 @@ do
                                   boardReads = boardReads + 1
                                   return { units = { { id = 1, charId = 1, addr = 0x100, x = 0, y = 0, onField = true } } }
                               end })
+    -- the pure reads the planner asserts the sight gives (planner.lua M.plan): a run's sight is
+    -- this one, never the module (k764e crashed on turn 1 without counterAt here)
+    for _, k in ipairs({ "odds", "jointAt", "counterAt", "likeliestLeft" }) do
+        check(sight[k], Sight[k], "new: the sight gives the planner's " .. k)
+    end
+    check(sight.splitFloor, Sight.SPLIT_FLOOR, "new: the sight gives the planner's splitFloor")
     local function dangerReads(change)
         sight.danger(0, 0)   -- the live board's read, kept
         local before = calls

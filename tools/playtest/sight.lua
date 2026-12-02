@@ -3875,7 +3875,8 @@ function M.new(outer)
     -- outer.strikeCheck (PT_STRIKECHECK=1): the run's log for the bot's strike-memo guard
     -- (bot.lua strike), which reads it as s.strikeCheck
     local s = { cache = {}, odds = M.odds, jointAt = M.jointAt, likeliestLeft = M.likeliestLeft,
-                leastLeft = M.leastLeft, uncapped = M.uncapped, splitFloor = M.SPLIT_FLOOR,
+                counterAt = M.counterAt, leastLeft = M.leastLeft, uncapped = M.uncapped,
+                splitFloor = M.SPLIT_FLOOR,
                 strikeCheck = outer.strikeCheck }
     -- Every read `fn` makes, in ONE save and load (see sandbox above).
     function s.batch(fn) return sandbox(function() return fn() end) end
