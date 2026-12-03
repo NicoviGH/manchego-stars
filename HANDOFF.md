@@ -13,10 +13,18 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-02; main is 20efd818 + HANDOFF commits)
+## Next session starts here (2026-12-03; main is 20efd818 + HANDOFF commits)
 
-**Do next: R8 item 4** (Ch13's west-edge walk, Ch10 s4009's Amelia Talk). Item 3 is done but
-for Ch21 s4009 a2's cap question (below).
+**Do next: size Ch19** (0 of 5 clean in R7, 73 of 131 blue deaths): a Sonnet subagent sorts
+R7's Ch19 traces (`r7a19`) by what blocked each try, before any fix or replay; then Ch21 (0 of 4,
+incl. item 3's s4009 a2 cap question, below). **The order rule (Nicolas, 2026-12-03): a chapter
+with no clean clear comes before any that has one.**
+
+- **R8 item 4 dropped, both halves (#764 comment 7387588518).** Ch13 (5/5 clean in R7) and Ch10
+  (4/5) already clear, so the item could move no chapter to its first clean clear. The Ch13 change
+  (attempt 1 told a scripted recruit is coming, not where) was not landed: branch deleted
+  unpushed, no ADR, ADR 0446 stands. The finding it left (an on-board recruit's Talk job reads
+  net-negative, loss ~ his whole worth) is on that comment, untested as a cause.
 
 - **Merged: PR #814 (20efd818, ADR 0504; #764 comment 7360676640), the looter-closed chest.**
   The ledger reads a chest its known looter closes as a kill of the looter would, so the chest
@@ -82,8 +90,7 @@ for Ch21 s4009 a2's cap question (below).
      reseat merged (PR #812); left: Ch21 s4009 a2's cap question (above). Was: Ch15 (5
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
-  4. Ch13: Eirika walks to the west edge on T5 at a read of 0-0.17 and Cormag lands beside her
-     (3 of 5 losses). Ch10 s4009: Franz benched, Eirika never Talks Amelia (3 of 3).
+  4. ~~Ch13's west-edge walk, Ch10 s4009's Amelia Talk~~: dropped (above).
 - **Owed checks:** Ch16 s4002 a1's Lockpick/Chest-Key loss reproduced in R7 (0 of 4 chests);
   the change-off replay of PR #803's draft-to-merge diff is still owed (#767 comment).
 - **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
