@@ -1,8 +1,10 @@
 # Manchego Stars
 
-> A GBA tactics ROM hack of *Fire Emblem: The Sacred Stones*, based on a D&D 5e *Rime of the Frostmaiden* campaign.
+> A Game Boy Advance tactics game built on *Fire Emblem: The Sacred Stones*, made from our D&D 5e *Rime of the Frostmaiden* campaign.
 
-The party's *Icewind Dale* adventure — a hermit crab barbarian, a mushroom druid, a vampire warlock, a ratfolk artificer, a snowperson sorcerer, a chwinga bard, and a drakeborn metallurgist — playable as a GBA tactics game. **Combat stays vanilla Fire Emblem** (hit/avoid/might/crit); D&D is flavor on top — the characters, their classes, spells-as-tomes, and a cosmetic d20 flourish on crits. Prologue + 8 chapters, from the goblin iron quest to the Revel's End cliffhanger.
+Manchego Stars (as our group named the party) turns a finished *Icewind Dale* campaign into a game its players can go back and play again. The player characters (a hermit crab barbarian, a mushroom druid, a vampire warlock, a ratfolk artificer, a snowperson sorcerer, a chwinga bard and a drakeborn metallurgist) become playable units with their own portraits, classes and dialogue, and the campaign's story becomes 21 chapters.
+
+**Combat is vanilla Fire Emblem.** Intelligent Systems spent years refining how Fire Emblem plays, so hit, avoid, might and crit work exactly as they do in the original. D&D is the flavor on top: the characters, their classes, spells as tomes, and a cosmetic d20 flourish on crits. Since it's based on existing IP, Manchego Stars is a private, non-commercial ROM hack, shared with the friends who played the campaign.
 
 ## ▶ Play it (playtesters)
 
