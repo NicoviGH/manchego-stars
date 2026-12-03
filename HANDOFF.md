@@ -20,6 +20,14 @@ R7's Ch19 traces (`r7a19`) by what blocked each try, before any fix or replay; t
 incl. item 3's s4009 a2 cap question, below). **The order rule (Nicolas, 2026-12-03): a chapter
 with no clean clear comes before any that has one.**
 
+- **On hold 2026-12-03, only clean chapters left:** #730 (Ch10 Amelia), #766 (Ch14), #767
+  (Ch16 owed replay), #711 (Ch16 keys; Ch21's rows not reproduced). Each has one comment
+  saying what reopens it.
+- **Not shown clean on current code (#510 audit, 2026-12-03):** R4-R7 measured only Ch10, 13,
+  14, 15, 16, 19, 21. Ch9, Ch11, Ch12, Ch17, Ch18 and Ch20 rest on the Nov-21 `b640e` lap (old
+  code, some under 10/10). The final chapter cleared clean once (s4007, attempt 10, Nov-21). The
+  Ephraim route is unmeasured past I_13. Whether to re-measure them, and when, is Nicolas's
+  call. Not asked yet.
 - **R8 item 4 dropped, both halves (#764 comment 7387588518).** Ch13 (5/5 clean in R7) and Ch10
   (4/5) already clear, so the item could move no chapter to its first clean clear. The Ch13 change
   (attempt 1 told a scripted recruit is coming, not where) was not landed: branch deleted
@@ -91,8 +99,8 @@ with no clean clear comes before any that has one.**
      stuck; 3 with no attack plan considered at all), Ch16 s4009 a2, Ch21 (Lyon never struck;
      s4009's Heal staff gone by T28-T37, Ephraim at 6-7 HP).
   4. ~~Ch13's west-edge walk, Ch10 s4009's Amelia Talk~~: dropped (above).
-- **Owed checks:** Ch16 s4002 a1's Lockpick/Chest-Key loss reproduced in R7 (0 of 4 chests);
-  the change-off replay of PR #803's draft-to-merge diff is still owed (#767 comment).
+- **No owed checks.** Ch16's (the Lockpick loss, PR #803's change-off replay) are dropped with
+  #767 on hold: Ch16 is beaten clean.
 - **Replay how-to:** `montecarlo.py resume --game vanilla --tag <t> --campaigns b640e-cs-s<seed>
   --chapter <n> --last <n> --attempts <k> --scout --route 1 --seal-at 10` (R6/R7's campaigns
   are `b640e-cs-s*`). Traces: `references/sim/vanilla/c25b145e3745/traces/<tag>-b640e-cs-s<seed>/`.
