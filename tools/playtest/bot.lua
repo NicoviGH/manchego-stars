@@ -1109,6 +1109,16 @@ local function exposure(ctx, u, x, y, slot)
     return list
 end
 
+-- exposure() as an act carries it for the planner (its `exposure`, its Drop's `dropExposure`):
+-- per striker, its id and the damage its strike deals (`dist`)
+local function exposureOf(ctx, u, x, y, slot)
+    local out = {}
+    for _, s in ipairs(exposure(ctx, u, x, y, slot)) do
+        out[#out + 1] = { id = s.by.id, dist = s.f.takenDist }
+    end
+    return out
+end
+
 -- The enemy phase's worst case for `u` ending on (x, y): {sum, max} of each reaching enemy's
 -- damage, `spared` (a sure kill's target) left out.
 local function worstCase(ctx, u, x, y, spared)
@@ -2546,6 +2556,11 @@ local function drops(ctx, u, gate)
         for _, at in ipairs(d.drops) do
             local a = action(u, d, "drop", t)
             a.dropAt = { x = at.x, y = at.y }
+            -- what can strike the unit set down there next phase: the planner pays it beside
+            -- the carrier's own (Planner's risk). Read with the carrier's alone, a Drop beside
+            -- two killers outranked holding the escort carried, and the hold never reached the
+            -- judged phase (vanilla Ch19 s4009, #764)
+            a.dropExposure, a.dropHp = exposureOf(ctx, t, at.x, at.y, nil), t.hp
             out[#out + 1] = a
         end
     end
@@ -2937,13 +2952,10 @@ local function withExposure(ctx, u, acts)
     for _, a in ipairs(acts) do
         local friend = vacated(ctx, u, a.move.x, a.move.y)
         a.vacate = friend and friend.id
-        a.exposure = {}
         -- a strike's weapon, or the one a wait holds (M.baitAt's, the sparing menus')
         local held = (a.act == "attack" or a.act == "wait") and a.slot or nil
         local at = Board.endTile(a)
-        for _, s in ipairs(exposure(ctx, u, at.x, at.y, held)) do
-            a.exposure[#a.exposure + 1] = { id = s.by.id, dist = s.f.takenDist }
-        end
+        a.exposure = exposureOf(ctx, u, at.x, at.y, held)
         -- a strike's spares (#642) too: what strikes the unit next phase depends on the weapon
         -- it holds, and a spare is played in its strike's place
         if a.spares then withExposure(ctx, u, a.spares) end

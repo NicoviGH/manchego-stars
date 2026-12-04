@@ -4706,7 +4706,17 @@ function M.new(outer)
         end
         local t = learningAs(false, function() return sandbox(function(call, proc)
             if e.words then M.standIn(api, e) end
-            standOn(u, x, y)
+            -- a carried unit (a Drop's, Bot's dropExposure) is set down there first, as the Drop
+            -- sets it: the AI skips one still US_RESCUED (cp_battle.c), so it read no strike
+            if u.carriedBy then
+                local carrier
+                for _, o in ipairs(all) do
+                    if o.id == u.carriedBy then carrier = o end
+                end
+                M.drop(api, u, carrier, x, y)
+            else
+                standOn(u, x, y)
+            end
             if from then standOn(e, from.x, from.y) end
             M.equip(api, call, S, u, slot)
             -- the strike is the enemy's phase too, started on the board as stood (`starts`).

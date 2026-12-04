@@ -1451,6 +1451,13 @@ function M.plan(Bot, board, sight, style, opts)
         if not r then
             local die, taken = exposureRisk(a, hp, gone, odds)
             r = loss(W, start, a.unit) * die + W.taken * taken
+            -- a Drop's unit set down (Bot's dropExposure), at its own HP, paid as the judged
+            -- phase pays it: a green only where its death spoils the clear (M.greenPaid)
+            local t = a.dropExposure and byId[a.targetId]
+            if t and (t.faction ~= "green" or M.greenPaid(start, t, gated)) then
+                local dDie, dTaken = exposureRisk({ exposure = a.dropExposure }, a.dropHp, gone, odds)
+                r = r + loss(W, start, t.charId) * dDie + W.taken * dTaken
+            end
             risks[k] = r
         end
         return r
@@ -2754,7 +2761,10 @@ function M.plan(Bot, board, sight, style, opts)
                 judged = judged - loss(W, st, g.charId) * die[g.id]
             end
             local by = sortedKeys(strikers[g.id])   -- a list: the record is logged as JSON
-            st.predict[#st.predict + 1] = { id = g.id, charId = g.charId, x = g.x, y = g.y,
+            -- where the plan leaves it: a dropped green on its drop tile (it read the carrier's)
+            local c = (st.carry or {})[g.id]
+            st.predict[#st.predict + 1] = { id = g.id, charId = g.charId,
+                                            x = c and c.x or g.x, y = c and c.y or g.y,
                                             hp = g.hp, die = die[g.id], taken = taken[g.id],
                                             strikes = struck[g.id], strikers = by,
                                             green = true }
