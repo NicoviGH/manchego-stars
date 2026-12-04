@@ -1126,13 +1126,14 @@ local function worstCase(ctx, u, x, y, spared)
     return w
 end
 
--- `tiles`, safest first: the lowest worst case, then the fewest enemies that reach the tile
--- (sight.danger), the unit's own tile first on a tie (holding costs nothing), then the most
--- ground by `gain(x, y)` when given (a step aside's), then board order. safest is its first.
--- A worst case of 0 where an enemy reaches says only that the AI is read to pass the unit by;
--- where none reaches, no strike can come from what is in sight. Board order alone put a 1-HP
--- Syrene on tiles a fogged Warrior then struck, ten unreached tiles left (vanilla Ch19 s4009,
--- #764).
+-- `tiles`, safest first: the lowest worst case, then the fewest enemies the game's danger zone
+-- has reaching the tile (sight.danger: those in sight, remembered ones and ghosts), the unit's
+-- own tile first on a tie (holding costs nothing), then the most ground by `gain(x, y)` when
+-- given (a step aside's, the retreat's), then board order. safest is its first.
+-- A worst case of 0 where an enemy reaches says only that the AI is read to pass the unit by,
+-- a read the fog or a misread can break; where none reaches, no enemy the player knows of can
+-- strike. So it ranks above holding: board order alone put a 1-HP Syrene on tiles where a
+-- fogged Warrior then struck, ten unreached tiles left (vanilla Ch19 s4009, #764, ADR 0505).
 local function bySafety(ctx, u, tiles, gain)
     local out = {}
     for i, t in ipairs(tiles) do
@@ -4426,22 +4427,15 @@ local function proposeOne(ctx, u)
     local holds = bySafety(ctx, u, waitTiles(ctx, u))
     add(holds[1] and action(u, holds[1], "wait"), "hold")
     local gain = groundFor(ctx, u, objective)
-    -- the retreat: the safest tile that still gains ground (bySafety's worst case, then fewest
-    -- enemies reaching it), the most ground on a tie, so a
-    -- unit has a way forward that is not the march's exposed front
+    -- the retreat: of the tiles that gain ground, the safest (bySafety: worst case, then the
+    -- danger zone, then the most ground), so a unit has a way forward that is not the march's
+    -- exposed front. The unit's own tile gains nothing, so it is never the retreat
     local function retreatOver(tiles)
-        local retreat, rw, rd, rg
+        local gaining = {}
         for _, t in ipairs(tiles) do
-            local g = gain(t.x, t.y)
-            if g > 0 then
-                local w = worstCase(ctx, u, t.x, t.y, nil).sum
-                local d = ctx.sight.danger(t.x, t.y)
-                if not rw or w < rw or (w == rw and (d < rd or (d == rd and g > rg))) then
-                    retreat, rw, rd, rg = t, w, d, g
-                end
-            end
+            if gain(t.x, t.y) > 0 then gaining[#gaining + 1] = t end
         end
-        return retreat
+        return bySafety(ctx, u, gaining, gain)[1]
     end
     bothViews(function()
         local retreat = retreatOver(waitTiles(ctx, u))
