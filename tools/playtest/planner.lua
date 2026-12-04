@@ -1438,26 +1438,33 @@ function M.plan(Bot, board, sight, style, opts)
         return v
     end
 
+    -- what a Drop's unit set down (Bot's dropExposure) risks there, at its own HP, as the judged
+    -- phase pays it: a green only where its death spoils the clear (M.greenPaid). -> its chance
+    -- to die, the HP it is likely to lose, and its loss (W.win, W.death); 0s for any other act
+    local function setDown(a, gone)
+        local t = a.dropExposure and byId[a.targetId]
+        if not t or (t.faction == "green" and not M.greenPaid(start, t, gated)) then return 0, 0, 0 end
+        local die, taken = exposureRisk({ exposure = a.dropExposure }, a.dropHp, gone, odds)
+        return die, taken, loss(W, start, t.charId)
+    end
+
     -- the beam's exposure term, memoised: the same act, HP and kills recur across the beam
     local risks = {}
     local function risk(a, hp, gone)
+        -- the kills that change it: of the carrier's strikers and the set-down unit's
         local ids = {}
-        for _, s in ipairs(a.exposure or {}) do
-            if gone[s.id] then ids[#ids + 1] = s.id end
+        for _, list in ipairs({ a.exposure or {}, a.dropExposure or {} }) do
+            for _, s in ipairs(list) do
+                if gone[s.id] then ids[#ids + 1] = s.id end
+            end
         end
         -- a re-listed act (menusFor) is read on its own map: the same act there is another risk
         local k = key(a) .. "#" .. hp .. "#" .. table.concat(ids, ",") .. "#" .. (a.map or "")
         local r = risks[k]
         if not r then
             local die, taken = exposureRisk(a, hp, gone, odds)
-            r = loss(W, start, a.unit) * die + W.taken * taken
-            -- a Drop's unit set down (Bot's dropExposure), at its own HP, paid as the judged
-            -- phase pays it: a green only where its death spoils the clear (M.greenPaid)
-            local t = a.dropExposure and byId[a.targetId]
-            if t and (t.faction ~= "green" or M.greenPaid(start, t, gated)) then
-                local dDie, dTaken = exposureRisk({ exposure = a.dropExposure }, a.dropHp, gone, odds)
-                r = r + loss(W, start, t.charId) * dDie + W.taken * dTaken
-            end
+            local dDie, dTaken, dLoss = setDown(a, gone)
+            r = loss(W, start, a.unit) * die + W.taken * taken + dLoss * dDie + W.taken * dTaken
             risks[k] = r
         end
         return r
@@ -2074,7 +2081,9 @@ function M.plan(Bot, board, sight, style, opts)
             for _, a in ipairs(goal and c.acts or {}) do
                 local t = turnsTo(c.unit, goal.tile, endTile(a), goal.beside)
                 if t and goal.turns - t > M.DUST
-                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), cap) then
+                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), cap)
+                    -- and a Drop's unit set down within it too
+                    and M.admits((setDown(a, {})), cap) then
                     ranked[#ranked + 1] = { a = a, g = goal.turns - t }
                 end
             end
@@ -2761,10 +2770,15 @@ function M.plan(Bot, board, sight, style, opts)
                 judged = judged - loss(W, st, g.charId) * die[g.id]
             end
             local by = sortedKeys(strikers[g.id])   -- a list: the record is logged as JSON
-            -- where the plan leaves it: a dropped green on its drop tile (it read the carrier's)
+            -- where the plan leaves it: a dropped green on its drop tile, a carried one on its
+            -- carrier's (it read the board's tile)
             local c = (st.carry or {})[g.id]
-            st.predict[#st.predict + 1] = { id = g.id, charId = g.charId,
-                                            x = c and c.x or g.x, y = c and c.y or g.y,
+            local gx, gy = g.x, g.y
+            if c and c.x then gx, gy = c.x, c.y end
+            for _, p in ipairs(c and c.by and planned or {}) do
+                if p.unit.id == c.by then gx, gy = p.x, p.y end
+            end
+            st.predict[#st.predict + 1] = { id = g.id, charId = g.charId, x = gx, y = gy,
                                             hp = g.hp, die = die[g.id], taken = taken[g.id],
                                             strikes = struck[g.id], strikers = by,
                                             green = true }
@@ -3100,8 +3114,9 @@ function M.plan(Bot, board, sight, style, opts)
         local most, sum = 0, 0
         for _, a in ipairs(st.acts) do
             local die = (exposureRisk(a, st.hp[a.unitId] or a.unitHp, st.gone, odds))
-            if die > most then most = die end
-            sum = sum + die
+            local dDie = (setDown(a, st.gone))   -- a Drop's unit set down, the risk's own term
+            most = math.max(most, die, dDie)
+            sum = sum + die + dDie
         end
         local function r4(x) return math.floor(x * 1e4 + 0.5) / 1e4 end
         return { base = r4(st.base), max_die = r4(most), sum_die = r4(sum) }

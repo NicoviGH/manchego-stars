@@ -11456,9 +11456,10 @@ end
 -- Mansel down in reach of two killers and Canto'd away, and the game was lost on turn 5): A, a
 -- Canto unit, carries G, whose death ends the game. A may hold where it stands, carrying G, at
 -- the cost of a 5-HP blow, or Drop G on any tile beside it, every one in X's reach, and move on
--- to a safe tile. The beam ranks partial plans by each act's exposure: a Drop's was A's alone,
--- so the twelve drops all outranked the hold, filled the beam (M.BEAM), and the judged phase
--- never saw a plan that kept G carried. A Drop now pays the exposure of the unit it sets down.
+-- to a safe tile. A unit's menu keeps every Drop and the PER_UNIT best of its other acts by their
+-- own score, which reads each act's exposure: a Drop's was A's alone, so the drops all outscored
+-- the hold, the hold was cut, and the judged phase never saw a plan that kept G carried. A Drop
+-- now pays the exposure of the unit it sets down.
 do
     local A = blue(0x01, 0, 2, 2, { minRange = false, carrying = 0x30, hp = 30 })
     local G = blue(0x30, 5, 2, 2, { faction = "green", hp = 5, onField = false, carriedBy = 0x01 })
