@@ -4522,7 +4522,11 @@ do
         cpu.write(r, v)
     end, breakpoint = function() return 1 end, unbreak = function() end }, { __index = cpu })
     local GHOST, BLUE, HIDDEN, SEEN = 0x200, 0x100, 0x300, 0x400
+    -- liftRemembered's gBmMapFog write for a struct on x = LIFTED: every fake map row is at 0,
+    -- so a cell's address is its x (sight's cell())
+    local lifts, LIFTED = 0, 0xAB
     local function write8(a, v)
+        if v == 1 and a == LIFTED then lifts = lifts + 1 end
         if a == GHOST + Sight.UNIT_X and v == 2 then
             placed = placed + 1
             if raise then error("raised in the scope") end
@@ -4543,6 +4547,18 @@ do
                               Board = Board, map = function() return 3, 3 end,
                               chapter = function() return 1 end, turn = function() return 1 end,
                               board = function() return board end })
+    -- #739 (ADR 0507): a red in sight at the read whose struct a refresh has since fogged
+    -- (US_BIT9 in struct Unit +0C state, as a staged plan's leaves it) is lifted out of the fog
+    -- for a danger read, with no ghost and no retry memory. Its struct stands on x = LIFTED
+    ram[SEEN + Sight.UNIT_X], ram[SEEN + 0x0C] = LIFTED, Board.US_BIT9
+    sight.danger(0, 0)
+    check(lifts, 1, "liftRemembered: an in-sight red fogged by a refresh is lifted")
+    ram[SEEN + Sight.UNIT_X], ram[SEEN + 0x0C] = seenRed.x, nil
+    -- plays answers from the board as read, not the US_BIT9 a refresh wrote (struct Unit +0C state)
+    ram[SEEN + 0x0C] = Board.US_BIT9
+    check(sight.plays(seenRed), true, "plays: in sight at the read, though its struct is now fogged")
+    ram[SEEN + 0x0C] = nil
+    sight.refresh()
     sight.sighted({ { id = 7, charId = 3, classId = 9, x = 2, y = 1 } })
     local g = sight.ghostOf(ghost)
     check(g and (g.x .. "," .. g.y), "2,1", "ghost: on its last-seen tile; the hidden red there blocks nothing")
@@ -4597,6 +4613,14 @@ do
     sight.arrived({ { id = 7, charId = 3, classId = 9, turn = 4 } })
     check(refreshes, 1, "ghost: a changed arrival refreshes (a ghost matches on it)")
     sight.refresh = plain
+end
+
+-- M.viewRange (ADR 0507): bmunit.c GetUnitFogViewRange, the chapter's vision, +5 for a thief,
+-- plus the Torch's turns (the low nibble of struct Unit +31; the high one is the barrier's)
+do
+    check(Sight.viewRange(3, 0, 0), 3, "viewRange: the chapter's vision")
+    check(Sight.viewRange(3, Sight.CA_THIEF, 0), 8, "viewRange: a thief sees 5 further")
+    check(Sight.viewRange(3, 0, 0x42), 5, "viewRange: the Torch's turns, not the barrier's")
 end
 
 -- M.ghostPlacing (#713): placing only in a ghostly scope's own body, once
