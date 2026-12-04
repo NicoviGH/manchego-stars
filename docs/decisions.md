@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-502 decisions. Read this index, then open the two or three you need — the whole
+503 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -344,6 +344,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0503` | [An over-cap assault is judged again without its deadliest striker](decisions/0503-an-over-cap-assault-is-judged-again-without-its-deadliest-striker.md) | 2026-12-02 | #764 #510 |
 | `0504` | [A chest a known looter closes stays in the ledger while the looter can be killed](decisions/0504-a-looter-closed-chest-stays-in-the-ledger.md) | 2026-12-02 | #764 #510 |
 | `0505` | [A hold prefers a tile no enemy reaches](decisions/0505-a-hold-prefers-a-tile-no-enemy-reaches.md) | 2026-12-03 | #764 #510 |
+| `0506` | [A Drop pays for the unit it sets down](decisions/0506-a-drop-pays-for-the-unit-it-sets-down.md) | 2026-12-04 | #764 #510 |
 
 ---
 

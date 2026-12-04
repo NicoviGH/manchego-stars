@@ -11452,6 +11452,54 @@ do
           "canto: a Drop's key reads back with both tiles")
 end
 
+-- test_a_drop_pays_for_the_unit_it_sets_down (vanilla Ch19 s4009, #764: Kyle set the escort
+-- Mansel down in reach of two killers and Canto'd away, and the game was lost on turn 5): A, a
+-- Canto unit, carries G, whose death ends the game. A may hold where it stands, carrying G, at
+-- the cost of a 5-HP blow, or Drop G on any tile beside it, every one in X's reach, and move on
+-- to a safe tile. A unit's menu keeps every Drop and the PER_UNIT best of its other acts by their
+-- own score, which reads each act's exposure: a Drop's was A's alone, so the drops all outscored
+-- the hold, the hold was cut, and the judged phase never saw a plan that kept G carried. A Drop
+-- now pays the exposure of the unit it sets down.
+do
+    local A = blue(0x01, 0, 2, 2, { minRange = false, carrying = 0x30, hp = 30 })
+    local G = blue(0x30, 5, 2, 2, { faction = "green", hp = 5, onField = false, carriedBy = 0x01 })
+    local X = red(0x81, 6, 2, { minRange = 1, maxRange = 1 })
+    local lethal = { takenHit = 100, takenDmg = 99, takenHits = 1, takenCrit = 0 }
+    local o = {
+        objective = { kind = "rout", gameOver = { 0x30 } },
+        reach = { [0x01] = tiles({ 2, 2 }), [0x81] = tiles({ 6, 2 }, { 3, 1 }, { 3, 2 }, { 3, 3 },
+                                                           { 1, 1 }, { 1, 2 }, { 1, 3 }, { 2, 0 },
+                                                           { 2, 4 }, { 2, 1 }, { 2, 3 }) },
+        danger = { ["2,2"] = 1, ["1,2"] = 1, ["3,2"] = 1, ["2,1"] = 1, ["2,3"] = 1 },
+        dropOn = { ["1,2"] = true, ["3,2"] = true, ["2,1"] = true, ["2,3"] = true },
+        fc = { [0x01] = { [0x81] = { ["2,2"] = { takenHit = 100, takenDmg = 5, takenHits = 1,
+                                                  takenCrit = 0 } } },
+               [0x30] = { [0x81] = { ["1,2"] = lethal, ["3,2"] = lethal, ["2,1"] = lethal,
+                                     ["2,3"] = lethal } } },
+        enemyPhase = function(plan)
+            local c = plan.carry and plan.carry[0x30]
+            if c and c.by == 0x01 then
+                return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 5,
+                           takenHits = 1, takenCrit = 0, targetHp = 30 } }
+            end
+            return { { enemy = 0x81, target = 0x30, takenHit = 100, takenDmg = 99,
+                       takenHits = 1, takenCrit = 0, targetHp = 5 } }
+        end,
+    }
+    local s = sightOf(o)
+    s.cantoTiles = function(_, a)
+        if a.act ~= "drop" then return {} end
+        return tiles({ 0, 0 }, { 0, 4 }, { 4, 4 })
+    end
+    local a, plan = Planner.plan(B, boardOf(A, G, X), s, style("bold"))
+    check(a and a.act, "wait", "drop: A keeps G carried rather than set it down to die")
+    local g
+    for _, p in ipairs(plan and plan.predict or {}) do
+        if p.id == 0x30 then g = p.die end
+    end
+    check(g, 0, "drop: the carried escort meets no strike")
+end
+
 -- test_an_avoid_claim_holds_on_a_canto_tile: P, a Canto unit, may Rescue G from (1,0) and move
 -- on to (0,0) or (2,0). (2,0) is in the archer's reach and an avoid claim keeps P out of it,
 -- so no Canto move ends there; (0,0) is still offered.
