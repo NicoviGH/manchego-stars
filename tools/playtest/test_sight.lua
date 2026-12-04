@@ -4546,6 +4546,11 @@ do
     sight.sighted({ { id = 7, charId = 3, classId = 9, x = 2, y = 1 } })
     local g = sight.ghostOf(ghost)
     check(g and (g.x .. "," .. g.y), "2,1", "ghost: on its last-seen tile; the hidden red there blocks nothing")
+    -- #739: a red in sight on the board as read plays in the judged phases, though the plan's
+    -- staged units leave it in fog (each decision's refresh sets its US_BIT9); a fogged red
+    -- never seen does not
+    check(sight.plays(seenRed), true, "plays: a red in sight on the board as read")
+    check(sight.plays(hidden), false, "plays: a fogged red not seen, remembered or a ghost")
     -- the outermost sandbox's state load puts memory back (Sight.machine); the fake CPU's
     -- does not, so the test does: the ghost's struct back on its true tile
     local function loaded() at(ghost, 0, 0) end

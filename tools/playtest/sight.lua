@@ -63,8 +63,9 @@
 --                            attempt and not remembered by a retry, played from its last-seen
 --                            tile in the danger maps and both judged phases -- what a player
 --                            knows of it. nil when another unit holds that tile.
---   plays(u)                 whether a fogged red plays as seen: knows(u), or a ghost placed
---                            in the sandbox open now (placeGhosts)
+--   plays(u)                 whether a fogged red plays as seen: knows(u), a ghost placed
+--                            in the sandbox open now (placeGhosts), or one in sight on the
+--                            board as read, which a staged plan's refresh put in fog (#739)
 --   danger(x, y)             gBmMapRange after GenerateDangerZoneRange(FALSE), fog and roofs as
 --                            the game shows them, a remembered unit's tile lifted out of the
 --                            fog for the call: 0 when no enemy reaches (x, y), else its
@@ -4336,7 +4337,31 @@ function M.new(outer)
     end
     -- u's ghost tile on the board as read, nil when it has none or its tile is taken
     function s.ghostOf(u) return boardGhosts()[u.id] end
-    function s.plays(u) return s.knows(u) or (ghosts and ghosts[u.id]) == true end
+    -- The reds in sight on the board as read (units(): not `fogged`), by id. Every enemy
+    -- decision in a judged phase begins with RefreshEntityBmMaps (M.decisionCalls), which in the
+    -- red phase rewrites each red's US_BIT9 to what the plan's staged units see (bmmap.c
+    -- RefreshUnitsOnBmMap), so a plan that walks away from an enemy in plain sight hid it from
+    -- every decision after the first, and the game's enemy, which ignores the fog, struck at a
+    -- read of 0 (vanilla Ch19 s4009 a1 turn 3: Marisa at (19,19), Druid 153 seen at (22,17),
+    -- read 0, then 0.39 once a replan found it fogged and a ghost; #739). The player saw it
+    -- there, as a ghost's last sighting (#713): it plays.
+    -- Kept per board read (the units() list itself): decides asks it once per enemy per
+    -- judged phase, inside sandboxes, where keptRead keeps nothing.
+    local inSightOf = setmetatable({}, { __mode = "k" })
+    local function inSight()
+        local list = units()
+        local out = inSightOf[list]
+        if out then return out end
+        out = {}
+        for _, o in ipairs(list) do
+            if o.faction == "red" and o.onField and not o.fogged then out[o.id] = true end
+        end
+        inSightOf[list] = out
+        return out
+    end
+    function s.plays(u)
+        return s.knows(u) or (ghosts and ghosts[u.id]) == true or inSight()[u.id] == true
+    end
     -- fn(call, proc) as a sandbox's body that may place the ghosts (placeGhosts): they stand on
     -- their tile until that sandbox returns, when M.batching's journal writes their structs and
     -- cells back. A sandbox opened inside one that placed them reads them where that one's play
@@ -4372,12 +4397,12 @@ function M.new(outer)
             end
         end
     end
-    -- Inside a sandbox: every remembered red's tile out of the fog (gBmMapFog 1), the one test
+    -- Inside a sandbox: every red that plays (s.plays) lifted out of the fog (gBmMapFog 1), the one test
     -- GenerateDangerZoneRange skips a fogged unit by (bmidoten.c), so its reach counts as if seen.
     -- Where each stands and its fog bit are read off its unit struct, not the board's snapshot:
     -- inside nextPhase the first phase has moved them (armyReply's danger read)
     local function liftRemembered()
-        if not remembered and not ghosts then return end
+        if not remembered and not ghosts and next(inSight()) == nil then return end
         for _, o in ipairs(units()) do
             local st = mem.u32(o.addr + UNIT_STATE)
             -- counts as seen (M.playsAsSeen): in sight, its tile is already out of the fog
