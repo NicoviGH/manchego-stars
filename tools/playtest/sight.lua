@@ -67,8 +67,9 @@
 --                            in the sandbox open now (placeGhosts), or one in sight on the
 --                            board as read, which a staged plan's refresh put in fog (#739)
 --   danger(x, y)             gBmMapRange after GenerateDangerZoneRange(FALSE), fog and roofs as
---                            the game shows them, the tile of every red that plays (plays(u))
---                            lifted out of the fog for the call: 0 when no enemy reaches (x, y), else its
+--                            the game shows them, the tile of every red that plays
+--                            (plays(u)) lifted out of the fog for the call: 0 when no enemy
+--                            reaches (x, y), else its
 --                            COVERAGE -- GenerateUnitCompleteAttackRange adds 1 for every tile
 --                            an enemy could strike it from, so it is not an enemy count.
 --   threat(e) -> function(x, y) -> coverage: GenerateDangerZoneRange itself, every other enemy
@@ -381,14 +382,11 @@ M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
 -- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
 -- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
 M.CA_CANTO = 1 << 1
--- How far unit-struct `addr`'s side sees in fog (bmunit.c GetUnitFogViewRange): the chapter's
--- vision (gPlaySt +0D), +5 for CA_THIEF (include/bmunit.h, 1 << 3), plus the Torch's turns
--- left (struct Unit +31, its low nibble: torchDuration). `attrs` = its UNIT_CATTRIBUTES. Pure.
-M.CA_THIEF = 1 << 3
-local UNIT_TORCH = 0x31
-function M.viewRange(vision, attrs, torchByte)
-    return vision + ((attrs & M.CA_THIEF) ~= 0 and 5 or 0) + (torchByte & 0x0F)
-end
+-- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
+-- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
+-- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
+-- vision is what lifts it (ADR 0507). Pure.
+function M.replyStrikable(fogged, d, view) return not fogged or d <= view end
 -- The acts that hand a Canto unit its second move: any but Wait, Combat or Staff
 -- (TryMakeCantoUnit's switch) of those the bot plays and drives one through (harness
 -- awaitActed's `canto`).
@@ -5122,20 +5120,20 @@ function M.new(outer)
                 { u.addr, e.addr, t.x, t.y, slot } }, "actor")
         end
         local options = {}
-        local vision = mem.u8(S.gPlaySt + PLAY_VISION)
         for _, u in ipairs(ours) do
             local weapons, tiles, uhp = s.weapons(u) or {}, reach(u), mem.u8(u.addr + UNIT_HP)
             -- a red the first phase left in fog (US_BIT9, as its refresh set it) that plays
             -- (remembered, a ghost, or in sight at the board read: s.plays) is a target only from
-            -- a tile the striker sees it from: bmtarget.c lists no unit on a fogged tile
-            local view = M.viewRange(vision, attrsOf(u.addr), mem.u8(u.addr + UNIT_TORCH))
+            -- a tile the striker sees it from (M.replyStrikable). The bit is the first phase's
+            -- refresh: a reply kill that moves a striker does not re-light the fog for the next
+            local view = call(S.GetUnitFogViewRange, { u.addr })
             for _, e in ipairs((safe or {})[u.id] and {} or reds) do
                 local ex, ey = at(e)
                 local ehp, read = mem.u8(e.addr + UNIT_HP), {}
                 local fogged = not M.playsAsSeen(Board, mem.u32(e.addr + UNIT_STATE), false)
                 for _, t in ipairs(tiles) do
                     local d = math.abs(t.x - ex) + math.abs(t.y - ey)
-                    if fogged and d > view then
+                    if not M.replyStrikable(fogged, d, view) then
                         read[d] = false
                     elseif read[d] == nil then
                         local wp = Board.weaponFor(weapons, t.x, t.y, ex, ey)

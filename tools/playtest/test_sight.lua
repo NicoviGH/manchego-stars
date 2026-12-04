@@ -4615,12 +4615,17 @@ do
     sight.refresh = plain
 end
 
--- M.viewRange (ADR 0507): bmunit.c GetUnitFogViewRange, the chapter's vision, +5 for a thief,
--- plus the Torch's turns (the low nibble of struct Unit +31; the high one is the barrier's)
+-- M.replyStrikable (ADR 0507): the army's reply strikes a red in fog only from within the
+-- striker's fog view range (bmtarget.c lists no unit on a fogged tile); one in sight from anywhere
 do
-    check(Sight.viewRange(3, 0, 0), 3, "viewRange: the chapter's vision")
-    check(Sight.viewRange(3, Sight.CA_THIEF, 0), 8, "viewRange: a thief sees 5 further")
-    check(Sight.viewRange(3, 0, 0x42), 5, "viewRange: the Torch's turns, not the barrier's")
+    check(Sight.replyStrikable(false, 6, 3), true, "replyStrikable: in sight, any distance")
+    check(Sight.replyStrikable(true, 3, 3), true, "replyStrikable: in fog, within the view range")
+    check(Sight.replyStrikable(true, 4, 3), false, "replyStrikable: in fog, past the view range")
+    -- and the reply's option loop asks it, with the game's own view range
+    local reply = sightSrc:match("local function armyReply%(.-\n    end\n")
+    check(reply ~= nil and reply:find("call%(S%.GetUnitFogViewRange, { u%.addr }%)") ~= nil
+          and reply:find("not M%.replyStrikable%(fogged, d, view%)") ~= nil, true,
+          "replyStrikable: armyReply gates its strike options on it")
 end
 
 -- M.ghostPlacing (#713): placing only in a ghostly scope's own body, once

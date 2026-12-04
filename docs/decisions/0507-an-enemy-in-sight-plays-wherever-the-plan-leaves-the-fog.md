@@ -31,9 +31,9 @@ when the board was read, so the plan that hid the enemy was the one plan that co
 reply (`armyReply`) may now strike more reds standing in fog: a remembered one, a ghost, or one in
 sight at the read that the first phase walked into fog. The game lists no unit on a fogged tile
 as a target (bmtarget.c), so a strike on a red whose fog bit is set is read only from a tile
-within the striker's fog view range (`M.viewRange`, bmunit.c GetUnitFogViewRange: the chapter's
-vision, +5 for a thief, plus the Torch's turns). Before, a long-range tome could read a kill on
-an enemy six tiles into the fog.
+within the striker's fog view range (`M.replyStrikable`; the range is the game's own
+GetUnitFogViewRange: the chapter's vision, +5 for a thief, plus the Torch's turns). Before, a
+long-range tome could read a kill on an enemy six tiles into the fog.
 
 **What it is not.** It does not lift the fog: an enemy the board read shows nowhere still plays
 only as a retry remembers it or as a ghost. Closings' looter replay (`s.closings`) still asks
