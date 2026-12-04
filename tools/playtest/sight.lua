@@ -63,11 +63,13 @@
 --                            attempt and not remembered by a retry, played from its last-seen
 --                            tile in the danger maps and both judged phases -- what a player
 --                            knows of it. nil when another unit holds that tile.
---   plays(u)                 whether a fogged red plays as seen: knows(u), or a ghost placed
---                            in the sandbox open now (placeGhosts)
+--   plays(u)                 whether a fogged red plays as seen: knows(u), a ghost placed
+--                            in the sandbox open now (placeGhosts), or one in sight on the
+--                            board as read, which a staged plan's refresh put in fog (#739)
 --   danger(x, y)             gBmMapRange after GenerateDangerZoneRange(FALSE), fog and roofs as
---                            the game shows them, a remembered unit's tile lifted out of the
---                            fog for the call: 0 when no enemy reaches (x, y), else its
+--                            the game shows them, the tile of every red that plays
+--                            (plays(u)) lifted out of the fog for the call: 0 when no enemy
+--                            reaches (x, y), else its
 --                            COVERAGE -- GenerateUnitCompleteAttackRange adds 1 for every tile
 --                            an enemy could strike it from, so it is not an enemy count.
 --   threat(e) -> function(x, y) -> coverage: GenerateDangerZoneRange itself, every other enemy
@@ -380,6 +382,11 @@ M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
 -- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
 -- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
 M.CA_CANTO = 1 << 1
+-- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
+-- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
+-- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
+-- vision is what lifts it (ADR 0507). Pure.
+function M.replyStrikable(fogged, d, view) return not fogged or d <= view end
 -- The acts that hand a Canto unit its second move: any but Wait, Combat or Staff
 -- (TryMakeCantoUnit's switch) of those the bot plays and drives one through (harness
 -- awaitActed's `canto`).
@@ -4336,7 +4343,31 @@ function M.new(outer)
     end
     -- u's ghost tile on the board as read, nil when it has none or its tile is taken
     function s.ghostOf(u) return boardGhosts()[u.id] end
-    function s.plays(u) return s.knows(u) or (ghosts and ghosts[u.id]) == true end
+    -- The reds in sight on the board as read (units(): not `fogged`), by id. Every enemy
+    -- decision in a judged phase begins with RefreshEntityBmMaps (M.decisionCalls), which in the
+    -- red phase rewrites each red's US_BIT9 to what the plan's staged units see (bmmap.c
+    -- RefreshUnitsOnBmMap), so a plan that walks away from an enemy in plain sight hid it from
+    -- every decision after the first, and the game's enemy, which ignores the fog, struck at a
+    -- read of 0 (vanilla Ch19 s4009 a1 turn 3: Marisa at (19,19), Druid 153 seen at (22,17),
+    -- read 0, then 0.39 once a replan found it fogged and a ghost; #739). The player saw it
+    -- there, as a ghost's last sighting (#713): it plays.
+    -- Kept per board read (the units() list itself): decides asks it once per enemy per
+    -- judged phase, inside sandboxes, where keptRead keeps nothing.
+    local inSightOf = setmetatable({}, { __mode = "k" })
+    local function inSight()
+        local list = units()
+        local out = inSightOf[list]
+        if out then return out end
+        out = {}
+        for _, o in ipairs(list) do
+            if o.faction == "red" and o.onField and not o.fogged then out[o.id] = true end
+        end
+        inSightOf[list] = out
+        return out
+    end
+    function s.plays(u)
+        return s.knows(u) or (ghosts and ghosts[u.id]) == true or inSight()[u.id] == true
+    end
     -- fn(call, proc) as a sandbox's body that may place the ghosts (placeGhosts): they stand on
     -- their tile until that sandbox returns, when M.batching's journal writes their structs and
     -- cells back. A sandbox opened inside one that placed them reads them where that one's play
@@ -4372,7 +4403,7 @@ function M.new(outer)
             end
         end
     end
-    -- Inside a sandbox: every remembered red's tile out of the fog (gBmMapFog 1), the one test
+    -- Inside a sandbox: every red that plays (s.plays) lifted out of the fog (gBmMapFog 1), the one test
     -- GenerateDangerZoneRange skips a fogged unit by (bmidoten.c), so its reach counts as if seen.
     -- Where each stands and its fog bit are read off its unit struct, not the board's snapshot:
     -- inside nextPhase the first phase has moved them (armyReply's danger read)
@@ -4382,7 +4413,7 @@ function M.new(outer)
             local st = mem.u32(o.addr + UNIT_STATE)
             -- counts as seen (M.playsAsSeen): in sight, its tile is already out of the fog
             -- (inside nextPhase once M.refresh has run, as armyReply runs it first); in fog,
-            -- remembered or a ghost on its last-seen tile (s.plays)
+            -- remembered, a ghost on its last-seen tile, or in sight at the board read (s.plays)
             if o.faction == "red" and o.onField and (st & US_HIDDEN) == 0
                 and M.playsAsSeen(Board, st, s.plays(o)) then
                 api.write8(cell(mem, S.gBmMapFog, mem.u8(o.addr + UNIT_X),
@@ -5091,12 +5122,20 @@ function M.new(outer)
         local options = {}
         for _, u in ipairs(ours) do
             local weapons, tiles, uhp = s.weapons(u) or {}, reach(u), mem.u8(u.addr + UNIT_HP)
+            -- a red the first phase left in fog (US_BIT9, as its refresh set it) that plays
+            -- (remembered, a ghost, or in sight at the board read: s.plays) is a target only from
+            -- a tile the striker sees it from (M.replyStrikable). The bit is the first phase's
+            -- refresh: a reply kill that moves a striker does not re-light the fog for the next
+            local view = call(S.GetUnitFogViewRange, { u.addr })
             for _, e in ipairs((safe or {})[u.id] and {} or reds) do
                 local ex, ey = at(e)
                 local ehp, read = mem.u8(e.addr + UNIT_HP), {}
+                local fogged = not M.playsAsSeen(Board, mem.u32(e.addr + UNIT_STATE), false)
                 for _, t in ipairs(tiles) do
                     local d = math.abs(t.x - ex) + math.abs(t.y - ey)
-                    if read[d] == nil then
+                    if not M.replyStrikable(fogged, d, view) then
+                        read[d] = false
+                    elseif read[d] == nil then
                         local wp = Board.weaponFor(weapons, t.x, t.y, ex, ey)
                         read[d] = wp and { slot = wp.slot,
                                            p = M.attackOf(strike(u, e, t, wp.slot), ehp, uhp).kill }
@@ -5249,7 +5288,9 @@ function M.new(outer)
             end
             api.write16(S.gPlaySt + PLAY_TURN, mem.u16(S.gPlaySt + PLAY_TURN) + 1)
             -- the fog as the first phase leaves it (RefreshUnitsOnBmMap sets US_BIT9 there): an
-            -- enemy that walked out of it is seen, one that walked into it is not
+            -- enemy that walked out of it is seen; one that walked into it still decides if it
+            -- plays (s.plays: remembered, a ghost, or in sight at the board read, ADR 0507), and
+            -- otherwise not
             M.refresh(api, call, S, byId)
             -- the second reds' phase begins (after the army's reply, as the game's)
             healFaction(call, byId, "red")

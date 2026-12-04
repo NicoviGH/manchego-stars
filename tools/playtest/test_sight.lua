@@ -4522,7 +4522,11 @@ do
         cpu.write(r, v)
     end, breakpoint = function() return 1 end, unbreak = function() end }, { __index = cpu })
     local GHOST, BLUE, HIDDEN, SEEN = 0x200, 0x100, 0x300, 0x400
+    -- liftRemembered's gBmMapFog write for a struct on x = LIFTED: every fake map row is at 0,
+    -- so a cell's address is its x (sight's cell())
+    local lifts, LIFTED = 0, 0xAB
     local function write8(a, v)
+        if v == 1 and a == LIFTED then lifts = lifts + 1 end
         if a == GHOST + Sight.UNIT_X and v == 2 then
             placed = placed + 1
             if raise then error("raised in the scope") end
@@ -4543,9 +4547,26 @@ do
                               Board = Board, map = function() return 3, 3 end,
                               chapter = function() return 1 end, turn = function() return 1 end,
                               board = function() return board end })
+    -- #739 (ADR 0507): a red in sight at the read whose struct a refresh has since fogged
+    -- (US_BIT9 in struct Unit +0C state, as a staged plan's leaves it) is lifted out of the fog
+    -- for a danger read, with no ghost and no retry memory. Its struct stands on x = LIFTED
+    ram[SEEN + Sight.UNIT_X], ram[SEEN + 0x0C] = LIFTED, Board.US_BIT9
+    sight.danger(0, 0)
+    check(lifts, 1, "liftRemembered: an in-sight red fogged by a refresh is lifted")
+    ram[SEEN + Sight.UNIT_X], ram[SEEN + 0x0C] = seenRed.x, nil
+    -- plays answers from the board as read, not the US_BIT9 a refresh wrote (struct Unit +0C state)
+    ram[SEEN + 0x0C] = Board.US_BIT9
+    check(sight.plays(seenRed), true, "plays: in sight at the read, though its struct is now fogged")
+    ram[SEEN + 0x0C] = nil
+    sight.refresh()
     sight.sighted({ { id = 7, charId = 3, classId = 9, x = 2, y = 1 } })
     local g = sight.ghostOf(ghost)
     check(g and (g.x .. "," .. g.y), "2,1", "ghost: on its last-seen tile; the hidden red there blocks nothing")
+    -- #739: a red in sight on the board as read plays in the judged phases, though the plan's
+    -- staged units leave it in fog (each decision's refresh sets its US_BIT9); a fogged red
+    -- never seen does not
+    check(sight.plays(seenRed), true, "plays: a red in sight on the board as read")
+    check(sight.plays(hidden), false, "plays: a fogged red not seen, remembered or a ghost")
     -- the outermost sandbox's state load puts memory back (Sight.machine); the fake CPU's
     -- does not, so the test does: the ghost's struct back on its true tile
     local function loaded() at(ghost, 0, 0) end
@@ -4592,6 +4613,19 @@ do
     sight.arrived({ { id = 7, charId = 3, classId = 9, turn = 4 } })
     check(refreshes, 1, "ghost: a changed arrival refreshes (a ghost matches on it)")
     sight.refresh = plain
+end
+
+-- M.replyStrikable (ADR 0507): the army's reply strikes a red in fog only from within the
+-- striker's fog view range (bmtarget.c lists no unit on a fogged tile); one in sight from anywhere
+do
+    check(Sight.replyStrikable(false, 6, 3), true, "replyStrikable: in sight, any distance")
+    check(Sight.replyStrikable(true, 3, 3), true, "replyStrikable: in fog, within the view range")
+    check(Sight.replyStrikable(true, 4, 3), false, "replyStrikable: in fog, past the view range")
+    -- and the reply's option loop asks it, with the game's own view range
+    local reply = sightSrc:match("local function armyReply%(.-\n    end\n")
+    check(reply ~= nil and reply:find("call%(S%.GetUnitFogViewRange, { u%.addr }%)") ~= nil
+          and reply:find("not M%.replyStrikable%(fogged, d, view%)") ~= nil, true,
+          "replyStrikable: armyReply gates its strike options on it")
 end
 
 -- M.ghostPlacing (#713): placing only in a ghostly scope's own body, once
