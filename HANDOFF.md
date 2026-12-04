@@ -13,12 +13,22 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-03; main is 20efd818 + HANDOFF commits)
+## Next session starts here (2026-12-04; main is 4c523114 + HANDOFF commits)
 
-**Do next: size Ch19** (0 of 5 clean in R7, 73 of 131 blue deaths): a Sonnet subagent sorts
-R7's Ch19 traces (`r7a19`) by what blocked each try, before any fix or replay; then Ch21 (0 of 4,
-incl. item 3's s4009 a2 cap question, below). **The order rule (Nicolas, 2026-12-03): a chapter
-with no clean clear comes before any that has one.**
+**Do next: size Ch19's turn-5 escort drop** (s4009 a1, replay `k19g`): Kyle carried Mansel
+(charId 200, the green escort whose death ends the game) and dropped them at (19,10), in enemy
+reach, under a plan read at 1.0; the try lost on turn 5 (main's `k19f`: turn 10). Then Ch21
+(0 of 4, incl. the s4009 a2 cap question, below). **The order rule (Nicolas, 2026-12-03): a
+chapter with no clean clear comes before any that has one.**
+
+- **Merged: PR #817 (4c523114, ADR 0505; #764 comments 7388251350, 7395060428), Ch19's first
+  over-cap turn.** Ch19 sized (R7, 15 tries, 0 clean): first blocker no plan under the cap 6,
+  fog killer read 0 6, Mansel lost 2, dice 1; 47 of 73 deaths came from over-cap plans. The
+  forecast is calibrated (refuted as a cause). On turn 2 a 1-HP Syrene was offered only tiles
+  an enemy reached (worst case 0 there tied with ten unreached tiles; board order won). A hold,
+  a canto step, a step aside and the retreat now break that tie by the danger zone. Replay
+  `k19g`: turns 2-4 under the cap (main over from turn 2), then the turn-5 escort drop above.
+  Later over-cap turns (5, 8-10) had no unreached tile at all: Ch19's ~48 reinforcements.
 
 - **On hold 2026-12-03, only clean chapters left:** #730 (Ch10 Amelia), #766 (Ch14), #767
   (Ch16 owed replay), #711 (Ch16 keys; Ch21's rows not reproduced). Each has one comment
