@@ -4468,6 +4468,34 @@ do
     check(where[0x01], "0,2", "holds: A holds on its next safe tile, not the exposed one")
 end
 
+-- test_a_hold_prefers_a_tile_no_enemy_reaches (#764): A, at 1 HP, reaches five tiles. X reaches
+-- the first four, but its strike there reads no damage (the AI is read to pass A by), so every
+-- tile's worst case is 0. Only (4,0) is out of X's reach. The judged phase strikes A wherever X
+-- reaches (an enemy the fog hid, shown by A's move). Board order offered A only the three
+-- reached holds, never (4,0) (vanilla Ch19 s4009: Syrene at 1 HP, ten unreached tiles left).
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 1, minRange = false })
+    local X = red(0x81, 2, 3, { minRange = false })
+    local o = {
+        objective = { kind = "survive" },
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }) },
+        danger = { ["0,0"] = 1, ["1,0"] = 1, ["2,0"] = 1, ["3,0"] = 1 },
+        enemyPhase = function(plan)
+            for _, b in ipairs(plan.blues) do
+                if b.x < 4 then
+                    return { { enemy = 0x81, target = b.unit.id, takenHit = 100, takenDmg = 5,
+                               takenHits = 1, takenCrit = 0 } }
+                end
+            end
+            return {}
+        end,
+    }
+    local _, plan = Planner.plan(B, boardOf(A, X), sightOf(o), style("careful"))
+    local where
+    for _, a in ipairs(plan and plan.acts or {}) do if a.unitId == 0x01 then where = at(a) end end
+    check(where, "4,0", "holds: of equal worst cases, the tile no enemy reaches")
+end
+
 -- test_a_unit_on_the_tile_a_teammate_needs_is_offered_a_free_one: the door at (2,0) opens
 -- only from (1,0), where J, who holds no key, stands. J's other tiles are C's and D's, whose
 -- own only other tile is J's: a loop no order of moves breaks, and J's free tile (0,2) comes
