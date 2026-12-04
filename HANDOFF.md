@@ -13,14 +13,19 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-04; main is 4c523114 + HANDOFF commits)
+## Next session starts here (2026-12-04; main is d47ffdd1 + HANDOFF commits)
 
-**Do next: size Ch19's turn-5 escort drop** (s4009 a1, replay `k19g`): Kyle carried Mansel
-(charId 200, the green escort whose death ends the game) and dropped them at (19,10), in enemy
-reach, under a plan read at 1.0; the try lost on turn 5 (main's `k19f`: turn 10). Then Ch21
-(0 of 4, incl. the s4009 a2 cap question, below). **The order rule (Nicolas, 2026-12-03): a
-chapter with no clean clear comes before any that has one.**
+**Do next: size Ch19's first over-cap death on current code** (s4009 a1, replay `k19i`): Marisa
+dies on turn 3 to a Ranger under a plan read over the cap (0.39), as on main before PR #818; the
+try now wins on turn 13 but not clean (6 blue deaths, 4 of them over-cap; 3 west chests closed by
+a Ranger, 3 east chests never offered). Then Ch21 (0 of 4, incl. the s4009 a2 cap question,
+below). **The order rule (Nicolas, 2026-12-03): a chapter with no clean clear comes before any
+that has one.**
 
+- **Merged: PR #818 (d47ffdd1, ADR 0506; #764 comment 7425816799), Ch19's turn-5 escort drop.**
+  A Drop now pays the exposure of the unit it sets down (the carrier's Canto tile alone had made
+  every Drop outscore the Wait that kept Mansel carried, and the per-unit cut dropped the Wait).
+  Replay `k19i`: Mansel carried turns 5-9, won on turn 13 (main's `k19g`: lost turn 5).
 - **Merged: PR #817 (4c523114, ADR 0505; #764 comments 7388251350, 7395060428), Ch19's first
   over-cap turn.** Ch19 sized (R7, 15 tries, 0 clean): first blocker no plan under the cap 6,
   fog killer read 0 6, Mansel lost 2, dice 1; 47 of 73 deaths came from over-cap plans. The
