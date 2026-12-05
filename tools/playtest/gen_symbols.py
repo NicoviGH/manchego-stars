@@ -290,6 +290,9 @@ WANTED = [
     'GetAvailableTileEventCommand',  # a tile's location event; Seize = 0x11 (eventinfo.c)
     'GetROMChapterStruct',      # chapter data: the goal window type +0x8C, its turn +0x8D
     'InitRN',                   # the game's own RNG seeding (rng.c)
+    'NextRN',                   # every random number the game draws (rng.c): PT_SKIPCHECK counts them
+    'NextRN_100', 'NextRN_N', 'Roll1RN', 'Roll2RN',  # NextRN's wrappers: PT_SKIPCHECK's callers (rng.c)
+    'SetLCGRNValue',            # the function after them in rng.c: where PT_SKIPCHECK's rng.c ends
     # An enemy's decision: the enemy phase's per-unit setup and its decision itself (cp_decide.c
     # CpDecide_Main's loop body, AiDecideMain).
     'RefreshEntityBmMaps',      # the unit, fog and hidden maps, rebuilt from the unit structs

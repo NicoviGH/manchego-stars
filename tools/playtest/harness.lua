@@ -15,6 +15,7 @@
 --   PLAYTEST_REPLY    -- "hold": second phases read with our units holding, the old control
 --   PLAYTEST_USEPRICE -- "off" | gold: what a plan pays per weapon use (#642, Bot.RARE_USE)
 --   PLAYTEST_SHADOW   -- a PT_USEPRICE value: each decision's shadow plan at it (#642, botrun)
+--   PLAYTEST_SKIPCHECK -- "1": each enemy phase also played cut and rewound (#764, skippedPhase)
 --                        (api.reply)
 --   PLAYTEST_DIAG     -- a diagnostic replay (PT_DIAG, JSON; INSPECT.diag, botrun.lua's api.diag)
 --   PLAYTEST_PINNED   -- a pinned decision state to load and read (PT_PINNED; api.check_pinned)
@@ -1728,6 +1729,210 @@ local function endTurn(tile, alreadyWon, phaseTurn)
     end, 900)
 end
 
+-- PT_SKIPCHECK's dice count (#764): a breakpoint on NextRN (rng.c) counts every random number
+-- the game draws, and one on each wrapper's entry (NextRN_100, NextRN_N, Roll1RN, Roll2RN) tallies
+-- the draw by its caller: the wrapper's lr, when that lr is outside rng.c (NextRN up to
+-- SetLCGRNValue, the file's next function). mGBA steps the CPU one instruction at a time while a
+-- breakpoint is set, so the phase it runs over is slower. -> a stop() that clears them and
+-- returns { total, by = { [caller] = count } }.
+function INSPECT.countDraws()
+    local out = { total = 0, by = {} }
+    local lo, hi = SYM.NextRN & ~1, SYM.SetLCGRNValue & ~1
+    local ids = { emu:setBreakpoint(function() out.total = out.total + 1 end, SYM.NextRN & ~1) }
+    for _, f in ipairs({ SYM.NextRN_100, SYM.NextRN_N, SYM.Roll1RN, SYM.Roll2RN }) do
+        ids[#ids + 1] = emu:setBreakpoint(function()
+            local lr = PROCS.raw:readRegister("lr") & ~1
+            if lr < lo or lr >= hi then out.by[lr] = (out.by[lr] or 0) + 1 end
+        end, f & ~1)
+    end
+    return function()
+        for _, id in ipairs(ids) do emu:clearBreakpoint(id) end
+        return out
+    end
+end
+-- countDraws' tally as one log line: the total, then the 12 busiest callers.
+function INSPECT.drawsLine(d)
+    local list = {}
+    for lr, n in pairs(d.by) do list[#list + 1] = { lr = lr, n = n } end
+    table.sort(list, function(a, b) return a.n > b.n or (a.n == b.n and a.lr < b.lr) end)
+    local parts = {}
+    for i = 1, math.min(12, #list) do parts[#parts + 1] = string.format("%08X:%d", list[i].lr, list[i].n) end
+    return d.total .. " draws, by caller " .. table.concat(parts, " ")
+end
+-- Every proc script's address by its symbol (PROCSCR inverted), built once.
+function INSPECT.procByName()
+    if not INSPECT.procNames then
+        INSPECT.procNames = {}
+        for addr, name in pairs(PROCSCR) do INSPECT.procNames[name] = addr end
+    end
+    return INSPECT.procNames
+end
+-- struct ProcCmd (include/proc.h): opcode, dataImm, dataPtr at +04 -- 8 bytes a command
+INSPECT.PROC_CMD_SIZE = 8
+-- proc_scrCur, proc_sleepTime and proc_lockCnt (proc.h PROC_HEADER); MuProc.fast_walk_b (mu.h)
+INSPECT.SKIP = { cur = 0x04, sleep = 0x24, lock = 0x28, muFast = 0x44 }
+-- ProcScr_MapAnimBattle's round loop, read off the script itself (mapanim_api.c): from its
+-- PROC_LABEL(0) (opcode 0x0B, label 0) up to the PROC_GOTO (0x0C) after it. -> lo, hi (hi past the GOTO), or nil when the script has no such loop, and then no
+-- battle is cut. Read once.
+function INSPECT.battleRounds(battle)
+    if INSPECT.rounds == nil then
+        INSPECT.rounds = false
+        local lo
+        for i = 0, 63 do
+            local at = battle + i * INSPECT.PROC_CMD_SIZE
+            local op, imm = ru16(at), ru16(at + 2)
+            if op == 0x00 then break end
+            if not lo and op == 0x0B and imm == 0 then lo = at end
+            if lo and op == 0x0C then INSPECT.rounds = { lo = lo, hi = at + INSPECT.PROC_CMD_SIZE }; break end
+        end
+    end
+    return INSPECT.rounds and INSPECT.rounds.lo, INSPECT.rounds and INSPECT.rounds.hi
+end
+-- PT_SKIPCHECK (#764: may a plan be judged by playing the game's own enemy phase with its
+-- showing cut?): the phase played on, with every proc's wait cut to one frame (proc_sleepTime:
+-- Proc_Sleep's countdown, proc.c), every unit walking at the game's own fast-walk speed
+-- (MuProc.fast_walk_b, mu.c), A and Start held as a player rushing the phase holds them, and a
+-- battle sent from its rounds straight to its end script, so none is shown. The game's logic
+-- runs whole; only its showing is cut. The caller saves the state before and loads it after,
+-- and owns the keys and the dice count. -> { board, frames }, or { ended = why }.
+function INSPECT.skippedPhase(startedIn)
+    local byName = INSPECT.procByName()
+    local mu, frame0 = byName.ProcScr_Mu, emu:currentFrame()
+    local battle, battleEnd = byName.ProcScr_MapAnimBattle, byName.ProcScr_MapAnimEnd
+    local lo, hi = INSPECT.battleRounds(battle)
+    for _ = 1, TUNE.enemyPhaseFrames do
+        if gameOverActive() then return { ended = "gameover" } end
+        if INSPECT.chapterWon(startedIn) then return { ended = "won" } end
+        local state = controllerState()
+        if faction() == 0 and not menuOpen() and state == "player_map_idle" then
+            return { board = BOARD.read(), frames = emu:currentFrame() - frame0 }
+        end
+        for _, p in ipairs(PROCS.live()) do
+            if ru16(p.addr + INSPECT.SKIP.sleep) > 1 then emu:write16(p.addr + INSPECT.SKIP.sleep, 1) end
+            if p.script == mu then emu:write8(p.addr + INSPECT.SKIP.muFast, 1) end
+            -- a battle in its rounds, unlocked (no round's child running): to its end script
+            local cur = lo and p.script == battle and PROCS.raw:read32(p.addr + INSPECT.SKIP.cur)
+            if cur and ru8(p.addr + INSPECT.SKIP.lock) == 0 and cur >= lo and cur < hi then
+                emu:write32(p.addr + INSPECT.SKIP.cur, battleEnd)
+            end
+        end
+        -- A held walks units at top speed (mu.c); A or Start held ends the AI's target cursor
+        -- at once (cp_perform.c AiTargetCursor_Main)
+        emu:addKey(K.A); emu:addKey(K.START)
+        local pressed = INSPECT.answerWait(state)
+        if pressed == false then return { ended = "wedged" } end
+        if pressed == nil then yield() end
+    end
+    return { ended = "timeout" }
+end
+-- PT_SKIPCHECK's cut phase, from the board as it stands, with the state loaded back after it
+-- whatever happened: the keys released, the dice count stopped, and its frames counted into
+-- INSPECT.sandboxFrames with the log stamps held still meanwhile (as a sandbox call's are), so a
+-- rewind never sends run.sh's progress backwards. -> skippedPhase's result with its `draws`, or
+-- { ended = "raised: <error>" }.
+function INSPECT.skipCheck(startedIn)
+    local st, at = emu:saveStateBuffer(), emu:currentFrame()
+    local stopDraws
+    local ok, res = pcall(function()
+        INSPECT.sandboxAt = at
+        stopDraws = INSPECT.countDraws()
+        return INSPECT.skippedPhase(startedIn)
+    end)
+    local okDraws, draws = pcall(function() return stopDraws and stopDraws() end)
+    emu:clearKey(K.A); emu:clearKey(K.START)
+    local ran = emu:currentFrame() - at
+    INSPECT.sandboxAt = nil
+    emu:loadStateBuffer(st)
+    INSPECT.sandboxFrames = INSPECT.sandboxFrames + ran
+    if not ok then return { ended = "raised: " .. tostring(res) } end
+    if not okDraws then return { ended = "raised: " .. tostring(draws) } end
+    res.draws = draws
+    return res
+end
+
+-- Where `a` and `b` (BOARD.read's) differ: unit by unit, its HP, tile, death and items.
+-- -> a list of strings, empty when they match.
+function INSPECT.boardDiff(a, b)
+    local out, byId = {}, {}
+    local function sig(u)
+        local items = {}
+        for _, it in ipairs(u.items or {}) do items[#items + 1] = it.id .. ":" .. (it.uses or "-") end
+        return string.format("hp=%s at %s,%s dead=%s field=%s items=%s", tostring(u.hp), tostring(u.x),
+            tostring(u.y), tostring(u.dead), tostring(u.onField), table.concat(items, ","))
+    end
+    for _, u in ipairs(a.units) do byId[u.id] = sig(u) end
+    for _, u in ipairs(b.units) do
+        local s = sig(u)
+        if byId[u.id] ~= s then
+            out[#out + 1] = string.format("unit %d: skipped %s / full %s", u.id, tostring(byId[u.id]), s)
+        end
+        byId[u.id] = nil
+    end
+    for id, s in pairs(byId) do out[#out + 1] = string.format("unit %d: skipped %s / full none", id, s) end
+    return out
+end
+
+-- PT_SKIPCHECK's watch over the full phase (#764): the frames each kind of showing held (battle
+-- first: its walk and camera run inside it), the frames each live proc script was up, and the
+-- dice. tick() once a frame; report() logs it all beside the cut phase's board, frames and dice,
+-- and stop() clears the dice count on any other way out.
+function INSPECT.phaseWatch(skipped)
+    local byName = INSPECT.procByName()
+    local kinds = { { "battle", byName.ProcScr_MapAnimBattle }, { "walk", byName.ProcScr_Mu },
+                    { "camera", byName.ProcScr_CamMove }, { "banner", byName.ProcScr_PhaseIntro },
+                    { "ai", byName.gProcScr_CpDecide } }
+    local clock0, frame0 = os.clock(), emu:currentFrame()
+    local held, procFrames, last, lastKind = {}, {}, frame0, nil
+    local stopDraws = INSPECT.countDraws()
+    local w = {}
+    function w.tick()
+        local now = emu:currentFrame()
+        for _, p in ipairs(PROCS.live()) do
+            local n = INSPECT.scriptName(p.script)
+            procFrames[n] = (procFrames[n] or 0) + now - last
+        end
+        if lastKind then held[lastKind] = (held[lastKind] or 0) + now - last end
+        lastKind = "other"
+        for _, k in ipairs(kinds) do
+            if k[2] and procActive(k[2]) then lastKind = k[1]; break end
+        end
+        last = now
+    end
+    function w.stop()
+        local d = stopDraws and stopDraws()
+        stopDraws = nil
+        return d
+    end
+    function w.report()
+        w.tick()
+        local draws = w.stop()
+        local parts = {}
+        for _, k in ipairs({ "battle", "walk", "camera", "banner", "ai", "other" }) do
+            parts[#parts + 1] = k .. "=" .. (held[k] or 0)
+        end
+        log(string.format("skip check: full phase %d frames, %.2f s cpu (slowed by the dice "
+            .. "count's breakpoints), %s", emu:currentFrame() - frame0, os.clock() - clock0,
+            table.concat(parts, " ")))
+        log("skip check: full " .. INSPECT.drawsLine(draws))
+        if skipped.draws then log("skip check: skipped " .. INSPECT.drawsLine(skipped.draws)) end
+        local names = {}
+        for n, f in pairs(procFrames) do names[#names + 1] = { n = n, f = f } end
+        table.sort(names, function(a, b) return a.f > b.f or (a.f == b.f and a.n < b.n) end)
+        parts = {}
+        for i = 1, math.min(30, #names) do parts[#parts + 1] = names[i].n .. "=" .. names[i].f end
+        log("skip check: proc frames " .. table.concat(parts, " "))
+        if not skipped.board then
+            log("skip check: the skipped phase ended " .. skipped.ended)
+            return
+        end
+        local diff = INSPECT.boardDiff(skipped.board, BOARD.read())
+        log(string.format("skip check: %d frames skipped vs %d full, %s", skipped.frames,
+            emu:currentFrame() - frame0, #diff == 0 and "same board" or (#diff .. " units differ")))
+        for _, d in ipairs(diff) do log("skip check:   " .. d) end
+    end
+    return w
+end
+
 -- End turn, then ride out the enemy phase. Returns "gameover" the moment the game-over
 -- screen proc appears, "player" when control comes back, "ended" if the chapter itself
 -- finished during the phase, or nil if the phase wedged (which leaves a controller fault).
@@ -1741,8 +1946,15 @@ local function runEnemyPhase(tile, alreadyWon, phaseTurn)
     -- the game's end may already be up (the final boss died to the last action's counter)
     if INSPECT.gameFinished() then return "ended" end
     local startedIn = INSPECT.startChapter()
+    -- PT_SKIPCHECK (#764): the phase played cut first, rewound, then watched in full
+    local watch = PLAYTEST_SKIPCHECK == "1" and INSPECT.phaseWatch(INSPECT.skipCheck(startedIn))
+    local function out(v)
+        if watch then watch.stop() end
+        return v
+    end
     for _ = 1, TUNE.enemyPhaseFrames do
-        if gameOverActive() then return "gameover" end
+        if watch then watch.tick() end
+        if gameOverActive() then return out("gameover") end
         -- The chapter can END during the enemy phase: a DefeatAll win fires the ending right
         -- there, and from it FE8 goes to the post-chapter save prompt and then the next
         -- chapter. No player phase is ever coming back, so waiting for one spends the whole
@@ -1750,16 +1962,18 @@ local function runEnemyPhase(tile, alreadyWon, phaseTurn)
         -- what failed clear_ch04_parley, a run that went on to reach chapter 6 (#335).
         -- A chapter ending under us is a normal exit, not a wedge, so it returns its own
         -- value and leaves no controller fault behind for the verdict to trip over.
-        if INSPECT.chapterWon(startedIn) then return "ended" end
+        if INSPECT.chapterWon(startedIn) then return out("ended") end
         -- One observation per frame, classified once: nothing runs between the two questions.
         local state = controllerState()
         if faction() == 0 and not menuOpen() and state == "player_map_idle" then
+            if watch then watch.report() end
             return "player"
         end
         local pressed = INSPECT.answerWait(state)
-        if pressed == false then return nil end
+        if pressed == false then return out(nil) end
         if pressed == nil then yield() end
     end
+    out()
     traceFailure("enemy_phase", "enemy phase reaches game over or returns player control",
         "fail:phase-timeout", nil, "controller-enemy-phase-timeout")
     return nil
@@ -2125,8 +2339,6 @@ INSPECT.msgLine = function()
     return table.concat(line)
 end
 
--- struct ProcCmd (include/proc.h): opcode, dataImm, dataPtr at +04 -- 8 bytes a command
-INSPECT.PROC_CMD_SIZE = 8
 -- scrCur as an offset from the script head: the exact PROC_* command it sits on, -1 before it
 INSPECT.procStep = function(p)
     return (p.scrCur >= p.script) and ((p.scrCur - p.script) // INSPECT.PROC_CMD_SIZE) or -1
