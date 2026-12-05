@@ -122,6 +122,17 @@ do
     -- the hold: the turns a turn event brought units on (2 has some beside the door's), never
     -- the door's own or the unit no turn event loads
     check(table.concat(Timeline.holdTurns(mem), ","), "2,5,6", "the hold: the timed arrivals' turns")
+    -- #764 principle 3: the board turns those arrivals first stood on, the waves a retry expects
+    check(#Timeline.waveTurns(mem) > 0 and #Timeline.waveTurns(mem) <= 3, true,
+          "waves: one board turn per timed sighting turn")
+    for _, t in ipairs(Timeline.waveTurns(mem)) do
+        local seen = false
+        for _, u in ipairs(tl.units) do
+            if u.appeared and u.appeared.boardTurn == t and u.appeared.timed then seen = true end
+        end
+        check(seen, true, "waves: turn " .. t .. " is a timed arrival's board turn")
+    end
+    check(#Timeline.waveTurns(nil), 0, "no memory: no waves")
     check(#tl.deaths, 1, "the one death of the attempt")
     check(tl.deaths[1].killerKey ~= nil, true, "its killer is a unit the timeline kept")
     -- a timeline is what the record stores: it must encode, and stay small

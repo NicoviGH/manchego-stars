@@ -217,9 +217,18 @@ function M.closings(sight, style, ctx, board)
         for id in pairs(ctx.recruitTalkers or {}) do watch[id] = true end
         -- a looter that holds a chest's item (M.looters): when it escapes with it, and its way
         for _, l in ipairs(M.looters(board, ctx)) do watch[l.unit.id] = true end
-        -- style.waves: no caller sets it since the guide's claims stopped playing (ADR 0464); it
-        -- is the slot #569's remembered waves would fill
-        out, paths, by = sight.closings(nil, style.waves, watch)
+        -- the waves a retry knows are coming (#764 principle 3): the chapter's own scripted
+        -- loads of each board turn an earlier attempt saw a timed reinforcement arrive
+        -- (Timeline.waveTurns, sight.knownWaves), so a looter still to come dates a chest's
+        -- deadline. Attempt 1 knows none (ADR 0464: the guide is not played), and an arrival the
+        -- fog hid was never seen (ADR 0386). style.waves stays the slot a caller may fill
+        local waves = style.waves
+        if not waves and sight.knownWaves and ctx.turn then
+            local turns = {}
+            for _, t in ipairs(Timeline.waveTurns(style.memory)) do turns[t] = true end
+            if next(turns) then waves = sight.knownWaves(turns, ctx.turn) end
+        end
+        out, paths, by = sight.closings(nil, waves, watch)
     end
     -- a sight with no simulated closings still has the remembered ones
     local dl = Timeline.deadlines(style.memory, ctx.appeared)

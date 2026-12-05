@@ -110,6 +110,7 @@ local IA_UNBREAKABLE = 1 << 3
 -- include/bmunit.h: struct Unit +0x1E u16 items[UNIT_ITEM_COUNT] (id | uses << 8)
 Board.UNIT_ITEMS, Board.ITEM_COUNT = 0x1E, 5
 Board.CONVOY_ITEM_COUNT = 100                   -- bmcontainer.h: the convoy's slots
+Board.ITEM_TORCH = 0x70                         -- include/constants/items.h (#764 principle 2)
 
 -- A shallow copy of a table: the one owner (bot.lua, planner.lua and harness.lua copy a unit,
 -- an item, a style or a goal before changing a field of it).
@@ -744,6 +745,7 @@ function Board.bind(mem, SYM)
         US_RESCUING = Board.US_RESCUING, US_RESCUED = Board.US_RESCUED, UNIT_RESCUE = Board.UNIT_RESCUE,
         ITEMDATA_STRIDE = Board.ITEMDATA_STRIDE, UNIT_ITEMS = Board.UNIT_ITEMS,
         ITEM_COUNT = Board.ITEM_COUNT, CONVOY_ITEM_COUNT = Board.CONVOY_ITEM_COUNT, copy = Board.copy,
+        ITEM_TORCH = Board.ITEM_TORCH,
         BATTLE_REAL = Board.BATTLE_REAL, ACTIONS = Board.ACTIONS,
         ACTION_COMBAT = Board.ACTION_COMBAT, ACTION_STAFF = Board.ACTION_STAFF,
         ACTION_PICK = Board.ACTION_PICK, ACTION_TRAPPED = Board.ACTION_TRAPPED,

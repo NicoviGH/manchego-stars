@@ -1254,16 +1254,16 @@ do
     local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
     check(lifts, 1, "knows: the one danger reader (dangerGrid) places the ghosts, then lifts the fog")
     -- #713: every sandbox that places ghosts is ghostly (placeGhosts asserts it at run time):
-    -- the danger and threat reads and both judged phases
+    -- the danger, threat and guard (#764) reads and both judged phases
     local _, ghostlies = src:gsub("sandbox%(ghostly%(function", "")
-    check(ghostlies, 4, "ghostly: danger, threat, enemyPhase and nextPhase")
+    check(ghostlies, 5, "ghostly: danger, threat, dangerWith, enemyPhase and nextPhase")
     local _, places = src:gsub("placeGhosts%(units%(%)%)", "")
     check(places, 2, "placeGhosts: dangerGrid and stagePhase (after our units stand)")
     local _, readers = src:gsub("call%(S%.GenerateDangerZoneRange", "")
     local _, users = src:gsub("dangerGrid%(call", "")
     users = users - select(2, src:gsub("function dangerGrid%(", ""))
-    check(readers .. "/" .. users, "1/3",
-          "knows: danger, threat and the army's reply read it there")
+    check(readers .. "/" .. users, "1/4",
+          "knows: danger, threat, the guard's read and the army's reply read it there")
     local _, fogTests = src:gsub("& Board%.US_BIT9%)", "")
     check(fogTests, 1, "the fog bit is read in playsAsSeen alone")
 
@@ -1869,6 +1869,60 @@ do
     Sight.EV_WALK_BUDGET = budget
     m.w16(EV, 0x3320)   -- CHECKSTATE sub 0 (not CHECK_ALIVE): not read
     check(Sight.aliveChecks(m, EV)[0xFA], nil, "aliveChecks: another CHECKSTATE is no life test")
+end
+
+-- countGates (#764 principle 4): a reward the ending gives only while enough greens live, read
+-- off its bytes. Modelled on vanilla Ch19's ending (ch19a-eventscript.h EventScr_089F8688):
+-- CHECK_OTHERS, SADD 7 = C + 0, SVAL 8 = 6, BLT 7 < 8 to the label past the gift, SVAL 3 = 0x10,
+-- GIVEITEMTO, LABEL, a second gift past the label (no gate), END.
+do
+    local m = fakeMem()
+    local EV = 0x08005000
+    local at = EV
+    local function put(head, ...)
+        m.w16(at, head)
+        local args = { ... }
+        for i, v in ipairs(args) do m.w16(at + 2 * i, v) end
+        at = at + ((head >> 4) & 0xF) * 2
+    end
+    local function sval(slot, v) m.w16(at, 0x0540); m.w16(at + 2, slot); m.w32(at + 4, v); at = at + 8 end
+    put(0x1925, 0)                      -- CHECK_OTHERS -> slot C
+    put(0x0620, 0x7 | (0xC << 4))       -- SADD 7 = C + 0
+    sval(8, 6)                          -- SVAL 8 = 6
+    put(0x0C45, 0x2A, 7, 8)             -- BLT label 0x2A when slot 7 < slot 8
+    sval(3, 0x10)                       -- SVAL 3 = the Light Brand
+    put(0x3720, 0xFFFF)                 -- GIVEITEMTO the leader
+    put(0x0820, 0x2A)                   -- LABEL 0x2A
+    put(0x3720, 0xFFFF)                 -- a gift every ending gives: no gate
+    put(0x0120)                         -- END
+    local gates = Sight.countGates(m, EV)
+    check(#gates, 1, "countGates: one gated gift")
+    check(gates[1].min .. " " .. string.format("%X", gates[1].item), "6 10",
+          "countGates: six greens get the Light Brand")
+    -- the branch on a slot nothing counted is no gate (the SADD copies into slot 9, not 7)
+    m.w16(EV + 6, 0x9 | (0xC << 4))
+    local none = Sight.countGates(m, EV)
+    check(#none, 0, "countGates: a branch on an unread slot gates nothing")
+end
+
+-- wavesOf (#764 principle 3): the scripted loads of the board turns a retry saw, still to come,
+-- grouped by event turn in closings' wave shape, with the AI bytes off the struct's halfwords.
+do
+    local words = {}
+    words[0x42 // 2 + 1] = 0x0103   -- ai1 3 in the low byte
+    words[0x44 // 2 + 1] = 0x0207   -- ai2 7
+    local arr = {
+        { eventTurn = 5, boardTurn = 6, classId = 0x3C, x = 2, y = 3, items = { { id = 0x6B } }, words = words },
+        { eventTurn = 5, boardTurn = 6, classId = 0x0D, x = 4, y = 3, items = {}, words = {} },
+        { eventTurn = 8, boardTurn = 9, classId = 0x0D, x = 4, y = 3, items = {}, words = {} },
+        { eventTurn = 1, boardTurn = 2, classId = 0x0D, x = 4, y = 3, items = {}, words = {} },
+    }
+    local w = Sight.wavesOf(arr, { [6] = true, [2] = true }, 3)
+    check(#w, 1, "wavesOf: a remembered turn still to come; turn 9 unseen, turn 2 past")
+    check(w[1].turn .. " " .. #w[1].units, "5 2", "wavesOf: by event turn, both loads")
+    local u = w[1].units[1]
+    check(string.format("%X %d %d %d %d %X", u.class, u.x, u.y, u.ai1, u.ai2, u.items[1]),
+          "3C 2 3 3 7 6B", "wavesOf: class, tile, AI bytes and items")
 end
 
 -- scriptEffects (#724): a turn event's bytes say who it loads and removes. E_13's turn 5 sets slot 2

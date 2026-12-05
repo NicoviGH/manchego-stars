@@ -435,6 +435,7 @@ end
 -- (the runner's list). The team is not an axis: Bot.team picks it from the map and the claims.
 -- The route is not one either: a campaign SETTING (#510 plan comment, "Lords").
 M.HOLDS = 3        -- hold tiles offered per unit (candidates), safest first
+M.GUARD_TILES = 4  -- the tiles most enemies reach that a unit's guard is read on (#764, M.guard)
 M.GENTLE = 2       -- waits, and attacks, holding a recruit-sparing weapon offered per unit,
                    -- each menu apart (#730), the best first
 
@@ -4408,6 +4409,8 @@ local function proposeOne(ctx, u)
         end
     end
     for _, a in ipairs(mends(ctx, u, open)) do add(a, "mend") end
+    -- a Torch lit where it shows the most of what threatens the army (#764 principle 2)
+    for _, a in ipairs(M.torchActs(ctx, u, waitTiles(ctx, u), ctx.light)) do add(a, "torch") end
     -- a village or chest the game lets `u` use, from the tile itself (whether it is worth
     -- the trip is the planner's: its worth against the unit's risk there, goals.lua)
     if ctx.sight.explorable then
@@ -4467,10 +4470,130 @@ local function proposeOne(ctx, u)
     -- and with one hold the unit had only exposed tiles left (Manchego Stars ch03: Braulo, at 16
     -- HP, parked beside the Mogall at an 81% chance to die while a safe tile stood free)
     for i = 2, math.min(M.HOLDS, #holds) do add(action(u, holds[i], "wait"), "hold") end
+    -- the guard (#764 principle 1, M.guard): the tile that shields the most of the army behind
+    -- it, with its shield, which the planner keeps past the per-unit cut and credits in the beam
+    bothViews(function()
+        local t, shield = M.guard(ctx, u, waitTiles(ctx, u))
+        if t then
+            local a = action(u, t, "wait")
+            if a then a.shield = shield end
+            add(a, "guard")
+        end
+    end)
     for _, a in ipairs(cantoMoves(ctx, u, acts, gain)) do add(a, a.why) end
     for _, a in ipairs(sparingWaits(ctx, u, acts)) do acts[#acts + 1] = a end
     for _, a in ipairs(sparingStrikes(ctx, u, acts, options)) do acts[#acts + 1] = a end
     return { unit = u, acts = withExposure(ctx, u, acts) }
+end
+
+-- The guard (#764 principle 1): the wait tile of `u`'s that most cuts what the enemy reaches of
+-- the army behind it, and that cut (`shield`). An act is worth what it does for the army: a unit
+-- in a doorway shields the units behind it, which its own exposure never reads, and the
+-- per-unit cut dropped it before the judged phase (whose AI paths around it) could. Read on
+-- the M.GUARD_TILES of its wait tiles the most enemies reach (sight.danger: the front they pass
+-- through), each with `u` stood there (sight.dangerWith: the game's danger zone, which paths
+-- around our units): the shield is, over every other player or green unit the enemy
+-- reaches, its stake (its worst case over its HP, at most 1) times the share of the enemies
+-- that reach it that no longer do. -> tile, shield; nil where no tile shields anyone.
+function M.guard(ctx, u, tiles)
+    local sight = ctx.sight
+    if not sight.dangerWith then return nil end
+    local front = {}
+    for _, t in ipairs(tiles) do
+        local d = sight.danger(t.x, t.y)
+        if d > 0 then front[#front + 1] = { t = t, d = d, m = manhattan(t.x, t.y, u.x, u.y) } end
+    end
+    if #front == 0 then return nil end
+    table.sort(front, function(a, b)
+        if a.d ~= b.d then return a.d > b.d end
+        if a.m ~= b.m then return a.m < b.m end
+        return tileKey(a.t.x, a.t.y) < tileKey(b.t.x, b.t.y)
+    end)
+    local behind = {}
+    for _, v in ipairs(ctx.board and ctx.board.units or {}) do
+        if v.id ~= u.id and v.onField and not v.dead
+                and (v.faction == "blue" or v.faction == "green") then
+            local d = sight.danger(v.x, v.y)
+            if d > 0 and (v.hp or 0) > 0 then
+                local stake = math.min(1, worstCase(ctx, v, v.x, v.y, nil).sum / v.hp)
+                if stake > 0 then behind[#behind + 1] = { v = v, d = d, stake = stake } end
+            end
+        end
+    end
+    if #behind == 0 then return nil end
+    local best, bestShield
+    for i = 1, math.min(M.GUARD_TILES, #front) do
+        local t = front[i].t
+        local with = sight.dangerWith(u, t.x, t.y)
+        local shield = 0
+        for _, b in ipairs(behind) do
+            local cut = b.d - with(b.v.x, b.v.y)
+            if cut > 0 then shield = shield + b.stake * cut / b.d end
+        end
+        if shield > 0 and (not bestShield or shield > bestShield) then best, bestShield = t, shield end
+    end
+    return best, bestShield
+end
+
+-- The scout's light (#764 principle 2): what `u` ending on (x, y), seeing `view` tiles through
+-- the fog, takes off the rest of the army's fog read. Information is worth acting for: each
+-- other player unit the fog read threatens (M.fogRead's die at its tile and HP) is threatened
+-- by the unseen ground within M.FOG_REACH of it, and the share of that ground the tile shows
+-- is the share of its threat the act turns into enemies in sight, which botrun's replan then
+-- plans around. -> the sum over those units of die x share; 0 on a map with no fog.
+-- `reads` (optional): M.lightReads' table, read once for every act of a candidates call.
+function M.lightReads(ctx)
+    local sight = ctx.sight
+    if not (sight.viewRange and ctx.fogRead) then return nil end
+    local fog = ctx.fogRead()
+    if #fog.unseen == 0 then return nil end
+    local out = {}
+    for _, v in ipairs(ctx.blues) do
+        local die = fog.die(v, v.x, v.y, v.hp or 0)
+        if die > 0 then
+            local near = {}
+            for _, t in ipairs(fog.unseen) do
+                if manhattan(t.x, t.y, v.x, v.y) <= M.FOG_REACH then near[#near + 1] = t end
+            end
+            if #near > 0 then out[#out + 1] = { v = v, die = die, near = near } end
+        end
+    end
+    return out
+end
+function M.scoutValue(reads, u, x, y, view)
+    local sum = 0
+    for _, r in ipairs(reads or {}) do
+        if r.v.id ~= u.id then
+            local shown = 0
+            for _, t in ipairs(r.near) do
+                if manhattan(t.x, t.y, x, y) <= view then shown = shown + 1 end
+            end
+            sum = sum + r.die * shown / #r.near
+        end
+    end
+    return sum
+end
+
+-- The Torch (#764 principle 2): when `u` may light one (sight.torches), its use on the wait
+-- tile whose light (its view plus the Torch's) takes the most off the army's fog read
+-- (M.scoutValue), the safest on a tie; none where it would show nothing.
+function M.torchActs(ctx, u, tiles, reads)
+    local sight = ctx.sight
+    if not (reads and #reads > 0 and sight.torches and sight.viewRange) then return {} end
+    local torches = sight.torches(u)
+    if #torches == 0 then return {} end
+    -- every Torch lights alike: one use, from the first that the game allows
+    local view = sight.viewRange(u) + torches[1].light
+    local best, bestV
+    for _, t in ipairs(bySafety(ctx, u, tiles)) do
+        local v = M.scoutValue(reads, u, t.x, t.y, view)
+        if v > 0 and (not bestV or v > bestV) then best, bestV = t, v end
+    end
+    local a = best and action(u, best, "item")
+    if not a then return {} end
+    -- slotKey: told apart from a Vulnerary used on the same tile
+    a.slot, a.torch, a.scout, a.slotKey = torches[1].slot, true, bestV, true
+    return { a }
 end
 
 -- `c` (a unit's proposal, propose's) with the step aside offered to `c.unit`: of the tiles
@@ -4727,6 +4850,8 @@ function M.candidates(board, sight, style, opts)
         -- a unit that has acted keeps its record until it can move again
         if u and (not actor[u.id] or not stepsToward(ctx, u, e)) then ctx.stuck[k] = e end
     end
+    -- the army's fog read per unit, once (M.lightReads): every act's scout value and the Torch
+    ctx.light = M.lightReads(ctx)
     local barred, out = {}, nil
     for _ = 0, #ctx.actors do
         for k, e in pairs(ctx.stuck) do
@@ -4745,6 +4870,21 @@ function M.candidates(board, sight, style, opts)
             end
         end
         if not more then break end
+    end
+    -- each act's light on the rest of the army (#764 principle 2, M.scoutValue): the beam
+    -- credits it and the played plan moves the scouts first (planner.lua). A Torch's own,
+    -- at its lit range, is set by M.torchActs
+    if ctx.light and #ctx.light > 0 then
+        for _, c in ipairs(out) do
+            local view = ctx.sight.viewRange(c.unit)
+            for _, a in ipairs(c.acts) do
+                if not a.torch then
+                    local e = Board.endTile(a)
+                    local v = M.scoutValue(ctx.light, c.unit, e.x, e.y, view)
+                    if v > 0 then a.scout = v end
+                end
+            end
+        end
     end
     return out, ctx
 end

@@ -350,6 +350,25 @@ function compute.holdTurns(memory)
     return out
 end
 
+-- The board turns the earlier attempts saw a turn's reinforcement first stand on (#764
+-- principle 3): M.holdTurns' sightings, by `boardTurn`, sorted, once each. Goals.closings plays
+-- the chapter's scripted loads of those turns (sight.knownWaves) as waves still to come.
+function M.waveTurns(memory) return memo("waveTurns", memory, compute.waveTurns) end
+function compute.waveTurns(memory)
+    local out, had = {}, {}
+    for _, tl in ipairs(attempts(memory)) do
+        for _, u in ipairs(tl.units or {}) do
+            local a = u.appeared
+            if a and a.boardTurn and not brought(u) and not had[a.boardTurn] then
+                had[a.boardTurn] = true
+                out[#out + 1] = a.boardTurn
+            end
+        end
+    end
+    table.sort(out)
+    return out
+end
+
 -- When this attempt loses what earlier ones lost, as early as any lost it:
 --   tiles = { ["x,y"] = the enemy phase's turn a looter or an event closed it }
 --   gone  = { [charId] = the first player turn that unit was off the map, unkilled }

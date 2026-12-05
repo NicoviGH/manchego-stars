@@ -437,6 +437,7 @@ function M.shop(gold, stock, party, short)
             for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
                 local u = o.u
                 local s = cheapest(stock, u, function(s)
+                    if kind == "torch" then return s.item == Board.ITEM_TORCH end
                     return ((s.opens or {})[u.charId] or {})[kind] == true
                 end)
                 if s and room[u.charId] > 0 and s.price[u.charId] <= gold then
@@ -559,6 +560,32 @@ end
 -- then (ties to party order): the take costs it nothing, and a full bag gives first what
 -- Bot.fullBag would send, so the next in order is tried when that gives nothing up. What the
 -- convoy cannot give either is returned, { [kind] = uses still wanted }: the shop buys it.
+-- The Torch a fog chapter wants (#764 principle 2): on a chapter whose demands hold the fog
+-- (Sight.demandsOf's "fog": its vision range is limited), one Torch (Board.ITEM_TORCH) among
+-- the fielded bags, taken from the convoy by the unit with the most room when none holds one.
+-- Writes short.torch = 1 when neither has one: Bot.shop's buy, as a key's. Lights the ground
+-- the planner prices (Bot.torchActs); a chapter with no fog wants none.
+local function takeTorch(L, party, demands, short)
+    local fog = false
+    for _, d in ipairs(demands or {}) do
+        if d.kind == "fog" then fog = true end
+    end
+    if not fog then return end
+    for _, u in ipairs(party) do
+        for _, it in ipairs(L.bags[u.charId]) do
+            if it.id == Board.ITEM_TORCH then return end
+        end
+    end
+    for _, o in ipairs(roomiest(party, function(u) return Board.ITEM_COUNT - #L.bags[u.charId] end)) do
+        for i, it in ipairs(L.pool) do
+            if it.id == Board.ITEM_TORCH and L.take(o.u.charId, i, "the fog's Torch") then
+                return
+            end
+        end
+    end
+    short.torch = 1
+end
+
 local function takeKeys(L, party, demands)
     local short = {}   -- kind -> the lock uses still wanted (the return)
     local spare = {}   -- a held item -> its uses not yet counted against a lock
@@ -677,6 +704,7 @@ function M.supply(party, convoy, benched, demands)
     giveBack(benched, false)
     takeWeapons(L, party)
     local short = takeKeys(L, party, demands)
+    takeTorch(L, party, demands, short)
     return L.acts, short
 end
 

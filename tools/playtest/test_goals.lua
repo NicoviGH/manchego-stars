@@ -188,6 +188,28 @@ do
         { gold = 0.04, death = 1000 }), 40, "worth: gold at the style's rate")
 end
 
+-- TestARememberedWaveDatesAChest (#764 principle 3): a retry whose memory saw a timed
+-- reinforcement stand on board turn 6 asks sight.closings to play the chapter's scripted loads of
+-- that turn (sight.knownWaves); with no memory (attempt 1) none.
+do
+    local board = { units = { blue(1, 0, 0) }, turn = 2 }
+    local asked, waveTurns
+    local sight = fakeSight({})
+    function sight.closings(_, waves) asked = waves; return {}, {} end
+    function sight.knownWaves(turns, now)
+        waveTurns = turns
+        return { { turn = 5, units = { { class = 0x3C, x = 1, y = 1, ai1 = 0, ai2 = 0, items = {} } } } }
+    end
+    local mem = { attempts = { { units = { { key = "r1", faction = "red", charId = 0x8D, classId = 0x3C,
+        appeared = { turn = 5, boardTurn = 6, x = 1, y = 1, timed = true } } } } } }
+    Goals.closings(sight, { memory = mem }, { turn = 2 }, board)
+    check(asked and asked[1].turn, 5, "waves: the remembered turn's loads are played")
+    check(waveTurns and waveTurns[6], true, "waves: asked by the board turn the retry saw")
+    asked = nil
+    Goals.closings(sight, {}, { turn = 2 }, board)
+    check(asked, nil, "waves: attempt 1 plays none")
+end
+
 -- TestRecruitClosesWhereTheGameRemovesIt (#699): sight.closings answers "unit:<id>" -> the enemy
 -- phase the game's AI escapes with a recruit it was asked to watch. The goal carries it: a Talk
 -- that arrives (two turns off here) after it has chance 0, one the plan leaves unmade in the phase it leaves is

@@ -359,6 +359,19 @@ function M.shadowOf(Planner, plan, splan, knob, board)
     return { knob = knob, same = same, played = played, shadow = shadow }
 end
 
+-- PT_SHADOW=wide's search (#764 principle 1's sizing): the planner's beam, per-unit cut and
+-- judged finalists, and the holds each unit is offered, each M.WIDE times as wide. -> a function
+-- that puts every one back.
+M.WIDE = 3
+function M.widen(Planner, Bot)
+    local was = { Planner.BEAM, Planner.PER_UNIT, Planner.FINAL, Bot.HOLDS }
+    Planner.BEAM, Planner.PER_UNIT = was[1] * M.WIDE, was[2] * M.WIDE
+    Planner.FINAL, Bot.HOLDS = was[3] * M.WIDE, was[4] * M.WIDE
+    return function()
+        Planner.BEAM, Planner.PER_UNIT, Planner.FINAL, Bot.HOLDS = was[1], was[2], was[3], was[4]
+    end
+end
+
 local function actOf(a)
     return { unit = a.unit, act = a.act, x = a.move.x, y = a.move.y, target = a.target,
              why = a.why, canto = a.canto,
@@ -875,6 +888,25 @@ function M.spoilingDeaths(deaths, gated)
     return out
 end
 
+-- The greens a board holds that CountGreenUnits counts (bmunit.c: every green unit not dead,
+-- one carried off the field too), or nil with no board.
+function M.greensAlive(board)
+    if not (board and board.units) then return nil end
+    local n = 0
+    for _, u in ipairs(board.units) do
+        if u.faction == "green" and not u.dead then n = n + 1 end
+    end
+    return n
+end
+
+-- The count gates a clean clear misses (#764 principle 4: Nicolas, a clean clear misses no
+-- reward): the ending's gate (`gate`, Sight.endingCount's) when fewer greens live than it needs,
+-- as { min, item, alive }. None with no gate or no count read.
+function M.gatesMissing(gate, alive)
+    if not gate or alive == nil or alive >= gate.min then return {} end
+    return { { min = gate.min, item = gate.item, alive = alive } }
+end
+
 function M.run(api)
     local Bot, Json = api.Bot, api.Json
     if api.check_pinned then
@@ -1028,6 +1060,10 @@ function M.run(api)
     -- keeps out (EventScr_StrictLoadUniqueAlly: SET_HP 0 sets US_DEAD)
     local owed = nil
     local gated, gatedRead = nil, false
+    -- the ending's count gate (#764 principle 4, Sight.endingCount: { min, item }, false for
+    -- none, nil unread) and the greens living at the last board read (CountGreenUnits' count:
+    -- every green not dead, a carried one too)
+    local greenGate, greenGateRead, greensAlive = nil, false, nil
     -- the owed recruits an earlier attempt of this chapter saw arrive (Timeline.arrivals,
     -- ADR 0436): Bot.candidates' opts.pending, the goals of units not on the board yet
     -- Then the arrivals the chapter's own turn events script (sight.scriptedUnits, #724: a unit a
@@ -1325,6 +1361,10 @@ function M.run(api)
         -- api.gated, or a read it could not finish (nil), leaves it nil, and then every green's
         -- death spoils it (ADR 0376's rule): never a pass on a read that failed
         if api.gated and not gatedRead then gated, gatedRead = api.gated(), true end
+        if api.greenGate and not greenGateRead then
+            greenGate, greenGateRead = api.greenGate(), true
+        end
+        greensAlive = M.greensAlive(after)
         if api.recruits and not owed then
             local party = {}
             for _, c in ipairs(api.party()) do party[c] = true end
@@ -1490,14 +1530,20 @@ function M.run(api)
         -- rest are kept in rec.thefts, each recovered one marked
         local stolen = M.unrecovered(rec.thefts, rec.drops)
         -- a clean clear loses no blue unit; a green's death spoils it only when the green is an
-        -- escort (its death ends the game) or gates a reward, i.e. the chapter's ending tests its
-        -- life (Nicolas, 2026-11-27, #788: vanilla Ch19's ten allied greens gate nothing). Every
-        -- death stays in rec.deaths, and the greens' in rec.greens
+        -- escort (its death ends the game) or the chapter's ending tests its life (#788). A
+        -- count gate is a reward of its own (`gates_missing`): vanilla Ch19's ending gives the
+        -- Light Brand only while six of its greens live (CHECK_OTHERS, #764 principle 4), so
+        -- no one green spoils the clear, but too few living do. Every death stays in
+        -- rec.deaths, and the greens' in rec.greens
         rec.clear = { won = outcome == "won", lost = M.spoilingDeaths(rec.deaths, gated),
                       recruits_missing = missing, rewards_missing = explore.missing(),
-                      stolen = stolen }
+                      stolen = stolen,
+                      gates_missing = M.gatesMissing(greenGate, greensAlive) }
+        -- what the ending's count gate read (Sight.endingCount: { min, item }, false for none,
+        -- nil unread) and the greens alive at the end, for the record (#764 principle 4)
+        rec.green_gate = { gate = greenGate, alive = greensAlive }
         local held = rec.clear.won and #rec.clear.lost == 0 and #rec.clear.rewards_missing == 0
-            and #stolen == 0
+            and #stolen == 0 and #rec.clear.gates_missing == 0
         if not held or (owed and #missing > 0) then rec.clean = false
         elseif owed then rec.clean = true end
         -- The graded outcomes (FR-006, FR-007), beside the clean clear. `clean` is derived
@@ -1893,6 +1939,7 @@ function M.run(api)
                                      idle = quiet >= M.GOAL_QUIET and not waitIsPlay(sight, turn),
                                      lows = lows,
                                      gated = gated,
+                                     greenGate = greenGate or nil,
                                      explored = explore.explored(), lost = explore.lost(),
                                      looted = explore.looted(),
                                      unpaid = unpaidNow(),
@@ -1964,15 +2011,27 @@ function M.run(api)
                         -- makes at another weapon-use price, judged and never played. Its frames
                         -- are not the decision's (the frame budget's `discount`); its cost is not
                         -- charged to the run's lookahead budget
+                        -- PT_SHADOW=wide (#764 principle 1's sizing): a decision with no plan
+                        -- under the cap is planned again with the search widened (M.widen),
+                        -- at the played price, so the trace says whether a wider search finds
+                        -- one under it
                         local shadow
-                        if api.shadow and plan and not pin then
+                        local wide = api.shadow == "wide"
+                        if api.shadow and plan and not pin
+                                and not (wide and plan.rank and plan.rank.admitted) then
                             local sopts = {}
                             for k, v in pairs(opts) do sopts[k] = v end
-                            sopts.usePrice, sopts.at = api.shadow, nil
+                            sopts.at = nil
+                            if not wide then sopts.usePrice = api.shadow end
                             -- the watch reads `shadowFrom` while the shadow plans, so its
                             -- frames never time the attempt out (M.decisionFrames)
                             deciding.shadowFrom = api.frames()
-                            local _, splan = api.Planner.plan(Bot, board, sight, style, sopts)
+                            local restore = wide and M.widen(api.Planner, Bot)
+                            local ok, splan = pcall(function()
+                                return select(2, api.Planner.plan(Bot, board, sight, style, sopts))
+                            end)
+                            if restore then restore() end
+                            if not ok then error(splan, 0) end
                             deciding.discount = (deciding.discount or 0) + api.frames()
                                 - deciding.shadowFrom
                             deciding.shadowFrom = nil
