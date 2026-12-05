@@ -16,6 +16,7 @@
 --   PLAYTEST_USEPRICE -- "off" | gold: what a plan pays per weapon use (#642, Bot.RARE_USE)
 --   PLAYTEST_SHADOW   -- a PT_USEPRICE value: each decision's shadow plan at it (#642, botrun)
 --   PLAYTEST_SKIPCHECK -- "1": each enemy phase also played cut and rewound (#764, skippedPhase)
+--   PLAYTEST_PLAYOUT  -- "1": each decision's finalists played through the real phase (#764, playout)
 --                        (api.reply)
 --   PLAYTEST_DIAG     -- a diagnostic replay (PT_DIAG, JSON; INSPECT.diag, botrun.lua's api.diag)
 --   PLAYTEST_PINNED   -- a pinned decision state to load and read (PT_PINNED; api.check_pinned)
@@ -1794,8 +1795,10 @@ end
 -- (MuProc.fast_walk_b, mu.c), A and Start held as a player rushing the phase holds them, and a
 -- battle sent from its rounds straight to its end script, so none is shown. The game's logic
 -- runs whole; only its showing is cut. The caller saves the state before and loads it after,
--- and owns the keys and the dice count. -> { board, frames }, or { ended = why }.
-function INSPECT.skippedPhase(startedIn)
+-- and owns the keys and the dice count. `done` (optional, the playout's): asked each frame, its
+-- true ends the phase there; by default it ends when the player has the map again.
+-- -> { board, frames }, or { ended = why }.
+function INSPECT.skippedPhase(startedIn, done)
     local byName = INSPECT.procByName()
     local mu, frame0 = byName.ProcScr_Mu, emu:currentFrame()
     local battle, battleEnd = byName.ProcScr_MapAnimBattle, byName.ProcScr_MapAnimEnd
@@ -1804,7 +1807,8 @@ function INSPECT.skippedPhase(startedIn)
         if gameOverActive() then return { ended = "gameover" } end
         if INSPECT.chapterWon(startedIn) then return { ended = "won" } end
         local state = controllerState()
-        if faction() == 0 and not menuOpen() and state == "player_map_idle" then
+        if done and done() then return { frames = emu:currentFrame() - frame0 } end
+        if not done and faction() == 0 and not menuOpen() and state == "player_map_idle" then
             return { board = BOARD.read(), frames = emu:currentFrame() - frame0 }
         end
         for _, p in ipairs(PROCS.live()) do
@@ -1848,6 +1852,69 @@ function INSPECT.skipCheck(startedIn)
     if not okDraws then return { ended = "raised: " .. tostring(draws) } end
     res.draws = draws
     return res
+end
+
+-- The playout judge (#764, PT_PLAYOUT, ADR 0510): one staged plan (`plan`, sight.enemyPhase's
+-- shape) played through the game's own red phase with dice `seed`. A decision runs inside a
+-- sandbox (sight.batch): sight.liveStage stages the plan in one nested in it and hands back the
+-- RAM writes that make the board the staged one (its player phase ended as the End command ends
+-- it). Then the game as it really stands (Sight.realState: the outermost sandbox's save) is
+-- loaded, the writes made, the phase switch's turn events skipped (RunPhaseSwitchEvents returns
+-- 0 at once: no arrival the player has not seen plays, as none plays in a judged phase), and the
+-- red phase run cut (INSPECT.skippedPhase) until the faction leaves red, the game is over or the
+-- chapter won. The state the call found is loaded back after, whatever happened: the decision's
+-- sandbox goes on as it stood, the nested stage's own game writes gone with it. `ids` are the
+-- units whose death is read after the phase (unit ids). Its frames are counted as a sandbox's,
+-- the log stamps held still. -> { dead = { [id] = true }, gameover, won, frames }, or
+-- { ended = why } (a phase that wedged, timed out or raised: its own words, never a reading).
+function INSPECT.playout(sight, plan, seed, ids)
+    local inner, at, stampWas = emu:saveStateBuffer(), emu:currentFrame(), INSPECT.sandboxAt
+    local brk, skipped, from
+    local ok, res = pcall(function()
+        local runs = sight.liveStage(plan, seed, sight.ram())
+        local real = sight.realState()
+        if real then emu:loadStateBuffer(real) end
+        INSPECT.sandboxAt, from = at, emu:currentFrame()
+        for _, r in ipairs(runs) do
+            for i = 1, #r.bytes do emu:write8(r.addr + i - 1, r.bytes:byte(i)) end
+        end
+        brk = emu:setBreakpoint(function()
+            skipped = true
+            emu:writeRegister("r0", 0)
+            emu:writeRegister("pc", PROCS.raw:readRegister("lr") & ~1)
+        end, SYM.RunPhaseSwitchEvents & ~1)
+        local startedIn = INSPECT.startChapter()
+        local red = false
+        return INSPECT.skippedPhase(startedIn, function()
+            if brk and skipped then emu:clearBreakpoint(brk); brk = nil end
+            local f = faction()
+            if f == 0x80 then red = true end
+            return red and f ~= 0x80
+        end)
+    end)
+    if brk then emu:clearBreakpoint(brk) end
+    emu:clearKey(K.A); emu:clearKey(K.START)
+    local out
+    if not ok then
+        out = { ended = "raised: " .. tostring(res) }
+    elseif res.ended and res.ended ~= "gameover" and res.ended ~= "won" then
+        out = { ended = res.ended }
+    else
+        out = { dead = {}, gameover = res.ended == "gameover", won = res.ended == "won",
+                frames = emu:currentFrame() - from }
+        for _, id in ipairs(ids) do
+            local addr = ru32(SYM.gUnitLookup + id * 4)
+            if addr == 0 or ru32(addr) == 0 or ru8(addr + 0x13) == 0
+                    or (ru32(addr + 0x0C) & BOARD.US_DEAD) ~= 0 then
+                out.dead[id] = true
+            end
+        end
+    end
+    local ran = from and emu:currentFrame() - from or 0
+    emu:loadStateBuffer(inner)
+    INSPECT.sandboxAt = stampWas
+    INSPECT.sandboxFrames = INSPECT.sandboxFrames + ran
+    return out
 end
 
 -- Where `a` and `b` (BOARD.read's) differ: unit by unit, its HP, tile, death and items.
@@ -3555,6 +3622,8 @@ INSPECT.sightApi = function()
             end,
             write16 = function(a, v) emu:write16(a, v) end,
             write32 = function(a, v) emu:write32(a, v) end,
+            -- `n` bytes of memory from `a`, as a string (sight's M.ram: the playout's stage)
+            range = function(a, n) return emu:readRange(a, n) end,
             -- `fn` runs each time the CPU reaches `addr`, before its first instruction (the
             -- game's rolls, caught by sight.lua's `played`). mGBA steps the CPU one
             -- instruction at a time while any is set, so they are cleared after the call.
@@ -4104,6 +4173,9 @@ INSPECT.botApi = function(game)
     api.usePrice = (PLAYTEST_USEPRICE ~= nil and PLAYTEST_USEPRICE ~= "") and PLAYTEST_USEPRICE or nil
     -- PT_SHADOW (#642): each decision also plans at this weapon-use price, judged, never played
     api.shadow = (PLAYTEST_SHADOW ~= nil and PLAYTEST_SHADOW ~= "") and PLAYTEST_SHADOW or nil
+    -- PT_PLAYOUT=1 (#764, ADR 0510): each decision's finalists are also played through the game's
+    -- own enemy phase (INSPECT.playout), and the pick goes by the deaths they meet there
+    api.playout = PLAYTEST_PLAYOUT == "1" and INSPECT.playout or nil
     api.dice = function() return Sight.dice(sightApi) end
     -- The game's state at the pinned decision, kept beside the trace: a board fixture (T084).
     -- The board that decision read goes beside it (.json): what a fresh emulator's load of the

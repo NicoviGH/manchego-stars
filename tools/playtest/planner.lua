@@ -805,6 +805,68 @@ function M.waitsIn(planned, dead, blues)
     return out
 end
 
+-- The playout judge (PT_PLAYOUT, #764, ADR 0510): how many times each finalist is played
+-- through the game's own enemy phase.
+M.PLAYOUT_DICE = 4
+-- The way of `ways` ({ p }, the judge's, by chance) the cumulative chance `u` (0..1) falls in.
+-- Pure. -> its index
+function M.wayAt(ways, u)
+    local acc = 0
+    for i, w in ipairs(ways) do
+        acc = acc + w.p
+        if u < acc then return i end
+    end
+    return #ways
+end
+-- Dice k's seed for decision `d` (InitRN's): fixed by the two, never the game's own state. Pure.
+function M.playoutSeed(d, k) return (d * 7919 + k * 104729) % 0x7FFFFFFF + 1 end
+-- One finalist `st` played M.PLAYOUT_DICE times: dice k on the way its stratum (k - 0.5) / n
+-- falls in (M.wayAt over st.playWays). `play(plan, k, ids)` -> INSPECT.playout's result. A
+-- protected unit dead after it, or dead to the way's own counter, is a death; a game over is one
+-- the phase reached, or a unit whose death ends the game (`gameOver`, by charId) dead in the
+-- way. Pure. -> { st, over, deaths, dice = { { deaths, dead (their ids), way (its index),
+-- gameover, won, frames } }, failed }
+function M.playoutRow(st, gameOver, play)
+    local ids, ends = {}, {}
+    for _, pr in ipairs(st.protected or {}) do
+        ids[#ids + 1] = pr.id
+        ends[pr.id] = gameOver[pr.charId] or nil
+    end
+    local row = { st = st, over = 0, deaths = 0, dice = {} }
+    for k = 1, M.PLAYOUT_DICE do
+        local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
+        local w = st.playWays[wi]
+        local r = play(w.plan, k, ids)
+        if r.ended then
+            row.failed = r.ended
+            return row
+        end
+        local dead, over = {}, r.gameover == true
+        for _, id in ipairs(ids) do
+            if w.dead[id] or r.dead[id] then
+                dead[#dead + 1] = id
+                if w.dead[id] and ends[id] then over = true end
+            end
+        end
+        row.deaths = row.deaths + #dead
+        if over then row.over = row.over + 1 end
+        row.dice[k] = { deaths = #dead, dead = dead, way = wi, gameover = over or nil,
+                        won = r.won or nil, frames = r.frames }
+    end
+    return row
+end
+-- The finalist the playouts pick of `rows` (M.playoutRow's, in rank order): the fewest game
+-- overs, then the fewest deaths, then the first (the rank's). Pure.
+function M.playoutPick(rows)
+    local best
+    for _, r in ipairs(rows) do
+        if not best or r.over < best.over or (r.over == best.over and r.deaths < best.deaths) then
+            best = r
+        end
+    end
+    return best
+end
+
 -- A finalist's staged board for sight.nextPhase: its first phase as the judge played it.
 function M.staged(st)
     local ph = st.phase
@@ -2492,15 +2554,20 @@ function M.plan(Bot, board, sight, style, opts)
         local unsplit = 0
         local ours = {}   -- [recruit id] = its blue id in the phase (sight's .joined)
         local unjoined = 0   -- the recruits no blue slot was free for (sight's .unjoined)
+        -- each way's staged board and chance, and the units its own counters killed: what the
+        -- playout judge plays (PT_PLAYOUT, ADR 0510)
+        st.playWays = {}
         for i, w in ipairs(ways) do
             if phase then cost.phases = cost.phases + 1 end
             if now then now.phases = cost.phases end
             local blues = bluesIn(w)
-            local s = phase and phase({ blues = blues, waits = M.waitsIn(planned, w.dead, blues), gone = w.gone,
-                                        reds = w.reds, joined = joined,
-                                        redWear = st.redWear, mass = w.p,
-                                        opened = st.opened, carry = st.carry,
-                                        trades = trades }) or {}
+            local args = { blues = blues, waits = M.waitsIn(planned, w.dead, blues), gone = w.gone,
+                           reds = w.reds, joined = joined,
+                           redWear = st.redWear, mass = w.p,
+                           opened = st.opened, carry = st.carry,
+                           trades = trades }
+            st.playWays[i] = { p = w.p, plan = args, dead = w.dead }
+            local s = phase and phase(args) or {}
             unsplit = unsplit + (s.unsplit or 0)
             unjoined = math.max(unjoined, s.unjoined or 0)
             cost.area_positional = cost.area_positional + (s.areaPositional or 0)
@@ -3883,6 +3950,49 @@ function M.plan(Bot, board, sight, style, opts)
     look.wear = wearCalls > 0 and wearCalls or nil
     look.wear_skipped = wearSkipped > 0 and wearSkipped or nil
     cost.look.wear, cost.look.wear_cpu_s, cost.look.wear_skipped = wearCalls, wearCpu, wearSkipped
+    -- The playout judge (PT_PLAYOUT, #764, ADR 0510): the finalists (the best M.FINAL plans
+    -- judged, by rank, as the lookahead's) are each played through the game's own enemy phase
+    -- (opts.playout: harness's INSPECT.playout), cut and rewound, M.PLAYOUT_DICE times. Dice k
+    -- plays the way of the plan's own rolls its stratum falls in (M.wayAt: the ways the judge
+    -- split, by their chances) with the enemy phase's seed k, the same seeds for every finalist,
+    -- so the finalists meet the same dice. The pick goes by the game overs met, then the
+    -- protected units' deaths (a death to the plan's own counter is the way's), then the rank. A
+    -- playout that fails (wedged, timed out, raised) leaves the rank's pick, and says why.
+    if best and opts and opts.playout then
+        local idx = {}
+        for i, j in ipairs(judgedPlans) do
+            if j.ok then idx[#idx + 1] = i end
+        end
+        table.sort(idx, function(x, y)
+            return M.outranks(judgedPlans[x].st.rank, judgedPlans[y].st.rank)
+        end)
+        local clock, rows, failed = os.clock(), {}, nil
+        for i = 1, math.min(M.FINAL, #idx) do
+            local st = judgedPlans[idx[i]].st
+            local row = M.playoutRow(st, gameOver, function(plan, k, ids)
+                if seizesIn(st) then return { dead = {} } end
+                return opts.playout(plan, M.playoutSeed(opts.playoutSeed or 0, k), ids)
+            end)
+            rows[#rows + 1] = row
+            failed = failed or row.failed
+            if failed then break end
+        end
+        -- the rank's own pick first, so a tie keeps it (it may stand outside the plain rank order:
+        -- the stall and idle rules pick too)
+        for i, r in ipairs(rows) do
+            if r.st == best and i > 1 then table.insert(rows, 1, table.remove(rows, i)) end
+        end
+        local pick = not failed and M.playoutPick(rows) or nil
+        local changed = pick and pick.st ~= best
+        if pick then best = pick.st end
+        cost.playout = { plans = #rows, failed = failed, changed = changed or nil,
+                         cpu_s = os.clock() - clock }
+        best.playout = { failed = failed, changed = changed or nil, rows = {} }
+        for _, r in ipairs(rows) do
+            best.playout.rows[#best.playout.rows + 1] = { key = planKey(r.st), over = r.over,
+                deaths = r.deaths, dice = r.dice, failed = r.failed, played = r.st == best or nil }
+        end
+    end
     if not best or #best.acts == 0 then return nil, nil, cost end
     best.lookahead = look
     -- best first; after a lookahead the finalists before the rest, whose ranks were never asked

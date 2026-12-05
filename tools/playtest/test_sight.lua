@@ -1250,13 +1250,13 @@ do
     local _, reds = src:gsub("[^n] s%.seenRed%(e%)", "")
     check(reds, 2, "playsAsSeen: keySources and holders read s.seenRed")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
-    check(plays, 3, "playsAsSeen: decides, the army's reply and the danger lift ask plays")
+    check(plays, 4, "playsAsSeen: decides, the army's reply, the danger lift and the live stage ask plays")
     local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
     check(lifts, 1, "knows: the one danger reader (dangerGrid) places the ghosts, then lifts the fog")
     -- #713: every sandbox that places ghosts is ghostly (placeGhosts asserts it at run time):
     -- the danger and threat reads and both judged phases
     local _, ghostlies = src:gsub("sandbox%(ghostly%(function", "")
-    check(ghostlies, 4, "ghostly: danger, threat, enemyPhase and nextPhase")
+    check(ghostlies, 5, "ghostly: danger, threat, enemyPhase, nextPhase and liveStage")
     local _, places = src:gsub("placeGhosts%(units%(%)%)", "")
     check(places, 2, "placeGhosts: dangerGrid and stagePhase (after our units stand)")
     local _, readers = src:gsub("call%(S%.GenerateDangerZoneRange", "")
@@ -4483,9 +4483,9 @@ end
 -- #709: both reds' phases begin with the heal: stagePhase (enemyPhase's, and nextPhase's first) after
 -- the plan's reds HP is written, and nextPhase's second after the army's reply, before it plays.
 do
-    local stage = sightSrc:match("local function stagePhase%(call, scratch, plan%).-\n    end\n")
+    local stage = sightSrc:match("local function stagePhase%(call, scratch, plan, live%).-\n    end\n")
     local hpThenHeal = "M%.stageRedHp%(api, byId, joined, plan%.reds%)"
-        .. ".-healFaction%(call, byId, \"red\"%)"
+        .. ".-if not live then healFaction%(call, byId, \"red\"%) end"
     check(stage ~= nil and stage:find(hpThenHeal) ~= nil, true,
           "healFaction: the staged phase heals the reds after the plan's HP is written")
     -- a joined recruit's wear is staged under her blue id too (#766 review): the call is given
@@ -4996,6 +4996,39 @@ do
     -- the judged phase is staged through it
     check(sightSrc:find("M%.areaWake%(api, call, scratch, byId, plan%.waits or {}, seen%.area%)") ~= nil, true,
           "stagePhase: the plan's waits run the Misc events' AI changes before the phase")
+end
+
+-- M.ramDiff (the playout's live stage, ADR 0510): the runs of changed bytes that turn RAM `a`
+-- into `b`, by address; a block the same in both is skipped whole.
+do
+    local spans = { { at = 0x1000, size = 256 }, { at = 0x5000, size = 64 } }
+    local function ram(edits)
+        local out = { spans = spans }
+        for _, r in ipairs(spans) do
+            local bytes = {}
+            for i = 1, r.size do bytes[i] = "\0" end
+            for addr, v in pairs(edits) do
+                if addr >= r.at and addr < r.at + r.size then bytes[addr - r.at + 1] = string.char(v) end
+            end
+            out[r.at] = table.concat(bytes)
+        end
+        return out
+    end
+    local a = ram({})
+    local b = ram({ [0x1005] = 1, [0x1006] = 2, [0x1008] = 3, [0x103F] = 4, [0x1040] = 5, [0x5000] = 9 })
+    local got = {}
+    for _, r in ipairs(Sight.ramDiff(a, b)) do
+        local v = {}
+        for i = 1, #r.bytes do v[i] = r.bytes:byte(i) end
+        got[#got + 1] = string.format("%X:%s", r.addr, table.concat(v, "."))
+    end
+    check(table.concat(got, " "), "1005:1.2 1008:3 103F:4.5 5000:9",
+          "ramDiff: runs by address, across a block's end, in every span")
+    check(#Sight.ramDiff(a, a), 0, "ramDiff: the same RAM, no writes")
+    local spansOf = Sight.ramSpans({ EWRAM_END = Sight.EWRAM_SIZE + 2, IWRAM_END = Sight.IWRAM_SIZE + 3 })
+    check(spansOf[1].at .. "," .. spansOf[1].size .. "," .. spansOf[2].at .. "," .. spansOf[2].size,
+          "2," .. Sight.EWRAM_SIZE .. ",3," .. (Sight.IWRAM_SIZE - Sight.STACKS),
+          "ramSpans: the GBA's sizes up to the linker's ends, IWRAM's stacks left out")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

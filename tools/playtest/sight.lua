@@ -671,6 +671,58 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     return play(1, done0 or {}, mass0 or 1), unsplit
 end
 
+-- The work RAM a live stage (s.liveStage) diffs: EWRAM whole and IWRAM up to its stacks, each the
+-- GBA's size up to the linker's end (S: SYM). IWRAM's last M.STACKS bytes are the stacks (the
+-- linker's __sp_usr 0x7E00 bytes in, the IRQ's and the BIOS's above), the BIOS's interrupt flags
+-- and the IRQ vector: no variable of the game's, and a sandbox's own frames, return loop and
+-- the BIOS halt it runs write there. Written back, they froze the live game in the BIOS's
+-- VBlank wait (run p764d). -> { { at, size } }
+M.EWRAM_SIZE, M.IWRAM_SIZE, M.STACKS = 0x40000, 0x8000, 0x1000
+function M.ramSpans(S)
+    assert(S.EWRAM_END and S.IWRAM_END, "sight: symbols.lua lacks the RAM bounds (run gen_symbols.py)")
+    return { { at = S.EWRAM_END - M.EWRAM_SIZE, size = M.EWRAM_SIZE },
+             { at = S.IWRAM_END - M.IWRAM_SIZE, size = M.IWRAM_SIZE - M.STACKS } }
+end
+-- -> { spans, [at] = bytes }
+function M.ram(cpu, S)
+    local out = { spans = M.ramSpans(S) }
+    for _, r in ipairs(out.spans) do out[r.at] = cpu.range(r.at, r.size) end
+    return out
+end
+-- The writes that turn RAM `a` into RAM `b` (M.ram's), each a run of changed bytes. Compared in
+-- blocks of M.DIFF_BLOCK first: most of the RAM is the same. Pure. -> { { addr, bytes } }, by
+-- address
+M.DIFF_BLOCK = 64
+function M.ramDiff(a, b)
+    local out = {}
+    for _, r in ipairs(a.spans) do
+        local x, y = a[r.at], b[r.at]
+        local runAt, run = nil, {}
+        local function flush()
+            if runAt then out[#out + 1] = { addr = runAt, bytes = table.concat(run) } end
+            runAt, run = nil, {}
+        end
+        for off = 0, r.size - 1, M.DIFF_BLOCK do
+            local hi = math.min(off + M.DIFF_BLOCK, r.size)
+            if x:sub(off + 1, hi) == y:sub(off + 1, hi) then
+                flush()
+            else
+                for i = off, hi - 1 do
+                    local addr = r.at + i
+                    if x:byte(i + 1) ~= y:byte(i + 1) then
+                        if not runAt or runAt + #run ~= addr then flush(); runAt = addr end
+                        run[#run + 1] = y:sub(i + 1, i + 1)
+                    else
+                        flush()
+                    end
+                end
+            end
+        end
+        flush()
+    end
+    return out
+end
+
 -- Where a sandbox's frame starts below the game's sp (the call's stack top), and where its return
 -- loop sits above that.
 function M.top(sp) return (sp - 0x180) & ~7 end
@@ -703,6 +755,12 @@ function M.machine(cpu, keep)
         -- The load puts every register back; only cpsr is kept here. A kept call loads
         -- nothing, so it reads every register first.
         local state = keep and readRegisters(cpu) or cpu.save()
+        -- every open sandbox's saved state, outermost first: its first is the game as it really
+        -- stands, what the playout judge plays on (M.realState)
+        if not keep then
+            cpu.saves = cpu.saves or {}
+            cpu.saves[#cpu.saves + 1] = state
+        end
         local cpsr, top, scratch, loop, marker, ie, svcSp
         local function returned()
             if marker then return cpu.read32(marker) == marker end
@@ -777,11 +835,19 @@ function M.machine(cpu, keep)
             end
             return fn(call, scratch)
         end)
-        if keep then writeRegisters(cpu, state) else cpu.load(state) end
+        if keep then
+            writeRegisters(cpu, state)
+        else
+            cpu.saves[#cpu.saves] = nil
+            cpu.load(state)
+        end
         if not ok then error(a, 0) end
         return a, b
     end
 end
+-- The game as it really stands while sandboxes are open: the outermost one's saved state (a
+-- decision's reads run in one, sight.batch), or nil when none is open and the emulator holds it.
+function M.realState(cpu) return cpu.saves and cpu.saves[1] end
 
 -- `cache[key]`, else read(), kept there only when no sandbox is `open()`: a read made inside one
 -- may see its writes (journaled, or a game call's own), so it is returned and dropped.
@@ -4853,8 +4919,9 @@ function M.new(outer)
     -- the enemy phase against a staged plan, inside an open sandbox (enemyPhase, nextPhase):
     -- our units stood and their HP set, armed as the plan leaves them, the reds' HP and the
     -- uses their counters to our planned attacks spent, the gone off the map. `wearing.base` is
-    -- the wear ledger (M.tally) the phase starts from: the plan's own wear on it.
-    local function stagePhase(call, scratch, plan)
+    -- the wear ledger (M.tally) the phase starts from: the plan's own wear on it. `live` (the
+    -- playout judge's s.liveStage): the game's own phase start follows, and heals the reds itself.
+    local function stagePhase(call, scratch, plan, live)
         local byId = {}
         for _, o in ipairs(units()) do byId[o.id] = o end
         for _, b in ipairs(plan.blues) do
@@ -4892,7 +4959,8 @@ function M.new(outer)
         -- after the join, which keeps her HP as it copies the struct: the plan's blows left her
         -- this HP (stageRedHp finds her under her blue id), and she is blue for the heal below
         M.stageRedHp(api, byId, joined, plan.reds)
-        healFaction(call, byId, "red")   -- the reds' phase begins: a heal tile heals before any acts
+        -- the reds' phase begins: a heal tile heals before any acts (a live stage's own start does)
+        if not live then healFaction(call, byId, "red") end
         local wearing = { base = M.stageWear(api, call, S, plan, byId, joined) }
         stageCarry(byId, plan.carry)
         -- a unit dies in the phase (a blow's kill, our counter's, a berserk strike's): a
@@ -5068,6 +5136,39 @@ function M.new(outer)
             -- each Talked recruit's new blue id ({ [red id] = blue id }): its strikes' target
             out.joined, out.unjoined = joined, unjoined
             return out
+        end)) end)
+    end
+
+    -- The playout judge (#764, ADR 0510): the memory a staged plan leaves, for the harness to play
+    -- the game's own enemy phase on (INSPECT.playout). The plan is staged as enemyPhase stages it
+    -- (stagePhase; the reds' heal is the real phase start's), then what the player cannot see
+    -- leaves the board: every red that does not play (s.plays, as `decides` reads it) is taken
+    -- off, so the real phase plays only the enemies a judged phase plays. The dice are seeded
+    -- (InitRN(seed): other dice than the game's own, which the bot never reads) and the player
+    -- phase is ended as the End command ends it (bmmenu.c CommandEffectEndPlayerPhase). All of
+    -- it happens in a sandbox, whose load puts the game back; what it changed is read off the RAM
+    -- first. `before` is M.ram(api.cpu, S) of the live game, read before the sandbox.
+    -- -> M.ramDiff's runs: the writes that turn the live game into the staged one.
+    -- the game as it really stands while this sight's sandboxes are open (M.realState), or nil
+    function s.realState() return M.realState(api.cpu) end
+    -- the work RAM as it stands now (M.ram): a live stage's `before`
+    function s.ram() return M.ram(api.cpu, S) end
+    function s.liveStage(plan, seed, before)
+        assert(S.InitRN and S.EndPlayerPhaseSideWindows and S.Proc_EndEach and S.gProcScr_PlayerPhase,
+               "sight.liveStage: symbols.lua lacks the playout's calls (run gen_symbols.py)")
+        return learningAs(true, function() return sandbox(ghostly(function(call, proc)
+            stagePhase(call, proc, plan, true)
+            for _, o in ipairs(units()) do
+                local st = mem.u32(o.addr + UNIT_STATE)
+                if o.faction == "red" and (st & US_HIDDEN) == 0 and mem.u8(o.addr + UNIT_HP) > 0
+                        and not M.playsAsSeen(Board, st, s.plays(o)) then
+                    M.takeOff(api, o, mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y))
+                end
+            end
+            call(S.InitRN, { seed })
+            call(S.EndPlayerPhaseSideWindows, {})
+            call(S.Proc_EndEach, { S.gProcScr_PlayerPhase })
+            return M.ramDiff(before, M.ram(api.cpu, S))
         end)) end)
     end
 

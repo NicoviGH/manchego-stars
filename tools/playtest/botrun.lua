@@ -1946,6 +1946,12 @@ function M.run(api)
                         local replan = playing and why
                         local opts = memo()
                         opts.at = deciding.at   -- where the planner is, for a timeout's record
+                        -- PT_PLAYOUT (#764, ADR 0510): the finalists played through the game's
+                        -- own enemy phase; the decision's index seeds their dice
+                        if api.playout then
+                            opts.playout = function(p, seed, ids) return api.playout(sight, p, seed, ids) end
+                            opts.playoutSeed = rec.plans.made + 1
+                        end
                         if replan then
                             -- the plan in hand, from the act it did not play: judged again on
                             -- this board beside the new ones (Planner.plan's opts.rest)
@@ -1986,6 +1992,22 @@ function M.run(api)
                         rec.plans.unsplit = rec.plans.unsplit + (cost.unsplit or 0)
                         rec.plans.floored = rec.plans.floored + (cost.floored or 0)
                         rec.plans.unjoined = rec.plans.unjoined + (cost.unjoined or 0)
+                        if cost.playout then
+                            -- the playout judge's decisions, finalists played, picks it changed,
+                            -- the ones that failed, and its CPU (ADR 0510)
+                            local po = rec.playout or { decisions = 0, plans = 0, changed = 0,
+                                                        failed = 0, cpu_s = 0 }
+                            po.decisions = po.decisions + 1
+                            po.plans = po.plans + cost.playout.plans
+                            po.changed = po.changed + (cost.playout.changed and 1 or 0)
+                            po.failed = po.failed + (cost.playout.failed and 1 or 0)
+                            po.cpu_s = po.cpu_s + cost.playout.cpu_s
+                            rec.playout = po
+                            if cost.playout.failed then
+                                api.log("plan: playout failed, the rank's pick stands: "
+                                    .. cost.playout.failed)
+                            end
+                        end
                         rec.plans.area_positional = rec.plans.area_positional + (cost.area_positional or 0)
                         rec.plans.area_truncated = rec.plans.area_truncated + (cost.area_truncated or 0)
                         for k, v in pairs(cost.look or {}) do
@@ -2077,6 +2099,7 @@ function M.run(api)
                                 ref = plan and plan.ref, audit = plan and plan.audit,
                                 judged = plan and plan.judged, kind = plan and plan.kind,
                                 rank = plan and plan.rank, fallback = plan and plan.fallback,
+                                playout = plan and plan.playout,
                                 protected = plan and plan.protected,
                                 considered = plan and plan.considered,
                                 gentle = plan and plan.gentle,

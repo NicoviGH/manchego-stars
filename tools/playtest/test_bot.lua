@@ -1029,6 +1029,71 @@ do
     check(pr and pr.counter <= pr.die + 1e-12, true, "counter part: within the unit's die")
 end
 
+-- The playout judge (PT_PLAYOUT, #764, ADR 0510): the finalists are played through the game's
+-- own enemy phase (opts.playout) and the pick goes by the deaths met there, then the rank. Bold
+-- strikes into the 10% counter on the rank alone; when every playout of the strike's board kills
+-- the unit and the hold's kills nothing, the hold is played. The playouts' dice are the same for
+-- every finalist (one seed per dice for the decision).
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 20, maxhp = 20 })
+    local E = red(0x81, 1, 0, { hp = 30 })
+    local function sight()
+        return sightOf {
+            reach = { [0x01] = tiles({ 0, 0 }) },
+            fc = { [0x01] = { [0x81] = {
+                ["0,0"] = fc { hit = 90, dmg = 10, hits = 1, counters = true, counterHit = 10,
+                               counterDmg = 20, counterHits = 1 } } } },
+        }
+    end
+    local seeds = {}
+    local played = 0
+    local opts = { playoutSeed = 7, playout = function(plan, seed, ids)
+        played = played + 1
+        seeds[seed] = (seeds[seed] or 0) + 1
+        check(ids[1], 0x01, "playout: the protected unit's id is read")
+        -- the strike leaves the red wounded on the staged board: that board kills our unit
+        return { dead = next(plan.reds) and { [0x01] = true } or {} }
+    end }
+    local a, rec = Planner.plan(B, boardOf(A, E), sight(), style("bold"), opts)
+    check(a and a.act ~= "attack", true, "playout: the strike's board dies in every playout, the hold is played")
+    check(rec and rec.playout and rec.playout.changed, true, "playout: the pick is the playouts', not the rank's")
+    check(played >= 2 * Planner.PLAYOUT_DICE, true, "playout: each finalist played PLAYOUT_DICE times")
+    local same = true
+    for _, n in pairs(seeds) do same = same and n == played / Planner.PLAYOUT_DICE end
+    check(same, true, "playout: every finalist meets the same seeds")
+    -- without the judge the rank strikes (the control)
+    local b = Planner.plan(B, boardOf(A, E), sight(), style("bold"))
+    check(b and b.act, "attack", "playout: the rank alone strikes")
+    -- a failed playout leaves the rank's pick and says why
+    local c, crec = Planner.plan(B, boardOf(A, E), sight(), style("bold"),
+        { playout = function() return { ended = "wedged" } end })
+    check(c and c.act, "attack", "playout: a failed playout leaves the rank's pick")
+    check(crec and crec.playout and crec.playout.failed, "wedged", "playout: the failure is said")
+end
+
+-- Planner.wayAt / playoutRow / playoutPick (ADR 0510): dice k plays the way its stratum falls in;
+-- a death to the way's own counter counts, a game-ender's death there is a game over; the pick
+-- is the fewest game overs, then deaths, then the first row.
+do
+    local ways = { { p = 0.5 }, { p = 0.25 }, { p = 0.25 } }
+    local at = {}
+    for k = 1, 4 do at[k] = Planner.wayAt(ways, (k - 0.5) / 4) end
+    check(table.concat(at, ","), "1,1,2,3", "wayAt: strata 0.125, 0.375, 0.625, 0.875")
+    local st = { protected = { { id = 1, charId = 10 }, { id = 2, charId = 20 } },
+                 playWays = { { p = 0.5, plan = "a", dead = { [1] = true } },
+                              { p = 0.5, plan = "b", dead = {} } } }
+    local row = Planner.playoutRow(st, { [10] = true }, function(plan)
+        return { dead = plan == "b" and { [2] = true } or {} }
+    end)
+    check(row.deaths .. "/" .. row.over, "4/2", "playoutRow: the way's own death and the phase's")
+    local bad = Planner.playoutRow(st, {}, function() return { ended = "timeout" } end)
+    check(bad.failed, "timeout", "playoutRow: a failed playout stops the row")
+    local r1, r2, r3 = { over = 0, deaths = 2 }, { over = 0, deaths = 1 }, { over = 1, deaths = 0 }
+    check(Planner.playoutPick({ r1, r2, r3 }), r2, "playoutPick: fewer deaths over the rank")
+    check(Planner.playoutPick({ r1, { over = 0, deaths = 2 } }), r1, "playoutPick: a tie keeps the first")
+    check(Planner.playoutPick({ r3, r1 }), r1, "playoutPick: a game over loses to any deaths")
+end
+
 -- Every weapon the Weapon Select menu lists is asked (sight.weapons), not the equipped one
 -- alone (audit 9): a sword (1) and a javelin (1-2) in the bag, the javelin strikes an enemy two
 -- tiles off; where both reach, the act's slot is the weapon whose forecast wins.

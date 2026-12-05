@@ -293,6 +293,12 @@ WANTED = [
     'NextRN',                   # every random number the game draws (rng.c): PT_SKIPCHECK counts them
     'NextRN_100', 'NextRN_N', 'Roll1RN', 'Roll2RN',  # NextRN's wrappers: PT_SKIPCHECK's callers (rng.c)
     'SetLCGRNValue',            # the function after them in rng.c: where PT_SKIPCHECK's rng.c ends
+    # The playout judge (#764, PT_PLAYOUT): a staged plan's player phase ended as the End command
+    # ends it (bmmenu.c CommandEffectEndPlayerPhase), and the phase switch's turn events skipped
+    'EndPlayerPhaseSideWindows', 'Proc_EndEach', 'RunPhaseSwitchEvents',
+    # the work RAM a staged plan is read off and written back to: its ends, the linker's (each
+    # START shares its address with the region's first variable, which this table refuses)
+    'EWRAM_END', 'IWRAM_END',
     # An enemy's decision: the enemy phase's per-unit setup and its decision itself (cp_decide.c
     # CpDecide_Main's loop body, AiDecideMain).
     'RefreshEntityBmMaps',      # the unit, fog and hidden maps, rebuilt from the unit structs

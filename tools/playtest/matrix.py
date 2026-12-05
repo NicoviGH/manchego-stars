@@ -1035,6 +1035,8 @@ PLAYTEST_ENV_KEYS = ('PT_VANILLA', 'PT_ELF', 'PT_SYMDIR', 'PT_SEED', 'PT_STATE',
                      # #764's enemy-phase skip check: each phase also played cut and rewound,
                      # a diagnostic; the game played on is the full one.
                      'PT_SKIPCHECK',
+                     # #764's playout judge: the pick also reads the game's own enemy phase.
+                     'PT_PLAYOUT',
                      # An experiment's benched units (montecarlo.py pilot --bench-vanilla): a
                      # unit that only waits makes a different run from the same start.
                      'PT_BENCH',
