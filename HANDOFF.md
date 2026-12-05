@@ -13,14 +13,25 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-04; main is d47ffdd1 + HANDOFF commits)
+## Next session starts here (2026-12-05; main is d9683b7e + HANDOFF commits)
 
-**Do next: size Ch19's first over-cap death on current code** (s4009 a1, replay `k19i`): Marisa
-dies on turn 3 to a Ranger under a plan read over the cap (0.39), as on main before PR #818; the
-try now wins on turn 13 but not clean (6 blue deaths, 4 of them over-cap; 3 west chests closed by
-a Ranger, 3 east chests never offered). Then Ch21 (0 of 4, incl. the s4009 a2 cap question,
-below). **The order rule (Nicolas, 2026-12-03): a chapter with no clean clear comes before any
-that has one.**
+**Do next: build the playout judge (#764 plan comment 7427701687).** For each decision, take
+today's search's 4 finalist plans and play each through the game's own enemy phase, cut and
+rewound, 4 times with different dice (`INSPECT.skippedPhase`, PR #820). Pick by actual deaths,
+then goals. Compare against main on the frozen Ch19 starts. Whole-army positions offered to the
+judge come next; a learned reranker only if the judge cannot afford enough plans.
+
+- **Open: PR #820 (ADRs 0508, 0509; #764 comment 7442476112), not merged.** It records why the
+  four army principles are parked: on Ch19, 5 starts x 3 attempts, 0 vs 0 clean clears, 8 vs 9
+  wins, 70 vs 92 player deaths; code on `park/764-army-principles`. It also keeps the
+  `PT_SKIPCHECK=1` probe. A cut enemy phase takes 1,834-2,739 frames against 3,924-5,491 in
+  full, and ended on the same board on 3 of 4 turns. On the fourth, one extra random draw (in
+  GenerateBestMovementScript) shifted the arriving reinforcements' stats. It was reviewed
+  (`/code-review high`), every finding was fixed, and a fresh subagent re-reviewed the fixes.
+- **Untested:** which call makes that extra draw (lead: the reinforcements' scripted moves,
+  muctrl.c); the cut phase's CPU time.
+- **Superseded:** the one-death-at-a-time Ch19 work below (PRs #817-#819) is history; the
+  turn-3 over-cap death it named next is not being chased.
 
 - **Merged: PR #818 (d47ffdd1, ADR 0506; #764 comment 7425816799), Ch19's turn-5 escort drop.**
   A Drop now pays the exposure of the unit it sets down (the carrier's Canto tile alone had made
