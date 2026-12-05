@@ -1767,22 +1767,23 @@ function INSPECT.procByName()
     end
     return INSPECT.procNames
 end
+-- struct ProcCmd (include/proc.h): opcode, dataImm, dataPtr at +04 -- 8 bytes a command
+INSPECT.PROC_CMD_SIZE = 8
 -- proc_scrCur, proc_sleepTime and proc_lockCnt (proc.h PROC_HEADER); MuProc.fast_walk_b (mu.h)
 INSPECT.SKIP = { cur = 0x04, sleep = 0x24, lock = 0x28, muFast = 0x44 }
 -- ProcScr_MapAnimBattle's round loop, read off the script itself (mapanim_api.c): from its
--- PROC_LABEL(0) (opcode 0x0B, label 0) up to the PROC_GOTO (0x0C) after it, each command 8
--- bytes. -> lo, hi (hi past the GOTO), or nil when the script has no such loop, and then no
+-- PROC_LABEL(0) (opcode 0x0B, label 0) up to the PROC_GOTO (0x0C) after it. -> lo, hi (hi past the GOTO), or nil when the script has no such loop, and then no
 -- battle is cut. Read once.
 function INSPECT.battleRounds(battle)
     if INSPECT.rounds == nil then
         INSPECT.rounds = false
         local lo
         for i = 0, 63 do
-            local at = battle + i * 8
+            local at = battle + i * INSPECT.PROC_CMD_SIZE
             local op, imm = ru16(at), ru16(at + 2)
             if op == 0x00 then break end
             if not lo and op == 0x0B and imm == 0 then lo = at end
-            if lo and op == 0x0C then INSPECT.rounds = { lo = lo, hi = at + 8 }; break end
+            if lo and op == 0x0C then INSPECT.rounds = { lo = lo, hi = at + INSPECT.PROC_CMD_SIZE }; break end
         end
     end
     return INSPECT.rounds and INSPECT.rounds.lo, INSPECT.rounds and INSPECT.rounds.hi
@@ -1831,16 +1832,20 @@ end
 -- { ended = "raised: <error>" }.
 function INSPECT.skipCheck(startedIn)
     local st, at = emu:saveStateBuffer(), emu:currentFrame()
-    INSPECT.sandboxAt = at
-    local stopDraws = INSPECT.countDraws()
-    local ok, res = pcall(INSPECT.skippedPhase, startedIn)
-    local draws = stopDraws()
+    local stopDraws
+    local ok, res = pcall(function()
+        INSPECT.sandboxAt = at
+        stopDraws = INSPECT.countDraws()
+        return INSPECT.skippedPhase(startedIn)
+    end)
+    local okDraws, draws = pcall(function() return stopDraws and stopDraws() end)
     emu:clearKey(K.A); emu:clearKey(K.START)
     local ran = emu:currentFrame() - at
     INSPECT.sandboxAt = nil
     emu:loadStateBuffer(st)
     INSPECT.sandboxFrames = INSPECT.sandboxFrames + ran
     if not ok then return { ended = "raised: " .. tostring(res) } end
+    if not okDraws then return { ended = "raised: " .. tostring(draws) } end
     res.draws = draws
     return res
 end
@@ -1883,7 +1888,7 @@ function INSPECT.phaseWatch(skipped)
     function w.tick()
         local now = emu:currentFrame()
         for _, p in ipairs(PROCS.live()) do
-            local n = PROCSCR[p.script] or string.format("%08X", p.script)
+            local n = INSPECT.scriptName(p.script)
             procFrames[n] = (procFrames[n] or 0) + now - last
         end
         if lastKind then held[lastKind] = (held[lastKind] or 0) + now - last end
@@ -2334,8 +2339,6 @@ INSPECT.msgLine = function()
     return table.concat(line)
 end
 
--- struct ProcCmd (include/proc.h): opcode, dataImm, dataPtr at +04 -- 8 bytes a command
-INSPECT.PROC_CMD_SIZE = 8
 -- scrCur as an offset from the script head: the exact PROC_* command it sits on, -1 before it
 INSPECT.procStep = function(p)
     return (p.scrCur >= p.script) and ((p.scrCur - p.script) // INSPECT.PROC_CMD_SIZE) or -1

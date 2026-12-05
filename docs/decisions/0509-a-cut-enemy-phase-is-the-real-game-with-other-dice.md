@@ -35,11 +35,11 @@ the battle display holds about 44%, units walking 22%, the AI deciding 19%, the 
 phase banner 3%. The bot's imagined phase (the sandbox's judged phase) is about 760 frames.
 
 **Why the other dice are acceptable.** Turn 3's two versions drew from the same callers, but the
-full one drew once more: 632 draws against 631, the extra one in GenerateBestMovementScript, which
-picks among equally short paths. That one draw shifted every later roll, and the reinforcements that
+full one drew once more: 632 draws against 631, and the caller whose count differs is
+GenerateBestMovementScript (44 against 43), which picks among equally short paths. That one draw shifted every later roll, and the reinforcements that
 arrived at the phase's end (four of the five units; the fifth, 152, was already on the board)
-rolled other stats. Which call made the extra draw is untested (the reinforcements' scripted moves,
-muctrl.c, are the lead). The cut phase runs the game's whole logic, so it is a real game with a
+rolled other stats. Which of its callers made the extra call is untested (the reinforcements' scripted
+moves, muctrl.c, are the lead). The cut phase runs the game's whole logic, so it is a real game with a
 different roll; a judge that plays each plan several times, with different dice, samples the same
 odds either way.
 
