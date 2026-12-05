@@ -2237,11 +2237,6 @@ local function test_shop_stops_at_gold()
           "keys: after the Vulnerary, with the gold left")
     check(flat(B.shop(500, { stock[1], keys[1] }, { Cu }, { chests = 1 })), "3:108",
           "keys: no gold left after the Vulnerary, no key")
-    -- #764 principle 2: a fog chapter's Torch (Bot.supply's short.torch), bought as a key is
-    local torch = { item = 0x70, price = anyone(500), kind = "other", maxUses = 3 }
-    check(flat(B.shop(10000, { torch }, { K1, K2 }, { torch = 1 })), "1:112",
-          "torch: one bought for the fog, by the roomiest unit")
-    check(flat(B.shop(10000, { torch }, { K1, K2 })), "", "torch: none short, none bought")
 end
 test_shop_stops_at_gold()
 
@@ -2458,15 +2453,6 @@ do
     check(acts(B.supply({ holder }, {})), "give 1:67, give 1:68",
         "supply: a seal its holder cannot use goes to the convoy, used by anyone today or not")
 
-    -- #764 principle 2: a fog chapter (the "fog" demand) wants one Torch among the fielded bags:
-    -- the convoy's when no one holds one, else short.torch for the shop; none without fog
-    local fogged = { { id = "fog", kind = "fog", need = 1 } }
-    local _, short = B.supply({ armedUnit(1, 4, { items = { lance() } }) }, {}, nil, fogged)
-    check(short.torch, 1, "supply: the fog wants a Torch nobody holds")
-    local took = B.supply({ armedUnit(1, 4, { items = { lance() } }) }, { item(0x70, {}) }, nil, fogged)
-    check(acts(took), "take 1:70", "supply: the convoy's Torch is taken")
-    local _, none = B.supply({ armedUnit(1, 4, { items = { lance() } }) }, {}, nil, {})
-    check(none.torch, nil, "supply: no fog, no Torch")
     -- a full convoy (Board.CONVOY_ITEM_COUNT) takes no give: the ring stays in the bag, and a
     -- full bag that would have to give to make room takes nothing (api.give would refuse both)
     local full = {}
@@ -4508,64 +4494,6 @@ do
     local where
     for _, a in ipairs(plan and plan.acts or {}) do if a.unitId == 0x01 then where = at(a) end end
     check(where, "4,0", "holds: of equal worst cases, the tile no enemy reaches")
-end
-
--- test_a_guard_walls_the_front_for_the_unit_behind (#764 principle 1): a corridor along y = 0.
--- X (range 1) comes from (0,0); H, at 10 HP, stands at (6,0), and X's blow there kills. T, a
--- sturdy unit at (3,0), reaches (3,0) to (5,0): X's strike costs it 5 HP on each, so its safest
--- hold is its own tile. Standing on (4,0) or (5,0) walls the corridor (the game's danger zone
--- with T there no longer reaches H: sight.dangerWith), and the judged phase then strikes no one.
--- With one hold and one act per unit, T was offered and kept only its own tile, and H died; the
--- guard is offered with its shield and kept past the cut.
-do
-    local T = blue(0x01, 0, 3, 0, { hp = 40, minRange = false })
-    local H = blue(0x02, 1, 6, 0, { hp = 10, minRange = false })
-    local X = red(0x81, 0, 0, { minRange = 1, maxRange = 1 })
-    local danger = {}
-    for x = 1, 6 do danger[x .. ",0"] = 1 end
-    local blow = { takenHit = 100, takenDmg = 5, takenHits = 1, takenCrit = 0 }
-    local o = {
-        objective = { kind = "survive" },
-        reach = { [0x01] = tiles({ 3, 0 }, { 4, 0 }, { 5, 0 }), [0x02] = tiles({ 6, 0 }),
-                  [0x81] = tiles({ 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }, { 4, 0 }, { 5, 0 }) },
-        danger = danger,
-        fc = { [0x01] = { [0x81] = { ["3,0"] = blow, ["4,0"] = blow, ["5,0"] = blow } },
-               [0x02] = { [0x81] = { ["6,0"] = { takenHit = 100, takenDmg = 20, takenHits = 1,
-                                                 takenCrit = 0 } } } },
-        enemyPhase = function(plan)
-            for _, b in ipairs(plan.blues) do
-                if b.y == 0 and b.x >= 4 then return {} end
-            end
-            return { { enemy = 0x81, target = 0x02, takenHit = 100, takenDmg = 20, takenHits = 1,
-                       takenCrit = 0 } }
-        end,
-    }
-    local sight = sightOf(o)
-    sight.dangerWith = function(u, x, y)
-        return function(tx, ty)
-            if u.id == 0x01 and y == 0 and x >= 4 and tx > x then return 0 end
-            return danger[tx .. "," .. ty] or 0
-        end
-    end
-    local per, holds = Planner.PER_UNIT, B.HOLDS
-    Planner.PER_UNIT, B.HOLDS = 1, 1
-    local ok, err = pcall(function()
-        local guard
-        for _, c in ipairs(B.candidates(boardOf(T, H, X), sight, style("careful"))) do
-            for _, a in ipairs(c.acts) do
-                if a.why == "guard" then guard = a end
-            end
-        end
-        check(guard and at(guard), "4,0", "guard: T is offered the nearest tile that walls H off")
-        check(guard and guard.shield, 1, "guard: its shield is H's whole stake")
-        local _, plan = Planner.plan(B, boardOf(T, H, X), sight, style("careful"))
-        local where
-        for _, a in ipairs(plan and plan.acts or {}) do if a.unitId == 0x01 then where = at(a) end end
-        check(where, "4,0", "guard: the plan walls the corridor")
-        check(plan.rank.admitted, true, "guard: and no one dies")
-    end)
-    Planner.PER_UNIT, B.HOLDS = per, holds
-    if not ok then error(err, 0) end
 end
 
 -- test_a_unit_on_the_tile_a_teammate_needs_is_offered_a_free_one: the door at (2,0) opens
@@ -9789,51 +9717,6 @@ do
     check(asked[1] and asked[1]:match("<(.*)$"), "3,0", "fog: from the nearest unseen tile")
 end
 
--- test_a_scout_lights_the_fog_for_the_army (#764 principle 2): B, at (5,9), is threatened by the
--- fog: the strongest enemy seen, stood on the unseen (5,6) or (6,6), kills it half the time. A
--- sees 3 tiles; from (3,6) it shows both, so that move takes all of B's fog threat into sight:
--- its scout value is 0.5, and no other act of A's shows any. A's Torch (4 more tiles) is offered
--- where it shows the most, and the played plan moves the scout first.
-do
-    local A = blue(0x01, 0, 0, 0, { minRange = false })
-    local Bu = blue(0x02, 1, 5, 9, { minRange = false })
-    local X = red(0x81, 14, 0, { minRange = false })
-    local o = {
-        objective = { kind = "survive" },
-        reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 3, 6 }), [0x02] = tiles({ 5, 9 }) },
-        unseen = { { x = 5, y = 6 }, { x = 6, y = 6 } },
-        fogStrike = function() return { takenDist = { [0] = 0.5, [99] = 0.5 } } end,
-        enemyPhase = function() return {} end,
-    }
-    local sight = sightOf(o)
-    sight.viewRange = function() return 3 end
-    sight.torches = function(u) return u.id == 0x01 and { { slot = 2, light = 4 } } or {} end
-    local opts = { seen = { [0x81] = 0x81 } }
-    local scouts, torch = {}, nil
-    for _, c in ipairs(B.candidates(boardOf(A, Bu, X), sight, style("careful"), opts)) do
-        for _, a in ipairs(c.acts) do
-            if a.torch then torch = a
-            elseif (a.scout or 0) > 0 then scouts[#scouts + 1] = a.unitId .. "@" .. at(a) end
-        end
-    end
-    table.sort(scouts)
-    check(table.concat(scouts, " "), "1@3,6", "scout: only A's move to (3,6) shows B's fog")
-    check(torch and torch.scout, 0.5, "scout: A's Torch is offered for the same light")
-    check(torch and torch.slot .. tostring(torch.slotKey), "2true", "scout: the Torch's slot, keyed")
-    check(B.scoutValue({ { v = Bu, die = 0.5, near = o.unseen } }, A, 3, 6, 3), 0.5,
-          "scoutValue: the whole threat shown")
-    check(B.scoutValue({ { v = Bu, die = 0.5, near = o.unseen } }, A, 2, 6, 3), 0.25,
-          "scoutValue: half of it")
-    check(B.scoutValue({ { v = Bu, die = 0.5, near = o.unseen } }, Bu, 3, 6, 3), 0,
-          "scoutValue: a unit's own fog is not its light")
-    local _, plan = Planner.plan(B, boardOf(A, Bu, X), sight, style("careful"), opts)
-    local lit = {}
-    for i, a in ipairs(plan and plan.acts or {}) do
-        if (a.scout or 0) > 0 then lit[#lit + 1] = i end
-    end
-    check(#lit > 0 and lit[1], 1, "scout: the plan lights the fog, and plays that act first")
-end
-
 -- test_the_fog_key_breaks_ties_only (#510 PR A step 4, Nicolas 2026-11-10): the fog read
 -- orders plans only after everything else the rank reads (goals, the win, progress, value),
 -- under the cap and over it.
@@ -10068,13 +9951,6 @@ do
     check(Planner.greenPaid(st { gameOver = { [0x41] = true } }, g, {}), true, "greenPaid: an escort")
     check(Planner.greenPaid(st { recruits = { [7] = true } }, g, {}), true, "greenPaid: a recruit")
     check(Planner.greenPaid(st { loose = { [7] = true } }, g, {}), true, "greenPaid: a loose recruit")
-    -- #764 principle 4: the ending's count gate pays every green a share, 1 / (slack + 1)
-    check(Planner.greenShare(st {}, g, {}, { min = 6, alive = 9 }), 0.25, "greenShare: slack 3")
-    check(Planner.greenShare(st {}, g, {}, { min = 6, alive = 6 }), 1, "greenShare: slack 0, all")
-    check(Planner.greenShare(st {}, g, {}, { min = 6, alive = 5 }), 0, "greenShare: gift gone")
-    check(Planner.greenPaid(st {}, g, {}, { min = 6, alive = 8 }), true, "greenPaid: count gated")
-    check(Planner.greenShare(st {}, g, { [0x41] = true }, { min = 6, alive = 9 }), 1,
-          "greenShare: a life the ending tests is a whole death")
 end
 
 -- test_a_replan_judges_the_rest_of_the_plan_in_hand: on a replan botrun hands the planner the
@@ -12878,9 +12754,9 @@ do
     check(plan.lookahead.extended, true, "lookahead: extended")
     -- #788: the second phase pays the green's death in the value only when it spoils the clear
     -- (M.greenPaid): gated, it costs what it costs unread; ungated, nothing. green_die is kept
-    local function extendedValue(gated, greenGate)
+    local function extendedValue(gated)
         local _, p = Planner.plan(B, boardOf(A, G, X, K), sightOf(o), gifted("careful", 1000),
-                                  { gated = gated, greenGate = greenGate })
+                                  { gated = gated })
         for _, c in ipairs(p.considered) do
             if c.extended then return c.rank.value, c.rank.green_die, table.concat(c.acts, " ") end
         end
@@ -12892,14 +12768,6 @@ do
           "lookahead #788: an ungated green's second-phase death costs the value nothing")
     check(paidDie > 0.99 and freeDie == 0, true,
           "lookahead #788: and green_die counts it only when it spoils the clear")
-    -- #764 principle 4: under the ending's count gate the one green alive, at the gate's count
-    -- (slack 0), costs a whole death; with the count already short, nothing (the gift is gone)
-    local counted, countedDie = extendedValue({}, { min = 1, item = 0x10 })
-    check(math.abs(counted - paid) < 1e-6 and math.abs(countedDie - paidDie) < 1e-6, true,
-          "count gate: at slack 0 a green costs what a gated one does")
-    local short, shortDie = extendedValue({}, { min = 2, item = 0x10 })
-    check(math.abs(short - free) < 1e-6 and shortDie == 0, true,
-          "count gate: a count already short pays nothing")
     for _, c in ipairs(plan.considered) do
         if c.extended then
             check(c.rank.green_die > 0.99, true, "lookahead: the green's second-phase death is paid")

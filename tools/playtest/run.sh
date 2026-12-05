@@ -93,9 +93,10 @@
 #                           PT_SHADOW=<a PT_USEPRICE value>: each decision is also planned
 #                           at that price on the same board, judged and never played; the
 #                           trace's `shadow` event sets the two side by side (#642).
-#                           PT_SHADOW=wide: only a decision with no plan under the cap is
-#                           planned again, at the played price, with the search widened
-#                           (botrun.lua M.widen): whether a wider search finds one (#764).
+#                           PT_SKIPCHECK=1: each enemy phase is first played with its
+#                           showing cut (harness.lua INSPECT.skippedPhase) and rewound, then
+#                           played in full; the log sets the two boards, frames and dice
+#                           side by side (#764: may a plan be judged by the game's own phase).
 #   sightprobe           -- what sight.lua reads at ch01's start (retail: the Prologue), logged
 #                           for a check by eye: danger grid, objective, reach, a forecast
 #   berserkprobe         -- PT_VANILLA=1: the judged enemy phase plays the berserk phase
@@ -372,6 +373,7 @@ PLAYTEST_STRIKECHECK = os.getenv("PT_STRIKECHECK") or ""
 PLAYTEST_REPLY = os.getenv("PT_REPLY") or ""
 PLAYTEST_USEPRICE = os.getenv("PT_USEPRICE") or ""
 PLAYTEST_SHADOW = os.getenv("PT_SHADOW") or ""
+PLAYTEST_SKIPCHECK = os.getenv("PT_SKIPCHECK") or ""
 PLAYTEST_SIMDIR = "$(simdir "$ROMHASH")"
 PLAYTEST_VANILLA = "${PT_VANILLA:-0}"
 PLAYTEST_ROMHASH = "$ROMHASH"

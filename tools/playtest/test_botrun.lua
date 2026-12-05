@@ -3751,32 +3751,5 @@ do
           "unrecovered: the thief's own drop gives the item back")
 end
 
--- #764 principle 4: the ending's count gate is a reward of the clean clear. Too few living greens
--- miss it; at the count, or with no gate or no count read, nothing is missing. greensAlive counts
--- what CountGreenUnits does: every green not dead, a carried one too.
-do
-    local board = { units = { { faction = "green", onField = true }, { faction = "green", dead = true },
-                              { faction = "green", onField = false }, { faction = "blue" } } }
-    check(Botrun.greensAlive(board), 2, "greensAlive: a dead green is out, a carried one in")
-    check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 5), 1, "gatesMissing: 5 of 6 misses it")
-    check(Botrun.gatesMissing({ min = 6, item = 0x10 }, 5)[1].alive, 5, "gatesMissing: the count")
-    check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 6), 0, "gatesMissing: 6 of 6 gets it")
-    check(#Botrun.gatesMissing(false, 0), 0, "gatesMissing: no gate")
-    check(#Botrun.gatesMissing({ min = 6 }, nil), 0, "gatesMissing: no count read")
-end
-
--- #764 principle 1's sizing: M.widen widens the planner's search and the holds, and its
--- function puts every one back.
-do
-    local P, B = { BEAM = 6, PER_UNIT = 4, FINAL = 4 }, { HOLDS = 3 }
-    local restore = Botrun.widen(P, B)
-    check(P.BEAM .. " " .. P.PER_UNIT .. " " .. P.FINAL .. " " .. B.HOLDS,
-          (6 * Botrun.WIDE) .. " " .. (4 * Botrun.WIDE) .. " " .. (4 * Botrun.WIDE) .. " "
-          .. (3 * Botrun.WIDE), "widen: each widened")
-    restore()
-    check(P.BEAM .. " " .. P.PER_UNIT .. " " .. P.FINAL .. " " .. B.HOLDS, "6 4 4 3",
-          "widen: each put back")
-end
-
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

@@ -403,25 +403,9 @@ end
 -- may gate). `gated` nil (unread) pays every green, ADR 0376's rule. Any other green's death
 -- costs nothing, in the value or the rank's green_die tie-break (ADR 0384): its death is still
 -- predicted, and reported.
--- `gate` (#764 principle 4): the ending's count gate as the plan starts, { min, alive }: its gift
--- needs `min` greens alive and `alive` live now. Every green is then paid a share of a death,
--- M.greenShare's, so a plan that lets the count fall is ordered below one that keeps it.
-function M.greenPaid(st, g, gated, gate)
-    return M.greenShare(st, g, gated, gate) > 0
-end
-
--- How much of a death a green's costs (#764 principle 4): 1 where M.greenPaid's own rules pay it
--- (an unread ending, an escort, a recruit, a life the ending tests); under a count gate with
--- `slack` = alive - min greens to spare, 1 / (slack + 1), so each green is worth more as the count
--- nears the gate's, and the whole death when one more loss loses the gift; 0 once the count is
--- already short (the gift is gone) or with no gate.
-function M.greenShare(st, g, gated, gate)
-    if gated == nil or st.gameOver[g.charId] or st.recruits[g.id] or st.loose[g.id]
-            or gated[g.charId] then
-        return 1
-    end
-    if gate and gate.alive >= gate.min then return 1 / (gate.alive - gate.min + 1) end
-    return 0
+function M.greenPaid(st, g, gated)
+    return gated == nil or st.gameOver[g.charId] or st.recruits[g.id] or st.loose[g.id]
+        or gated[g.charId] or false
 end
 
 -- The ledger goal an act takes (Goals' ids): a Talk its recruit, a Visit or a chest its tile;
@@ -674,20 +658,7 @@ local function score(act, st, W, style, reads)
     elseif act.act == "seize" then
         fx.win = 1   -- the win, scored as the boss's death is (goalTerm)
     end
-    -- a scout's light (#764 principle 2, Bot.scoutValue): the fog's chance to kill the rest of
-    -- the army that the ground it shows takes away, priced as that much of a death. In the act's
-    -- own score, so the judged value keeps it: the light pays off in the replan its newly seen
-    -- enemies bring (botrun's surprise), which no judged phase reads
-    if act.scout then v = v + W.death * act.scout end
     return v, fx
-end
-
--- What a guard does for the rest of the army, as the beam orders partial plans (#764 principle
--- 1, Bot.guard): its shield, the share of the army's stake its tile walls off, priced as that
--- much of a death. Never the judged value: the judged phase reads the wall itself (the game's AI
--- paths around it, or not), and paying it there too would count it twice.
-function M.armyCredit(act, W)
-    return W.death * (act.shield or 0)
 end
 
 -- one act's worth and effects on plan state `st` (the tests read a Trade's `took`, ADR 0483)
@@ -1036,16 +1007,6 @@ function M.plan(Bot, board, sight, style, opts)
     -- the greens whose death spoils the clear besides an escort and a recruit (botrun's read of
     -- the ending, #788): M.greenPaid's `gated`, one read for every place a green is charged
     local gated = opts and opts.gated
-    -- the ending's count gate (botrun's read, Sight.endingCount) with the greens living now:
-    -- M.greenShare's `gate`, nil without one
-    local gate
-    if opts and opts.greenGate then
-        local alive = 0
-        for _, u in ipairs(board.units) do
-            if u.faction == "green" and not u.dead then alive = alive + 1 end
-        end
-        gate = { min = opts.greenGate.min, alive = alive }
-    end
     local W = M.WEIGHTS[style.aggression]
     if not W then error("planner.lua: no weights for style " .. tostring(style.aggression)) end
     local cap = M.CAPS[style.aggression]
@@ -1482,10 +1443,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- to die, the HP it is likely to lose, and its loss (W.win, W.death); 0s for any other act
     local function setDown(a, gone)
         local t = a.dropExposure and byId[a.targetId]
-        local share = (not t or t.faction ~= "green") and 1 or M.greenShare(start, t, gated, gate)
-        if not t or share == 0 then return 0, 0, 0 end
+        if not t or (t.faction == "green" and not M.greenPaid(start, t, gated)) then return 0, 0, 0 end
         local die, taken = exposureRisk({ exposure = a.dropExposure }, a.dropHp, gone, odds)
-        return die, taken, loss(W, start, t.charId) * share
+        return die, taken, loss(W, start, t.charId)
     end
 
     -- the beam's exposure term, memoised: the same act, HP and kills recur across the beam
@@ -1567,8 +1527,7 @@ function M.plan(Bot, board, sight, style, opts)
                 for _, k in ipairs({ fx.took or false, fx.tookBack or false }) do
                     if k then alone.took[k] = true end
                 end
-                scored[#scored + 1] = { a = a, v = v - risk(a, fx.hp, gone) + goalTerm(alone)
-                                                  + M.armyCredit(a, W) }
+                scored[#scored + 1] = { a = a, v = v - risk(a, fx.hp, gone) + goalTerm(alone) }
                 a.own = scored[#scored].v   -- the advance's tie-break
             end
             table.sort(scored, function(x, y)
@@ -1586,12 +1545,6 @@ function M.plan(Bot, board, sight, style, opts)
                         -- #730): its own score never sees the forfeit it avoids, only the
                         -- judged phase
                         or x.a.why == "gentle"
-                        -- what a guard is worth is the units behind it (Bot.guard), which its
-                        -- own exposure never reads; its shield is credited, but the cut must
-                        -- not drop it before the beam (#764 principle 1)
-                        or x.a.why == "guard"
-                        -- a Torch's worth is the ground it shows the army (Bot.torchActs)
-                        or x.a.why == "torch"
                         -- what a Rescue or Drop saves or opens is the judged phase's to read, and
                         -- its own score never sees the phase; a step aside's is the teammate's
                         -- act it frees the tile for (Bot.candidates' aside), which its own score
@@ -1848,8 +1801,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         local v, fx = score(a, st, W, style, reads)
         if fx.blocked then return nil end
-        local n = { base = st.base + v, army = (st.army or 0) + M.armyCredit(a, W),
-                    acts = copy(st.acts), expect = copy(st.expect),
+        local n = { base = st.base + v, acts = copy(st.acts), expect = copy(st.expect),
                     used = copy(st.used), tiles = copy(st.tiles), gone = copy(st.gone),
                     enemyHp = copy(st.enemyHp), hp = copy(st.hp), took = copy(st.took),
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
@@ -1907,7 +1859,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         -- every moved unit's exposure, again: a later kill or heal in the plan changes an
         -- earlier unit's
-        n.score = n.base + n.army + goalTerm(n)
+        n.score = n.base + goalTerm(n)
         for _, x in ipairs(n.acts) do
             n.score = n.score - risk(x, n.hp[x.unitId] or x.unitHp, n.gone)
         end
@@ -2804,7 +2756,7 @@ function M.plan(Bot, board, sight, style, opts)
             local c = (st.carry or {})[g.id]
             local gx, gy = g.x, g.y
             if c and c.x then gx, gy = c.x, c.y end
-            if M.greenPaid(st, g, gated, gate) and not (c and c.by) and (g.onField or (c and c.x)) then
+            if M.greenPaid(st, g, gated) and not (c and c.by) and (g.onField or (c and c.x)) then
                 addFog(g, gx, gy, g.hp - (taken[g.id] or 0))
             end
         end
@@ -2814,9 +2766,8 @@ function M.plan(Bot, board, sight, style, opts)
         -- death in the phase is read in full above
         st.predict = {}
         for _, g in ipairs(greens) do
-            local share = M.greenShare(st, g, gated, gate)
-            if share > 0 then
-                judged = judged - loss(W, st, g.charId) * die[g.id] * share
+            if M.greenPaid(st, g, gated) then
+                judged = judged - loss(W, st, g.charId) * die[g.id]
             end
             local by = sortedKeys(strikers[g.id])   -- a list: the record is logged as JSON
             -- where the plan leaves it: a dropped green on its drop tile, a carried one on its
@@ -2955,8 +2906,8 @@ function M.plan(Bot, board, sight, style, opts)
             -- without its chance every plan that risks the recruit at all ties, and one that
             -- lowers it ranks no higher (vanilla Ch2's Ross, 37% in every turn-1 plan, #510).
             -- The forfeit ranks first, so this only breaks ties among plans that forfeit alike
-            if not gameOver[g.charId] then
-                greenDie = greenDie + (die[g.id] or 0) * M.greenShare(st, g, gated, gate)
+            if not gameOver[g.charId] and M.greenPaid(st, g, gated) then
+                greenDie = greenDie + (die[g.id] or 0)
             end
         end
         local won = winOf(st, fell)
@@ -3615,7 +3566,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid)
         for _, p in ipairs(base.predict) do
-            if p.die > 0 and not (p.green and not M.greenPaid(base, p, gated, gate)) then
+            if p.die > 0 and not (p.green and not M.greenPaid(base, p, gated)) then
                 risky[#risky + 1] = p
             end
         end
@@ -3877,13 +3828,13 @@ function M.plan(Bot, board, sight, style, opts)
                         local more = (1 - was) * (second[u.id] or 0)
                         -- a green is paid here as in the first phase: only when its death
                         -- spoils the clear (M.greenPaid, #788), in the value and the tie-break
-                        local share = (f and f.green) and M.greenShare(st, u, gated, gate) or 1
-                        if share > 0 then
-                            rank.value = rank.value - loss(W, st, u.charId) * more * share
+                        local paid = not (f and f.green) or M.greenPaid(st, u, gated)
+                        if paid then
+                            rank.value = rank.value - loss(W, st, u.charId) * more
                         end
                         if u.maxhp then rank.value = rank.value - W.taken * (lost[u.id] or 0) end
-                        if f and f.green and not protected[u.id] and share > 0 then
-                            rank.green_die = rank.green_die + more * share
+                        if f and f.green and not protected[u.id] and paid then
+                            rank.green_die = rank.green_die + more
                         end
                     end
                     rank.game_over = M.either(rank.game_over, over)
@@ -4069,23 +4020,14 @@ function M.plan(Bot, board, sight, style, opts)
     -- unit that shows what the fog hid moves before them and botrun's replan (M.surprise: a
     -- newly seen enemy) plans them around it. Kept only when the plan rebuilt in that order
     -- expects every act to end as judged (extend's expect: HP, a kill, the target's HP).
-    -- Scouts before both (#764 principle 2): an act that shows the army ground the fog read
-    -- fears (Bot.scoutValue's `scout`, a Torch's too) is played first, the most light first, so
-    -- the replan its newly seen enemies bring comes before the acts it informs.
     local fogBy, any = best.fogBy or {}, false
     for _, p in ipairs(best.predict or {}) do
         if fogBy[p.id] then p.fog, any = fogBy[p.id], true end
     end
-    for _, a in ipairs(best.acts) do
-        if (a.scout or 0) > 0 then any = true end
-    end
     if any then
         local order = {}
-        for i, a in ipairs(best.acts) do
-            order[i] = { a = a, i = i, f = fogBy[a.unitId] or 0, s = a.scout or 0 }
-        end
+        for i, a in ipairs(best.acts) do order[i] = { a = a, i = i, f = fogBy[a.unitId] or 0 } end
         table.sort(order, function(x, y)
-            if x.s ~= y.s then return x.s > y.s end
             if x.f ~= y.f then return x.f < y.f end
             return x.i < y.i
         end)

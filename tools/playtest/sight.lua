@@ -379,9 +379,6 @@ M.ITEM_GOLD = 0x77   -- include/constants/items.h: a chest of gold puts nothing 
 -- gSelectInfo_Barrier (vanilla E_16, campaign 4006, turn 5: a crash). Fortify heals in
 -- an area with no target selection (SetStaffUseAction): not one of them.
 M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
--- The tiles of sight a Torch (Board.ITEM_TORCH) lights: using one sets torchDuration to 4
--- (bmusemind.c:517), which GetUnitFogViewRange adds to the unit's range
-M.TORCH_LIGHT = 4
 -- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
 -- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
 M.CA_CANTO = 1 << 1
@@ -1822,82 +1819,6 @@ function M.endingChecks(api, sandbox)
     end)
 end
 
--- The count gates an event script holds, read from its bytes (#764 principle 4): a reward the
--- script gives only while enough green units live. CHECK_OTHERS (EvtGetNpcAmount,
--- include/eventscript.h:647: CHECKVARIOUS 0x19 sub 5) puts CountGreenUnits (bmunit.c: every green
--- unit not dead) in slot 0xC (Event19_Checks, eventscr.c:826); SADD (EvtSlotADD, :592: SLOT_OPS
--- 0x06 sub 0, the to/a/b slots in the nibbles at +2) copies it on (slot 0 reads 0); SVAL (:591)
--- sets a slot to the u32 at +4; a branch (EV_CMD_BRANCH 0x0C, :610-615: label at +2, s1 at +4, s2
--- at +6) on the count against a constant, with a GIVEITEMTO (EvtGiveItemAtSlot3, :725: GIVEITEM
--- 0x37 sub 0, the item in slot 3) before its label, gates that gift: it is given only when the
--- branch is not taken. -> { { min = the fewest greens that get it, item = slot 3's item } },
--- truncated. Vanilla Ch19's ending (ch19a-eventscript.h EventScr_089F8688): CHECK_OTHERS, SADD 7
--- = C + 0, SVAL 8 = 6, BLT past GIVEITEMTO of 0x10, the Light Brand: 6. Branches are not
--- evaluated (M.walkScript), so a gate inside a mode check reads as made. Pure over mem.
-local EV_CMD_CHECKVARIOUS, EVSUB_CHECK_OTHERS, EV_CMD_SLOT_OPS, EVSUB_SADD = 0x19, 5, 0x06, 0
-local EV_CMD_GIVEITEM, EVSUB_GIVEITEMTO, EVENT_SLOT_C, EVENT_SLOT_3 = 0x37, 0, 0xC, 3
--- per branch sub (EVSUBCMD_BGE 2, BGT 3, BLE 4, BLT 5), the fewest greens that do NOT take it:
--- `count` the count's side (1 = s1, 2 = s2) and n the constant
-local GATE_MIN = {
-    [2] = function(side, n) return side == 1 and nil or n + 1 end,  -- skip when s1 >= s2
-    [3] = function(side, n) return side == 1 and nil or n end,      -- skip when s1 > s2
-    [4] = function(side, n) return side == 1 and n + 1 or nil end,  -- skip when s1 <= s2
-    [5] = function(side, n) return side == 1 and n or nil end,      -- skip when s1 < s2
-}
-function M.countGates(mem, script)
-    local out, slots, pending = {}, {}, {}
-    local function value(slot)
-        if slot == 0 then return { const = 0 } end
-        return slots[slot]
-    end
-    local _, truncated = M.walkScript(mem, script, function(at, cmd, sub)
-        if cmd == EV_CMD_SVAL then
-            slots[mem.u16(at + 2)] = { const = mem.u32(at + 4) }
-        elseif cmd == EV_CMD_CHECKVARIOUS and sub == EVSUB_CHECK_OTHERS then
-            slots[EVENT_SLOT_C] = { count = true }
-        elseif cmd == EV_CMD_SLOT_OPS and sub == EVSUB_SADD then
-            local arg = mem.u16(at + 2)
-            local a, b = value((arg >> 4) & 0xF), value((arg >> 8) & 0xF)
-            local sum
-            if a and b and a.const and b.const then sum = { const = a.const + b.const }
-            elseif a and a.count and b and b.const == 0 then sum = a
-            elseif b and b.count and a and a.const == 0 then sum = b end
-            slots[arg & 0xF] = sum
-        elseif cmd == EV_CMD_BRANCH and GATE_MIN[sub] then
-            local s1, s2 = value(mem.u16(at + 4)), value(mem.u16(at + 6))
-            local side, n
-            if s1 and s1.count and s2 and s2.const then side, n = 1, s2.const
-            elseif s2 and s2.count and s1 and s1.const then side, n = 2, s1.const end
-            local min = side and GATE_MIN[sub](side, n)
-            if min then pending[mem.u16(at + 2)] = min end
-        elseif cmd == EV_CMD_LABEL then
-            pending[mem.u16(at + 2)] = nil
-        elseif cmd == EV_CMD_GIVEITEM and sub == EVSUB_GIVEITEMTO then
-            for _, min in pairs(pending) do
-                local item = value(EVENT_SLOT_3)
-                out[#out + 1] = { min = min, item = item and item.const }
-            end
-        end
-        return false
-    end, { budget = M.EV_WALK_BUDGET })
-    return out, truncated
-end
-
--- The chapter's ending scene's count gate (#764 principle 4): the strictest of M.countGates over
--- endingSceneEvents (+4C), { min, item }, false when it has none, nil when the walk's budget cut
--- it short (an unread gate gates nothing: the caller pays no green for it).
-function M.endingCount(api, sandbox)
-    return (sandbox or M.machine(api.cpu))(function(call)
-        local gates, truncated = M.countGates(api.mem, chapterEvents(api, call, CHAPTER_ENDING))
-        if truncated then return nil end
-        local best = false
-        for _, g in ipairs(gates) do
-            if not best or g.min > best.min then best = g end
-        end
-        return best
-    end)
-end
-
 -- The AI changes an event script makes, read from its bytes (#712): the units it switches to
 -- another AI. -> { changes = { { charId, ai1, ai2 } }, positional, truncated }, in script order.
 -- Encodings: CHAI (EvtChangeAI, include/eventscript.h:729, EV_CMD_CHANGEAI 0x39) is the char at +2
@@ -2410,34 +2331,6 @@ function M.standOn(api, u, x, y, keepOccupant)
     api.write8(u.addr + UNIT_X, x)
     api.write8(u.addr + UNIT_Y, y)
 end
--- The waves of `arrivals` (s.arrivalUnits': the chapter's scripted red loads, as the game loads
--- them) still to come whose board turn is one of `turns` ({ [boardTurn] = true }: the turns a
--- retry saw a timed reinforcement arrive, Timeline.waveTurns), on board turns after `now`, in
--- closings' wave shape (#764 principle 3): { { turn = the event's turn, units = { { class, x, y,
--- ai1, ai2, items = { ids } } } } }, by event turn. ai1 and ai2 are the struct's bytes at +0x42
--- and +0x44 (bmunit.h), read off the arrival's halfwords (`words`). Pure.
-local UNIT_AI1, UNIT_AI2 = 0x42, 0x44
-function M.wavesOf(arrivals, turns, now)
-    local byTurn, out = {}, {}
-    for _, a in ipairs(arrivals or {}) do
-        if turns[a.boardTurn] and a.boardTurn > now then
-            local w = byTurn[a.eventTurn]
-            if not w then
-                w = { turn = a.eventTurn, units = {} }
-                byTurn[a.eventTurn] = w
-                out[#out + 1] = w
-            end
-            local items = {}
-            for _, it in ipairs(a.items or {}) do items[#items + 1] = it.id end
-            local function byte(at) return (a.words or {})[at // 2 + 1] and a.words[at // 2 + 1] & 0xFF or 0 end
-            w.units[#w.units + 1] = { class = a.classId, x = a.x, y = a.y, ai1 = byte(UNIT_AI1),
-                                      ai2 = byte(UNIT_AI2), items = items }
-        end
-    end
-    table.sort(out, function(p, q) return p.turn < q.turn end)
-    return out
-end
-
 -- The red unit in slot `id` as an arrival's stand-in (#713 fix 3, ADR 0456): the board's own
 -- read of it (Board.unitAt: classId, level, items { id, uses }), with `mov` (M.movOf), `reach`
 -- (the longest maxRange of its weapons, Board.itemRange; 0 with none) and `words` (the
@@ -4560,52 +4453,6 @@ function M.new(outer)
         return seen.danger[y] and seen.danger[y][x] or 0
     end
 
-    -- The danger map (s.danger's) with our unit `u` stood on (x, y) (#764 principle 1, Bot.guard):
-    -- GenerateDangerZoneRange's movement maps path around a player unit, so the tiles `u` walls
-    -- off read fewer enemies. Memoised per unit and tile for the board (refresh() drops it).
-    -- How far `u` sees through the fog (GetUnitFogViewRange, bmunit.c: the chapter's vision, a
-    -- thief's +5, a lit Torch's turns), memoised per unit for the board (#764 principle 2): a
-    -- Torch's turns are in no key `mine` reads, so not for the attempt.
-    function s.viewRange(u)
-        seen.views = seen.views or {}
-        if seen.views[u.id] == nil then
-            seen.views[u.id] = sandbox(function(call)
-                return call(S.GetUnitFogViewRange, { u.addr })
-            end)
-        end
-        return seen.views[u.id]
-    end
-
-    -- The Torches `u` may light (#764 principle 2): each bag slot holding ITEM_TORCH that the
-    -- game lets it use (CanUnitUseItem). -> { { slot, light = the view it adds, M.TORCH_LIGHT } }.
-    function s.torches(u)
-        return mine("torches", u, function()
-            return sandbox(function(call)
-                local out = {}
-                for i, it in ipairs(u.items or {}) do
-                    if it.id == Board.ITEM_TORCH
-                            and call(S.CanUnitUseItem, { u.addr, itemOf(it) }) ~= 0 then
-                        out[#out + 1] = { slot = i - 1, light = M.TORCH_LIGHT }
-                    end
-                end
-                return out
-            end)
-        end)
-    end
-
-    function s.dangerWith(u, x, y)
-        seen.guards = seen.guards or {}
-        local k = u.id .. "@" .. x .. "," .. y
-        if not seen.guards[k] then
-            seen.guards[k] = sandbox(ghostly(function(call)
-                M.standOn(api, u, x, y)
-                return dangerGrid(call)
-            end))
-        end
-        local g = seen.guards[k]
-        return function(tx, ty) return g[ty] and g[ty][tx] or 0 end
-    end
-
     function s.threat(e)
         if not seen.threats[e.id] then
             seen.threats[e.id] = sandbox(ghostly(function(call)
@@ -6316,12 +6163,6 @@ function M.new(outer)
     -- life, one attempt (botrun's play makes a sight each attempt): the levels and items are
     -- that one draw for the whole attempt, an estimate either way.
     local arrivalUnits
-    -- The waves a retry knows are coming (#764 principle 3, M.wavesOf over s.arrivalUnits): nil
-    -- until botrun's phase-start read made them (never read here: it may run in a sandbox)
-    function s.knownWaves(turns, now)
-        if not arrivalUnits then return nil end
-        return M.wavesOf(arrivalUnits, turns, now)
-    end
     function s.arrivalUnits()
         if arrivalUnits then return arrivalUnits end
         assert(not open(), "sight.arrivalUnits inside a sandbox: botrun reads it at the phase start")

@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-504 decisions. Read this index, then open the two or three you need — the whole
+506 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -346,6 +346,8 @@ fresh. Don't leave it in chat or agent memory only.
 | `0505` | [A hold prefers a tile no enemy reaches](decisions/0505-a-hold-prefers-a-tile-no-enemy-reaches.md) | 2026-12-03 | #764 #510 |
 | `0506` | [A Drop pays for the unit it sets down](decisions/0506-a-drop-pays-for-the-unit-it-sets-down.md) | 2026-12-04 | #764 #510 |
 | `0507` | [An enemy in sight plays wherever the plan leaves the fog](decisions/0507-an-enemy-in-sight-plays-wherever-the-plan-leaves-the-fog.md) | 2026-12-04 | #764 #739 #510 |
+| `0508` | [Credits on the act-by-act search did not move Ch19](decisions/0508-credits-on-the-act-by-act-search-did-not-move-ch19.md) | 2026-12-05 | #764 #510 |
+| `0509` | [A cut enemy phase is the real game with other dice](decisions/0509-a-cut-enemy-phase-is-the-real-game-with-other-dice.md) | 2026-12-05 | #764 #510 |
 
 ---
 

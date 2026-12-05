@@ -555,8 +555,7 @@ function M.run(api)
                     end
                 end
                 local missed = rec.clear and (#(rec.clear.recruits_missing or {})
-                                              + #(rec.clear.rewards_missing or {})
-                                              + #(rec.clear.gates_missing or {})) or 0
+                                              + #(rec.clear.rewards_missing or {})) or 0
                 local win = { dead = nDead, missed = missed }
                 if api.scout and rec.outcome == "won" and M.scoutBetter(win, kept) then
                     kept = { state = api.keep(), attempt = entry.attempts, dead = nDead,

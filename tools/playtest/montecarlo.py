@@ -699,9 +699,6 @@ def spoiled(r, who=hex_id):
                                        ' by %s' % who(t['closed_by'])
                                        if t.get('closed_by') is not None else ''))
     out += [theft(t, who) for t in c.get('stolen') or []]
-    # a count gate the ending did not pay (#764 principle 4): fewer greens lived than it needs
-    out += ['%s of %s greens alive (item %s)' % (g['alive'], g['min'], g.get('item'))
-            for g in c.get('gates_missing') or []]
     return '; '.join(out)
 
 
