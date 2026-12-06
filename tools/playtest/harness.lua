@@ -4175,7 +4175,9 @@ INSPECT.botApi = function(game)
     api.shadow = (PLAYTEST_SHADOW ~= nil and PLAYTEST_SHADOW ~= "") and PLAYTEST_SHADOW or nil
     -- PT_PLAYOUT=1 (#764, ADR 0510): each decision's finalists are also played through the game's
     -- own enemy phase (INSPECT.playout), and the pick goes by the deaths they meet there
-    api.playout = PLAYTEST_PLAYOUT == "1" and INSPECT.playout or nil
+    api.playout = (PLAYTEST_PLAYOUT == "1" or PLAYTEST_PLAYOUT == "all") and INSPECT.playout or nil
+    -- PT_PLAYOUT=all: every judged plan is played too, the pick still among the finalists (#764)
+    api.playoutAll = PLAYTEST_PLAYOUT == "all" or nil
     api.dice = function() return Sight.dice(sightApi) end
     -- The game's state at the pinned decision, kept beside the trace: a board fixture (T084).
     -- The board that decision read goes beside it (.json): what a fresh emulator's load of the

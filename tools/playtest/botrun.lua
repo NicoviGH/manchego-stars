@@ -1951,6 +1951,7 @@ function M.run(api)
                         if api.playout then
                             opts.playout = function(p, seed, ids) return api.playout(sight, p, seed, ids) end
                             opts.playoutSeed = rec.plans.made + 1
+                            opts.playoutAll = api.playoutAll
                         end
                         if replan then
                             -- the plan in hand, from the act it did not play: judged again on

@@ -3967,16 +3967,22 @@ function M.plan(Bot, board, sight, style, opts)
             return M.outranks(judgedPlans[x].st.rank, judgedPlans[y].st.rank)
         end)
         local clock, rows, failed = os.clock(), {}, nil
-        for i = 1, math.min(M.FINAL, #idx) do
+        local nFinal = math.min(M.FINAL, #idx)
+        for i = 1, opts.playoutAll and #idx or nFinal do
             local st = judgedPlans[idx[i]].st
             local row = M.playoutRow(st, gameOver, function(plan, k, ids)
                 if seizesIn(st) then return { dead = {} } end
                 return opts.playout(plan, M.playoutSeed(opts.playoutSeed or 0, k), ids)
             end)
             rows[#rows + 1] = row
-            failed = failed or row.failed
-            if failed then break end
+            if i <= nFinal then   -- a wide plan's failure leaves the finalists' pick alone
+                failed = failed or row.failed
+                if failed then break end
+            end
         end
+        -- PT_PLAYOUT=all: the plans past the finalists are kept apart, played but never picked
+        local wide = {}
+        while #rows > nFinal do table.insert(wide, 1, table.remove(rows)) end
         -- the rank's own pick first, so a tie keeps it (it may stand outside the plain rank order:
         -- the stall and idle rules pick too)
         for i, r in ipairs(rows) do
@@ -3985,12 +3991,16 @@ function M.plan(Bot, board, sight, style, opts)
         local pick = not failed and M.playoutPick(rows) or nil
         local changed = pick and pick.st ~= best
         if pick then best = pick.st end
-        cost.playout = { plans = #rows, failed = failed, changed = changed or nil,
+        cost.playout = { plans = #rows + #wide, failed = failed, changed = changed or nil,
                          cpu_s = os.clock() - clock }
         best.playout = { failed = failed, changed = changed or nil, rows = {} }
         for _, r in ipairs(rows) do
             best.playout.rows[#best.playout.rows + 1] = { key = planKey(r.st), over = r.over,
                 deaths = r.deaths, dice = r.dice, failed = r.failed, played = r.st == best or nil }
+        end
+        for _, r in ipairs(wide) do
+            best.playout.rows[#best.playout.rows + 1] = { key = planKey(r.st), over = r.over,
+                deaths = r.deaths, dice = r.dice, failed = r.failed, wide = true }
         end
     end
     if not best or #best.acts == 0 then return nil, nil, cost end
