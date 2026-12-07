@@ -204,5 +204,36 @@ do
     check(tostring(err):match("write guard") ~= nil, true, "and the error says why")
 end
 
+-- A proc caught inside Proc_Start (vanilla chapter 61, judge-on s4005: Pick Units closed
+-- mid-frame and the prep menu read "current=11 count=1", crashing the lap twice) has run none of
+-- its script: its own fields are the slot's leftovers. find() still answers it (it is live: a
+-- waiter must not read it as gone); torn() names it, so the observer reads no fields that frame.
+-- src/proc.c Proc_Start: the script word is written first, then flags = PROC_FLAG_STARTING (bit
+-- 3, +0x27) until the script has run; a reused slot keeps PROC_FLAG_ENDED (bit 0) in between.
+do
+    local procs, _, real, mem = setup()
+    mem[slot(17)] = A
+    mem[slot(17) + 0x27] = 0x08
+    check(procs.find(A), slot(17), "a starting proc is still found: it is live")
+    check(procs.torn(), 17, "torn: the starting proc's slot")
+    check(procs.tornAddr(), slot(17), "tornAddr: its address")
+    mem[slot(17) + 0x27] = 0x01      -- script written, flags still the freed slot's ENDED
+    real.frame = real.frame + 1
+    check(procs.torn(), 17, "torn: a reused slot before its STARTING flag")
+    mem[slot(17) + 0x27] = 0x00
+    real.frame = real.frame + 1
+    check(procs.torn(), nil, "torn: none once started")
+    -- an empty slot's flags are never read (a freed slot keeps ENDED), and torn() is read once
+    -- a frame: one flags read per live slot
+    local reads = real.reads
+    procs.torn(); procs.torn()
+    check(real.reads - reads, 0, "torn: memoised for the frame")
+    real.frame = real.frame + 1
+    mem[slot(30) + 0x27] = 0x01      -- an empty slot with ENDED
+    reads = real.reads
+    check(procs.torn(), nil, "torn: an empty slot is no torn proc")
+    check(real.reads - reads, COUNT + 1, "torn: the scan plus one flags read for the live slot")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

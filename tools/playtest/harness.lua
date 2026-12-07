@@ -600,15 +600,18 @@ local function callbackName(a, names)
 end
 -- `at` (optional): the proc's address, for one found otherwise than by its script. `locked` is
 -- proc_lockCnt: a proc blocked on a child (Proc_StartBlocking) runs no loop and reads no keys.
+-- A proc caught inside Proc_Start (PROCS.tornAddr) is `starting`: present, its fields unread
+-- (they are the slot's leftovers), and every block below that reads a proc's own fields skips it.
 local function observedProc(script, idleName, at)
     local addr = at or PROCS.find(script)
     if not addr then return nil end
+    if addr == PROCS.tornAddr() then return { addr = addr, idle = "proc_starting", starting = true } end
     return { addr = addr, idle = idleName or callbackName(ru32(addr + 0x0C)),
              locked = ru8(addr + 0x28) ~= 0 }
 end
 local function observeMenu(observation)
     local addr = activeMenuProc()
-    if not addr then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local count = ru8(addr + 0x60)
     if count == 0 or count > 11 then
         observation.error = string.format("malformed MenuProc itemCount=%d", count)
@@ -641,7 +644,7 @@ local function observeMenu(observation)
 end
 local function observePrep(observation)
     local addr = PROCS.find(SYM.ProcScr_PrepMenu)
-    if not addr then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local count = ru8(addr + 0x2B)
     -- 0 rows is a menu being built, not a broken one: PrepMenu_OnInit zeroes max_index and the
     -- rows follow a frame later (vanilla Ch6, after Pick Units: one frame at 0, then 5).
@@ -678,7 +681,7 @@ local function observePrep(observation)
 end
 local function observeTarget(observation)
     local addr = PROCS.find(SYM.gProcScr_TargetSelection)
-    if not addr then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local current = ru32(addr + 0x30)
     local routines = ru32(addr + 0x2C)
     if current == 0 then
@@ -739,6 +742,11 @@ local function observeController()
             idle = ru32(addr + 0x0C), sleep = rs16(addr + 0x24), lock = ru8(addr + 0x28),
         }
     end
+    -- a proc caught inside Proc_Start (PROCS.torn): the game was mid-frame when we read. The
+    -- proc is live and observed as present, but its own fields are its slot's leftovers, so
+    -- none is read (observedProc's `starting`); the controller's torn_frame rule waits a frame
+    local torn = PROCS.torn()
+    if torn then observation.torn = string.format("slot %d is inside Proc_Start", torn) end
     local function put(name, value) if value then observation.procs[name] = value end end
     put("game_control", observedProc(SYM.gProcScr_GameControl, "game_control_root"))
     put("game_early_start", observedProc(SYM.ProcScr_GameEarlyStartUI))
@@ -751,7 +759,7 @@ local function observeController()
         or observedProc(SYM.gProcScr_SaveMenuPostChapter))
     local diffProc = observedProc(SYM.ProcScr_NewGameDifficultySelect)
     put("difficulty", diffProc)
-    if diffProc then
+    if diffProc and not diffProc.starting then
         -- struct DifficultyMenuProc.current_selection is a u8 @ +0x30 (savemenu.h:178).
         -- 0 = Tutorial, 1 = Normal, 2 = Difficult -- SaveMenuWriteNewGame maps those to
         -- (isTutorial, isDifficult) = (0,0)/(1,0)/(1,1) -> config.controller + PLAY_FLAG_HARD.
@@ -767,11 +775,11 @@ local function observeController()
     local talkChoice = observedProc(SYM.gProcScr_TalkChoice)
     put("yes_no", yesNo)
     put("talk_choice", talkChoice)
-    if yesNo or talkChoice then
+    local choiceProc = yesNo or talkChoice
+    if choiceProc and not choiceProc.starting then
         -- Both struct YesNoChoiceProc.currentChoice (include/cgtext.h) and struct
         -- TalkChoiceProc.selectedChoice (include/scene.h) are s16 @ +0x2A;
         -- TALK_CHOICE_YES = 1 / TALK_CHOICE_NO = 2.
-        local choiceProc = yesNo or talkChoice
         local choice = rs16(choiceProc.addr + 0x2A)
         observation.choice = {
             current = (choice == 1 and "yes") or (choice == 2 and "no") or nil,
@@ -783,7 +791,7 @@ local function observeController()
     end
     local rawMenu = anyMenuProc()
     local menuProc = rawMenu and observedProc(nil, nil, rawMenu)
-    if menuProc then
+    if menuProc and not menuProc.starting then
         local flags = ru8(rawMenu + 0x63)
         menuProc.frozen, menuProc.ending = (flags & 0x40) ~= 0, (flags & 0x04) ~= 0
         menuProc.doomed = (flags & 0x80) ~= 0
@@ -794,7 +802,7 @@ local function observeController()
     put("sally", observedProc(SYM.gProcScr_SALLYCURSOR, "sally_idle"))
     local pickUnits = observedProc(SYM.ProcScr_PrepUnitScreen)
     put("prep_units", pickUnits)
-    if pickUnits then
+    if pickUnits and not pickUnits.starting then
         -- struct ProcPrepUnit (include/prepscreen.h). list_num_cur is where the cursor IS,
         -- list_num_pre where it has settled -- ProcPrepUnit_Idle reads no keys at all while
         -- they differ. count is the live roster length (gPrepUnitList.max_num, what
@@ -811,13 +819,13 @@ local function observeController()
     -- cell is held in TradeMenu_OnLoopSelected
     local tradeProc = observedProc(SYM.ProcScr_TradeMenu)
     put("trade_menu", tradeProc)
-    if tradeProc then
+    if tradeProc and not tradeProc.starting then
         observation.trade = { column = ru8(tradeProc.addr + 0x41), row = ru8(tradeProc.addr + 0x42),
                               holding = tradeProc.idle == "trade_place_input" }
     end
     local shop = observedProc(SYM.gProcScr_Shop)
     put("shop", shop)
-    if shop then
+    if shop and not shop.starting then
         -- struct ShopState (bmshop.h): the list's hand is head_loc; IsShopPageScrolling is
         -- bg2_off ~= hand_loc * px_per_line. ProcShop.shopItemCount is +0x5A.
         local st = SYM.sShopState
@@ -832,7 +840,7 @@ local function observeController()
     put("stat_screen", observedProc(SYM.gProcScr_StatScreen))
     local helpBox = observedProc(SYM.gProcScr_HelpBoxMoveCtrl)
     put("help_box", helpBox)
-    if helpBox then
+    if helpBox and not helpBox.starting then
         -- struct HelpBoxProc (statscreen.h): +0x2C is the HelpBoxInfo the box points at, whose
         -- +0x08 is adjLeft -- the entry LEFT moves to, NULL where LEFT goes nowhere.
         local info = ru32(helpBox.addr + 0x2C)
@@ -840,7 +848,7 @@ local function observeController()
     end
     local unitList = observedProc(SYM.ProcScr_UnitListScreen_Field)
     put("unit_list", unitList)
-    if unitList then
+    if unitList and not unitList.starting then
         -- struct UnitListScreenProc (include/unitlistscreen.h). unk_30 is the ROSTER index
         -- the key handler moves; unk_2c is only where that lands on screen, and it clamps
         -- while the list scrolls under it. unk_29 != 0 means a scroll is animating and
@@ -9132,7 +9140,9 @@ function VISIT.shop(x, y, kind)
     local proc
     if not waitFor(function()
         proc = PROCS.find(SYM.gProcScr_Shop)
-        return proc ~= nil
+        -- not while it is inside Proc_Start (PROCS.tornAddr): the stock below would be the slot's
+        -- leftovers
+        return proc ~= nil and proc ~= PROCS.tornAddr()
     end, 600) then return false, kind .. " command started no shop" end
     local stock = {}
     for i = 0, 19 do

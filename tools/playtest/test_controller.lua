@@ -38,6 +38,14 @@ classify({ procs = proc("difficulty", "difficulty_input") }, "difficulty_input",
 classify({ procs = proc("chapter_intro", "chapter_intro_input") }, "chapter_intro_input",
     "chapter intro input")
 
+-- A frame read while a proc was inside Proc_Start (PROCS.torn) observed no proc fields: wait,
+-- even beside a proc whose leftovers would read as malformed (vanilla chapter 61's prep menu).
+classify({ torn = "slot 17 is inside Proc_Start", error = "malformed ProcPrepMenu current=11 count=1",
+           procs = proc("prep_menu", "prep_menu_input") }, "transition",
+    "a torn frame is a transition, not a malformed one")
+check(action({ torn = "slot 17 is inside Proc_Start", procs = {} }, "continue"), nil,
+    "a torn frame exposes no input")
+
 -- The same proc in a non-input callback is passive transition state, not permission to press.
 classify({ procs = {}, world = { chapter = 0, turn = 0 } }, "transition",
     "empty proc pool before FE8 startup is an input-free transition")
@@ -896,6 +904,11 @@ check(broken.error, "malformed live menu", "explain preserves the observer rejec
 local bootGap = C.explain({ procs = proc("game_control", "game_control_root") })
 check(bootGap.matched, "boot_proc", "an unnamed boot owner is the boot_proc rule's transition")
 check(bootGap.unclassified_wait, true, "and it is flagged as an unclassified wait")
+-- a torn frame (a proc caught inside Proc_Start) waits, and feeds the stall detector too: a torn
+-- state that never cleared would otherwise wait out the outer timeout with no diagnosis
+local tornFrame = C.explain({ torn = "slot 17 is inside Proc_Start", procs = {} })
+check(tornFrame.matched, "torn_frame", "a torn frame is the torn_frame rule's transition")
+check(tornFrame.unclassified_wait, true, "and it is flagged as an unclassified wait")
 
 local strangePhase = C.explain({ procs = proc("player_phase", "player_unknown_idle") })
 check(strangePhase.matched, "player_phase", "an unknown player_phase callback stays with its rule")
