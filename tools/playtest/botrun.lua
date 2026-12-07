@@ -876,16 +876,20 @@ function M.spoilingDeaths(deaths, gated)
 end
 
 -- The greens a board holds that CountGreenUnits counts (bmunit.c: every green unit not dead,
--- one carried off the field too), less the green ones among `fell` (the deaths after the board
--- was read: an enemy phase that ends the chapter), or nil with no board.
+-- one carried off the field too), less the ones among `fell` (the deaths after the board was
+-- read: an enemy phase that ends the chapter; a green that arrived and fell within it was never
+-- counted), or nil with no board.
 function M.greensAlive(board, fell)
     if not (board and board.units) then return nil end
-    local n = 0
+    local alive, n = {}, 0
     for _, u in ipairs(board.units) do
-        if u.faction == "green" and not u.dead then n = n + 1 end
+        if u.faction == "green" and not u.dead then
+            n = n + 1
+            if u.id then alive[u.id] = true end
+        end
     end
     for _, d in ipairs(fell or {}) do
-        if d.faction == "green" then n = n - 1 end
+        if d.faction == "green" and alive[d.id] then n, alive[d.id] = n - 1, nil end
     end
     return n
 end

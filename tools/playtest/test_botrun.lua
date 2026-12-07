@@ -3791,8 +3791,12 @@ do
     check(Botrun.greensAlive(board), 2, "greensAlive: a dead green is out, a carried one in")
     check(Botrun.greensAlive(nil), nil, "greensAlive: no board, no count")
     -- an enemy phase that ends the chapter: the board before it, less the greens it killed
-    check(Botrun.greensAlive(board, { { faction = "green" }, { faction = "blue" } }), 1,
+    board.units[1].id = 0x41
+    check(Botrun.greensAlive(board, { { id = 0x41, faction = "green" }, { faction = "blue" } }), 1,
           "greensAlive: less the greens that fell after the board")
+    -- a green that arrived and fell within that phase was never on the board: not subtracted
+    check(Botrun.greensAlive(board, { { id = 0x4F, faction = "green" } }), 2,
+          "greensAlive: a green the board never held is not subtracted")
     check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 5), 1, "gatesMissing: 5 of 6 misses it")
     check(Botrun.gatesMissing({ min = 6, item = 0x10 }, 5)[1].alive, 5, "gatesMissing: the count")
     check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 6), 0, "gatesMissing: 6 of 6 gets it")

@@ -1935,6 +1935,18 @@ do
     put(0x0820, 0x2B)
     put(0x0120)
     check(#Sight.countGates(m, MODE), 0, "countGates: slot C after CHECK_MODE is no count")
+    -- a slot op other than SADD (here SSUB C = C - 1) leaves its slot unknown: no count gate
+    at = 0x08005300
+    local SUB = at
+    put(0x1925, 0)                      -- CHECK_OTHERS -> slot C
+    put(0x0621, 0xC | (0xC << 4))       -- SSUB C = C - slot 0
+    sval(8, 6)
+    put(0x0C45, 0x2C, 0xC, 8)           -- BLT on slot C
+    sval(3, 0x10)
+    put(0x3720, 0xFFFF)
+    put(0x0820, 0x2C)
+    put(0x0120)
+    check(#Sight.countGates(m, SUB), 0, "countGates: a slot SSUB wrote is no count")
 end
 
 -- scriptEffects (#724): a turn event's bytes say who it loads and removes. E_13's turn 5 sets slot 2

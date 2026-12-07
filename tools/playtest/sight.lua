@@ -1853,8 +1853,9 @@ function M.countGates(mem, script)
         return slots[slot]
     end
     local _, truncated = M.walkScript(mem, script, function(at, cmd, sub, from)
-        -- slot C's count lasts only through the slot moves and branches that read it: any other
-        -- command may write slot C (CHECK_MODE, CHECK_ALIVE, ...)
+        -- slot C's count lasts only through the slot ops, SVALs, branches and labels (each slot op
+        -- or SVAL updates the slot it writes): any other command may write slot C (CHECK_MODE,
+        -- CHECK_ALIVE, ...)
         if cmd ~= EV_CMD_SVAL and cmd ~= EV_CMD_SLOT_OPS and cmd ~= EV_CMD_BRANCH
                 and cmd ~= EV_CMD_LABEL then
             slots[EVENT_SLOT_C] = nil
@@ -1863,6 +1864,10 @@ function M.countGates(mem, script)
             slots[mem.u16(at + 2)] = { const = mem.u32(at + 4) }
         elseif cmd == EV_CMD_CHECKVARIOUS and sub == EVSUB_CHECK_OTHERS then
             slots[EVENT_SLOT_C] = { count = true }
+        elseif cmd == EV_CMD_SLOT_OPS and sub ~= EVSUB_SADD then
+            -- SSUB, SMUL and the rest (EvtSlotSUB.., :593-601: the same to/a/b nibbles): the
+            -- `to` slot's value is no longer known
+            slots[mem.u16(at + 2) & 0xF] = nil
         elseif cmd == EV_CMD_SLOT_OPS and sub == EVSUB_SADD then
             local arg = mem.u16(at + 2)
             local a, b = value((arg >> 4) & 0xF), value((arg >> 8) & 0xF)
