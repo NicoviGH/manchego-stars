@@ -462,6 +462,15 @@ end
 -- the item as `charId` would hold it: its facts for that unit on top
 local function forUnit(it, charId) return (it["for"] or {})[charId] or {} end
 
+-- how many kinds of lock (chests, doors) `it` opens for `charId`: the game's read (`opens`)
+local function lockKinds(it, charId)
+    local n = 0
+    for _, yes in pairs(forUnit(it, charId).opens or {}) do
+        if yes then n = n + 1 end
+    end
+    return n
+end
+
 local function asHeld(it, charId)
     local h, f = Board.copy(it), forUnit(it, charId)
     h.usable, h.promotes, h.gains = f.usable, f.promotes, f.gains
@@ -578,11 +587,7 @@ local function takeKeys(L, party, demands)
             for _, u in ipairs(party) do
                 for _, it in ipairs(L.bags[u.charId]) do
                     if opens(u, it) then
-                        local kinds = 0
-                        for _, yes in pairs(forUnit(it, u.charId).opens) do
-                            if yes then kinds = kinds + 1 end
-                        end
-                        held[#held + 1] = { it = it, kinds = kinds, i = #held }
+                        held[#held + 1] = { it = it, kinds = lockKinds(it, u.charId), i = #held }
                     end
                 end
             end
@@ -728,7 +733,8 @@ function M.uses(party, convoy, style)
 end
 
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: every weapon or
--- staff that would arm each unit that is not armed (M.armed): the convoy's first (takeWeapons,
+-- staff that would arm each unit that is not armed (M.armed), then every convoy key that opens
+-- a lock for each unit (below). The weapons: the convoy's first (takeWeapons,
 -- Bot.supply's own step, uses as stored), then the shop's (uses nil: as the shop makes it),
 -- in the order they are taken and bought. It is those two loops run over the unarmed with the
 -- one convoy, the one purse and each unit's bag room, so what it says is what the supply and
@@ -762,6 +768,38 @@ function M.arms(gold, stock, roster, convoy)
             out[p.unit] = out[p.unit] or {}
             table.insert(out[p.unit], { id = p.item })
         end
+    end
+    -- The convoy's keys, for every unit, armed or not: each is read holding every convoy item
+    -- the game says opens a lock for it (`for[charId].opens`, takeKeys' own read: a Lockpick
+    -- only for a thief), as far as its bag has room. Bot.supply gives a key back in a chapter
+    -- with no lock (unneededKey) and hands one out only to a fielded unit (takeKeys), so a
+    -- thief read without its stored Lockpick answered no lock and was benched for good (#711,
+    -- vanilla Ch8: Colm's Lockpick went to the convoy at Ch5; 96 of 96 attempts missed the three
+    -- chests). Once it is fielded, takeKeys hands it the key it was read holding. A key every
+    -- unit opens with (a Door Key, a Chest Key) is the party's: takeKeys hands it to whoever is
+    -- fielded, so it makes no unit the one to field. Read for all, one stored Door Key answered
+    -- the doors for every unit and benched the thief (vanilla Ch14 s4003, s4005: 24 of 24
+    -- attempts missed a chest).
+    local function opensFor(it, charId) return lockKinds(it, charId) > 0 end
+    local own = {}   -- a convoy item -> it opens a lock for some unit and not for every unit
+    for _, it in ipairs(convoy or {}) do
+        local some, all = false, true
+        for _, u in ipairs(roster) do
+            if opensFor(it, u.charId) then some = true else all = false end
+        end
+        own[it] = some and not all
+    end
+    for _, u in ipairs(roster) do
+        local mine = out[u.charId] or {}
+        local room = Board.ITEM_COUNT - #(u.items or {}) - #mine
+        for _, it in ipairs(convoy or {}) do
+            if room <= 0 then break end
+            if own[it] and opensFor(it, u.charId) then
+                mine[#mine + 1] = { id = it.id, uses = it.uses }
+                room = room - 1
+            end
+        end
+        if #mine > 0 then out[u.charId] = mine end
     end
     return out
 end

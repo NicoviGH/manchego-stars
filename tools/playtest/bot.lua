@@ -194,9 +194,11 @@
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: the weapons
 --   and staves the convoy, then the shop, would give each unit that is not armed, in their
 --   order, the convoy and the purse shared (none: nothing in reach arms it, its bag is full, or
---   the units before it took it). The pick reads such a unit as holding them (harness.lua
---   api.needs), so a unit the supply or the shop can arm ranks as armed, by the game's own
---   numbers, not as the unarmed unit it is now.
+--   the units before it took it), and every convoy key that opens a lock for it and not for
+--   every unit (a thief's Lockpick; a key anyone opens with is the party's, ADR 0511). The
+--   pick reads such a unit as holding them (harness.lua api.needs), so a unit the supply or
+--   the shop can arm ranks as armed, by the game's own numbers, not as the unarmed unit it is
+--   now, and a thief whose Lockpick is stored answers the chapter's chests (#711).
 -- Bot.supply(party, convoy, benched, demands) -> acts, short: before the shop, what the roster
 --   (benched units too) gives the convoy because it cannot use it this chapter, and the weapons
 --   and keys the fielded units take from it; `short`, the lock uses still wanted per kind.
@@ -1834,9 +1836,24 @@ end
 -- field on (stepsThrough's).
 local function stepsOnto(ctx, goal, field, o, u)
     ctx.onto = ctx.onto or {}
-    local k = u.id .. ":" .. tileKey(goal.x, goal.y) .. ">" .. obstacleKey(o)
+    -- a plan's kills (ctx.cleared, keyed in ctx.wallSig by turnsOn) open a leg a holder bars
+    local k = u.id .. ":" .. tileKey(goal.x, goal.y) .. ">" .. obstacleKey(o) .. "|" .. (ctx.wallSig or "")
     if ctx.onto[k] == nil then
-        local n, x, y = stepsThrough(ctx, field, o)
+        -- the leg on the field with the holders standing (sight.legFields), else past one: the
+        -- open field's steps and a MOV of steps a turn for its fall, as sight.turnsTo reads a
+        -- walk past one (#767)
+        local barred, open, fall
+        if ctx.sight.legFields then barred, open, fall = ctx.sight.legFields(u, goal, ctx.cleared) end
+        local n, x, y
+        if barred then
+            n, x, y = stepsThrough(ctx, barred, o)
+            if not n and open then
+                n, x, y = stepsThrough(ctx, open, o)
+                n = n and n + fall * ctx.sight.mov(u)
+            end
+        else
+            n, x, y = stepsThrough(ctx, field, o)
+        end
         ctx.onto[k] = n and { n, x, y } or false
     end
     local hit = ctx.onto[k]
@@ -3563,6 +3580,11 @@ end
 -- its own), nor a boss (on a boss map his death is the win, which forfeits the tile: ADR 0492's
 -- plan without the win refuses that kill, so a striker sent there is a wasted trip). The
 -- kill's worth is the planner's: its st.gone opens the way (bot's turnsOn).
+-- The way is the goals' own read (ctx.turnsTo, and turnsOn with holders cleared), through the
+-- doors and walls the army opens: the game's walk alone finds no way to a chest behind a door (a
+-- closed door is impassable on every class's costs), so a holder before that door was no
+-- blocker and the chest's goal held the win while nothing struck it (vanilla Ch8: the Armor
+-- Knight on (1,6) below the (1,5) door to the (1,3)/(2,3) chests, 12 of 12 attempts).
 function M.blockersOf(ctx, out)
     local s = ctx.sight
     if not (s.holders and s.canExplore and s.explorable) then return end
@@ -3571,10 +3593,12 @@ function M.blockersOf(ctx, out)
     local all, takers, byId = {}, {}, {}
     for _, r in ipairs(reds) do all[r.id] = true end
     for _, o in ipairs(ctx.board and ctx.board.units or {}) do byId[o.id] = o end
+    local function walk(cleared) return turnsOn(ctx, nil, nil, cleared) end
+    local barredWalk, freeWalk = walk(nil), walk(all)
     for _, t in ipairs(openTiles(ctx)) do
         for _, u in ipairs(ctx.blues) do
             if s.canExplore(u, t.x, t.y, t.kind) then
-                local barred, free = s.turnsTo(u, t, u), s.turnsTo(u, t, u, all)
+                local barred, free = barredWalk(u, t), freeWalk(u, t)
                 if free and (not barred or barred > free + Goals.DUST) then
                     takers[#takers + 1] = { u = u, t = t, free = free }
                 end
@@ -3586,8 +3610,9 @@ function M.blockersOf(ctx, out)
     for _, r in ipairs(reds) do
         local others, bars = {}, nil
         for id in pairs(all) do others[id] = id ~= r.id or nil end
+        local aloneWalk = walk(others)
         for _, p in ipairs(takers) do
-            local alone = s.turnsTo(p.u, p.t, p.u, others)
+            local alone = aloneWalk(p.u, p.t)
             if alone and alone > p.free + Goals.DUST then bars = p.t; break end
         end
         local e = byId[r.id]
