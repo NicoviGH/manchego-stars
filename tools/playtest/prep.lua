@@ -770,15 +770,31 @@ function M.arms(gold, stock, roster, convoy)
     -- with no lock (unneededKey) and hands one out only to a fielded unit (takeKeys), so a
     -- thief read without its stored Lockpick answered no lock and was benched for good (#711,
     -- vanilla Ch8: Colm's Lockpick went to the convoy at Ch5; 96 of 96 attempts missed the three
-    -- chests). Once it is fielded, takeKeys hands it the key it was read holding.
+    -- chests). Once it is fielded, takeKeys hands it the key it was read holding. A key every
+    -- unit opens with (a Door Key, a Chest Key) is the party's: takeKeys hands it to whoever is
+    -- fielded, so it makes no unit the one to field. Read for all, one stored Door Key answered
+    -- the doors for every unit and benched the thief (vanilla Ch14 s4003, s4005: 24 of 24
+    -- attempts missed a chest).
+    local function opensFor(it, charId)
+        for _, yes in pairs(forUnit(it, charId).opens or {}) do
+            if yes then return true end
+        end
+        return false
+    end
+    local own = {}   -- a convoy item -> it opens a lock for some unit and not for every unit
+    for _, it in ipairs(convoy or {}) do
+        local some, all = false, true
+        for _, u in ipairs(roster) do
+            if opensFor(it, u.charId) then some = true else all = false end
+        end
+        own[it] = some and not all
+    end
     for _, u in ipairs(roster) do
         local mine = out[u.charId] or {}
         local room = Board.ITEM_COUNT - #(u.items or {}) - #mine
         for _, it in ipairs(convoy or {}) do
             if room <= 0 then break end
-            local opens = false
-            for _, yes in pairs(forUnit(it, u.charId).opens or {}) do opens = opens or yes end
-            if opens then
+            if own[it] and opensFor(it, u.charId) then
                 mine[#mine + 1] = { id = it.id, uses = it.uses }
                 room = room - 1
             end

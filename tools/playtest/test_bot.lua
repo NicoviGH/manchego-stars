@@ -2438,6 +2438,15 @@ local function test_arms_reads_the_convoys_key_for_its_opener()
     check(got[0x03], nil, "arms: a Lockpick opens nothing for a non-thief")
     local full = unitOf(9, 0x09, 3, { items = { lance(), lance(), lance(), lance(), lance() } })
     check(B.arms(0, {}, { full }, { lockpick })[0x09], nil, "arms: a full bag reads no key")
+    -- a key every unit opens with is the party's, not one unit's: read for all, one stored Door
+    -- Key answered the doors for every unit and benched the thief (vanilla Ch14 s4003, s4005:
+    -- 24 of 24 attempts missed a chest)
+    local doorKey = { id = 0x6A, kind = "other", uses = 1,
+                      ["for"] = { [0x09] = { opens = { doors = true } },
+                                  [0x03] = { opens = { doors = true } } } }
+    local both = B.arms(0, {}, { knight, thief }, { doorKey, lockpick })
+    check(csv(idsOf(both[0x09] or {})), "107", "arms: the thief is read with its Lockpick only")
+    check(both[0x03], nil, "arms: a key anyone opens with is read for no one")
 end
 test_arms_reads_the_convoys_key_for_its_opener()
 
