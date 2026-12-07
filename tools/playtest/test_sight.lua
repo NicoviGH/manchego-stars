@@ -1903,6 +1903,38 @@ do
     m.w16(EV + 6, 0x9 | (0xC << 4))
     local none = Sight.countGates(m, EV)
     check(#none, 0, "countGates: a branch on an unread slot gates nothing")
+    m.w16(EV + 6, 0x7 | (0xC << 4))
+    -- a label is local to its script: a CALLed helper inside the gated region with the same label
+    -- id leaves the gate standing (the gift after it is still gated)
+    local HELP = 0x08006000
+    m.w16(HELP, 0x0820); m.w16(HELP + 2, 0x2A)        -- LABEL 0x2A in the helper
+    m.w16(HELP + 4, 0x0120)                           -- END
+    at = 0x08005100
+    local CALLER = at
+    put(0x1925, 0)                      -- CHECK_OTHERS -> slot C
+    put(0x0620, 0x7 | (0xC << 4))       -- SADD 7 = C + 0
+    sval(8, 6)                          -- SVAL 8 = 6
+    put(0x0C45, 0x2A, 7, 8)             -- BLT label 0x2A
+    m.w16(at, 0x0A40); m.w16(at + 2, 0); m.w32(at + 4, HELP); at = at + 8   -- CALL the helper
+    sval(3, 0x10)
+    put(0x3720, 0xFFFF)                 -- GIVEITEMTO: still behind the BLT
+    put(0x0820, 0x2A)
+    put(0x0120)
+    local called = Sight.countGates(m, CALLER)
+    check(#called == 1 and called[1].min, 6, "countGates: a called script's label is its own")
+    -- slot C holds the count only until another command may write it (CHECK_MODE, a CHECK_ALIVE):
+    -- a branch on slot C after one is no count gate
+    at = 0x08005200
+    local MODE = at
+    put(0x1925, 0)                      -- CHECK_OTHERS -> slot C
+    put(0x1920, 0)                      -- CHECK_MODE -> slot C (CHECKVARIOUS sub 0)
+    sval(8, 2)
+    put(0x0C45, 0x2B, 0xC, 8)           -- BLT on slot C: the mode now, not the count
+    sval(3, 0x10)
+    put(0x3720, 0xFFFF)
+    put(0x0820, 0x2B)
+    put(0x0120)
+    check(#Sight.countGates(m, MODE), 0, "countGates: slot C after CHECK_MODE is no count")
 end
 
 -- scriptEffects (#724): a turn event's bytes say who it loads and removes. E_13's turn 5 sets slot 2

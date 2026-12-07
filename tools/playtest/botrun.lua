@@ -876,12 +876,16 @@ function M.spoilingDeaths(deaths, gated)
 end
 
 -- The greens a board holds that CountGreenUnits counts (bmunit.c: every green unit not dead,
--- one carried off the field too), or nil with no board.
-function M.greensAlive(board)
+-- one carried off the field too), less the green ones among `fell` (the deaths after the board
+-- was read: an enemy phase that ends the chapter), or nil with no board.
+function M.greensAlive(board, fell)
     if not (board and board.units) then return nil end
     local n = 0
     for _, u in ipairs(board.units) do
         if u.faction == "green" and not u.dead then n = n + 1 end
+    end
+    for _, d in ipairs(fell or {}) do
+        if d.faction == "green" then n = n - 1 end
     end
     return n
 end
@@ -2380,6 +2384,9 @@ function M.run(api)
                 return "lost", "game over in the enemy phase"
             end
             if phase == "ended" then
+                -- the greens this phase's win leaves (the count gate, #764): the board before it
+                -- less the greens it killed; the board after it may be the ending's own
+                greensAlive = M.greensAlive(before, all)
                 if api.won() then return "won", "the chapter advanced in the enemy phase" end
                 return "lost", "the chapter ended without advancing"
             end

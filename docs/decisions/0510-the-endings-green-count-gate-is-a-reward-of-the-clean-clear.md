@@ -28,11 +28,16 @@ chests.
   walk's budget cut it short. It is read from the ROM, never a table, so Manchego Stars' own
   endings are covered by the same read.
 - `botrun.greensAlive` counts what `CountGreenUnits` does (bmunit.c: every green not dead, a
-  carried one too) at the last board read. `botrun.gatesMissing` puts a gate with fewer alive in
+  carried one too) at the last board read. On a win in the enemy phase, the count is the board
+  before that phase less the greens it killed, because the board after it may already be the
+  ending's. `botrun.gatesMissing` puts a gate with fewer alive in
   `rec.clear.gates_missing`, and that spoils `rec.clean`. `rec.green_gate` records the gate and the
   count.
 - An unread gate (nil) or no count misses nothing. Branches are not evaluated, so a gate inside a
-  mode check reads as made.
+  mode check is applied in every mode: a false miss, never a false pass. A label belongs to its own
+  script, so a CALLed script's LABEL leaves its caller's gate standing. Slot C holds the count only
+  until another command runs, since CHECK_MODE, CHECK_ALIVE and the other checks write it too. A
+  gift whose item slot 3 does not name is a gate with no `item` ("item ?" in the attempt line).
 - The scout lap counts a missed gate as a miss beside recruits and rewards (`campaign.lua`).
   Montecarlo's attempt line says "N of 6 greens alive (item 0x10)".
 

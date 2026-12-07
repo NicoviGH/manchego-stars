@@ -1664,7 +1664,8 @@ end
 -- talkPrice's slot 4 do, so a script CALLed twice is walked twice and the total is bounded
 -- instead). walkScript returns (stopped, truncated): `truncated` is true when the budget ended a
 -- walk. The scripts being walked are a stack that guards a loop. Branches are not
--- evaluated: every command the bytes reach linearly is visited. Pure over mem.
+-- evaluated: every command the bytes reach linearly is visited. `visit(at, cmd, sub, script)`:
+-- `script` is the address of the script the command is in (labels are local to it). Pure over mem.
 -- Every ENQUEUE_CALL is followed, whatever its subcommand: an enqueued paid script reads as paid,
 -- which only withholds a free-talker demand, never adds a wrong one.
 local EV_CMD_LABEL, EV_CMD_GOTO, EV_CMD_CALL, EV_CMD_ENQUEUE_CALL, EV_CMD_BRANCH, EV_CMD_END =
@@ -1686,7 +1687,7 @@ function M.walkScript(mem, script, visit, opts)
             if len == 0 then break end
             if left <= 0 then truncated = true; break end
             left = left - 1
-            if visit(at, cmd, head & 0xF) then stopped = true; break end
+            if visit(at, cmd, head & 0xF, from) then stopped = true; break end
             if cmd == EV_CMD_LABEL then
                 reached[mem.u16(at + 2)] = true
             elseif cmd == EV_CMD_GOTO or cmd == EV_CMD_BRANCH then
@@ -1830,7 +1831,11 @@ end
 -- branch is not taken. -> { { min = the fewest greens that get it, item = slot 3's item } },
 -- truncated. Vanilla Ch19's ending (ch19a-eventscript.h EventScr_089F8688): CHECK_OTHERS, SADD 7
 -- = C + 0, SVAL 8 = 6, BLT past GIVEITEMTO of 0x10, the Light Brand: 6. Branches are not
--- evaluated (M.walkScript), so a gate inside a mode check reads as made. Pure over mem.
+-- evaluated (M.walkScript), so a gate inside a mode check is applied in every mode: a false miss,
+-- never a false pass. A label is the script's own (a CALLed script's LABEL leaves its caller's
+-- gate standing). Slot C holds the count only until another command runs: CHECK_MODE,
+-- CHECK_ALIVE and the other checks write it too. A gift whose item slot 3 does not name (set by
+-- other than an SVAL) is a gate with no `item`. Pure over mem.
 local EV_CMD_CHECKVARIOUS, EVSUB_CHECK_OTHERS, EV_CMD_SLOT_OPS, EVSUB_SADD = 0x19, 5, 0x06, 0
 local EV_CMD_GIVEITEM, EVSUB_GIVEITEMTO, EVENT_SLOT_C, EVENT_SLOT_3 = 0x37, 0, 0xC, 3
 -- per branch sub (EVSUBCMD_BGE 2, BGT 3, BLE 4, BLT 5), the fewest greens that do NOT take it:
@@ -1847,7 +1852,13 @@ function M.countGates(mem, script)
         if slot == 0 then return { const = 0 } end
         return slots[slot]
     end
-    local _, truncated = M.walkScript(mem, script, function(at, cmd, sub)
+    local _, truncated = M.walkScript(mem, script, function(at, cmd, sub, from)
+        -- slot C's count lasts only through the slot moves and branches that read it: any other
+        -- command may write slot C (CHECK_MODE, CHECK_ALIVE, ...)
+        if cmd ~= EV_CMD_SVAL and cmd ~= EV_CMD_SLOT_OPS and cmd ~= EV_CMD_BRANCH
+                and cmd ~= EV_CMD_LABEL then
+            slots[EVENT_SLOT_C] = nil
+        end
         if cmd == EV_CMD_SVAL then
             slots[mem.u16(at + 2)] = { const = mem.u32(at + 4) }
         elseif cmd == EV_CMD_CHECKVARIOUS and sub == EVSUB_CHECK_OTHERS then
@@ -1866,9 +1877,9 @@ function M.countGates(mem, script)
             if s1 and s1.count and s2 and s2.const then side, n = 1, s2.const
             elseif s2 and s2.count and s1 and s1.const then side, n = 2, s1.const end
             local min = side and GATE_MIN[sub](side, n)
-            if min then pending[mem.u16(at + 2)] = min end
+            if min then pending[from .. ":" .. mem.u16(at + 2)] = min end
         elseif cmd == EV_CMD_LABEL then
-            pending[mem.u16(at + 2)] = nil
+            pending[from .. ":" .. mem.u16(at + 2)] = nil
         elseif cmd == EV_CMD_GIVEITEM and sub == EVSUB_GIVEITEMTO then
             for _, min in pairs(pending) do
                 local item = value(EVENT_SLOT_3)

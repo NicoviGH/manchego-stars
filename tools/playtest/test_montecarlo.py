@@ -668,6 +668,9 @@ class Attempts(unittest.TestCase):
         gate = dict(r, clear={'won': True, 'lost': [], 'recruits_missing': [], 'rewards_missing': [],
                               'gates_missing': [{'min': 6, 'item': 0x10, 'alive': 3}]})
         self.assertIn('3 of 6 greens alive (item 0x10)', mc.attempt_line(gate, set()))
+        # a gate whose item the read could not name (slot 3 not set by an SVAL): no item in the record
+        gate['clear']['gates_missing'] = [{'min': 6, 'alive': 3}]
+        self.assertIn('3 of 6 greens alive (item ?)', mc.attempt_line(gate, set()))
         clean = mc.attempt_line({'attempt': 2, 'outcome': 'won', 'turns': 8, 'clean': True,
                                  'thefts': [{'thief': 0x8E, 'from': 0x05, 'item': 0x6A,
                                              'turn': 7, 'spoils': False}]}, set())
