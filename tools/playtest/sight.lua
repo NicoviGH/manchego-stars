@@ -4124,6 +4124,18 @@ function M.new(outer)
         return M.walkTurns(cost, not cost and solid and costGrid(u, tile)[from.y][from.x], movOf(u))
     end
 
+    -- The fields a way's leg past an obstacle steps over to `tile` (bot's stepsOnto, #767): the
+    -- one with the holders standing (s.solidFor, less `cleared`), nil when none stands in the
+    -- way, and the one with none, and the turns a holder's fall adds (M.BLOCKER_FALL). A leg only
+    -- the open field carries is the walk past a holder and its fall, as s.turnsTo reads a walk:
+    -- the march field (s.march) drops the holders wherever the unit itself is cut off, so a way
+    -- through a wall and then a door read the Armor Knight on the door's one front tile as no bar
+    -- (vanilla Ch8, (1,6) below the (1,5) door: the striker sent at him was called off).
+    function s.legFields(u, tile, cleared)
+        local solid = s.solidFor(tile, cleared)
+        return solid and costGrid(u, tile, nil, solid) or nil, costGrid(u, tile), M.BLOCKER_FALL
+    end
+
     -- The march field from `tile` on `u`'s costs (costGrid, memoised per class and tile): from
     -- where a unit stands, the cost to every tile it could march to; dist[y][x], nil = never.
     -- A holder bars it as it bars turnsTo (s.solidFor); a unit it cuts off marches by the

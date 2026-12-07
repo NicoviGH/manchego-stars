@@ -450,12 +450,13 @@ function M.run(api)
             chapters[#chapters + 1] = entry
             local cap, cwhy = api.cap()
             if cwhy then return "crashed", string.format("chapter %d: cap: %s", ch, cwhy) end
-            -- a unit the convoy or the shop will arm is read holding what it will get (Bot.arms),
-            -- so the pick does not bench it for what the supply is about to fix
+            -- a unit the convoy or the shop will arm, or a key in the convoy opens a lock for,
+            -- is read holding what it will get (Bot.arms), so the pick does not bench it for
+            -- what the supply is about to fix
             local need
             if cap then
                 local roster0 = api.roster()
-                local convoy0 = api.convoy(roster0)   -- its weapons only: Bot.arms weighs no bag kind
+                local convoy0 = api.convoy(roster0)   -- its weapons and the keys that open a lock
                 need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0, convoy0 or {}))
             end
             entry.demands = need and need.demands or nil
