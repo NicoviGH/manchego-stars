@@ -1419,6 +1419,36 @@ do
     check(r.clean, false, "unread gate: not clean")
 end
 
+-- test_the_endings_green_count_gate_is_a_reward_of_the_clean_clear (#764): vanilla Ch19's ending
+-- gives the Light Brand only while six greens live (CHECK_OTHERS, api.greenGate). No one green's
+-- death spoils the clear, but ending with too few alive misses the gift, so it is not clean.
+do
+    local function ended(gate)
+        local units = rout()
+        units[#units + 1] = unit(0x41, 0, "green", 5, 5, 10)
+        units[#units + 1] = unit(0x42, 0, "green", 6, 5, 10)
+        return judged { units = units, api = { gated = function() return {} end,
+                                               greenGate = function() return gate end },
+                        enemy = function(g, find)
+            local v = find(0x41)
+            if v.dead then return {} end
+            v.hp, v.dead, v.onField = 0, true, false
+            return { { id = 0x41, charId = 0x41, faction = "green", killer = 0x81 } }
+        end }
+    end
+    local r = ended({ min = 2, item = 0x10 })
+    check(#r.clear.lost, 0, "count gate: no one green is a loss")
+    check(r.clear.gates_missing[1] and r.clear.gates_missing[1].alive, 1,
+          "count gate: one of two alive misses the gift")
+    check(r.green_gate.gate.min .. " " .. r.green_gate.alive, "2 1", "count gate: recorded")
+    check(r.clean, false, "count gate: too few alive, not clean")
+    r = ended({ min = 1, item = 0x10 })
+    check(#r.clear.gates_missing, 0, "count gate: enough alive")
+    check(r.clean, true, "count gate: enough alive, clean")
+    r = ended(false)
+    check(r.clean, true, "count gate: no gate, clean")
+end
+
 -- test_a_green_unit_a_script_unloads_is_not_lost: the chapter's ending clears its green units
 -- (vanilla Ch6's villagers, Ch2's Garcia): gone from the field, but the game killed nobody.
 do
@@ -3749,6 +3779,29 @@ do
           "unrecovered: a drop from another thief with the same charId recovers nothing")
     check(#Botrun.unrecovered(twin, { { from = 100, fromId = 129, item = 0x65, turn = 16 } }), 0,
           "unrecovered: the thief's own drop gives the item back")
+end
+
+-- #764: the ending's count gate is a reward of the clean clear (vanilla Ch19's Light Brand: six
+-- greens alive). Too few living greens miss it; at the count, or with no gate or no count read,
+-- nothing is missing. greensAlive counts what CountGreenUnits does: every green not dead, a
+-- carried one too.
+do
+    local board = { units = { { faction = "green", onField = true }, { faction = "green", dead = true },
+                              { faction = "green", onField = false }, { faction = "blue" } } }
+    check(Botrun.greensAlive(board), 2, "greensAlive: a dead green is out, a carried one in")
+    check(Botrun.greensAlive(nil), nil, "greensAlive: no board, no count")
+    -- an enemy phase that ends the chapter: the board before it, less the greens it killed
+    board.units[1].id = 0x41
+    check(Botrun.greensAlive(board, { { id = 0x41, faction = "green" }, { faction = "blue" } }), 1,
+          "greensAlive: less the greens that fell after the board")
+    -- a green that arrived and fell within that phase was never on the board: not subtracted
+    check(Botrun.greensAlive(board, { { id = 0x4F, faction = "green" } }), 2,
+          "greensAlive: a green the board never held is not subtracted")
+    check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 5), 1, "gatesMissing: 5 of 6 misses it")
+    check(Botrun.gatesMissing({ min = 6, item = 0x10 }, 5)[1].alive, 5, "gatesMissing: the count")
+    check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 6), 0, "gatesMissing: 6 of 6 gets it")
+    check(#Botrun.gatesMissing(false, 0), 0, "gatesMissing: no gate")
+    check(#Botrun.gatesMissing({ min = 6 }, nil), 0, "gatesMissing: no count read")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))
