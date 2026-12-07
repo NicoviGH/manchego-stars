@@ -65,6 +65,9 @@ end
 --   procs.stamp()     (frame, writes): the memo's own key. Anything read from emulator
 --                     memory alone may be kept while both are unchanged (controllerState)
 -- `pool` is { base, stride, count }: SYM.sProcArray, sizeof(struct Proc), the pool size.
+-- struct Proc's flags byte and its "inside Proc_Start" bit (src/proc.c PROC_FLAG_STARTING)
+local PROC_FLAGS, PROC_FLAG_STARTING = 0x27, 0x08
+
 function ProcMemo.install(env, pool)
     local real = env.emu
     assert(real ~= nil, "procmemo.install: no emulator bound to env.emu yet")
@@ -90,7 +93,13 @@ function ProcMemo.install(env, pool)
             local addr = pool.base + i * pool.stride
             local script = real:read32(addr)
             scripts[i] = script
-            if byScript[script] == nil then byScript[script] = addr end
+            -- a proc still inside Proc_Start (PROC_FLAG_STARTING) has run none of its script,
+            -- so its fields are the slot's leftovers: the game may be mid-frame when we read
+            -- (vanilla chapter 61: the prep menu read "current=11 count=1"). Not found yet.
+            if byScript[script] == nil and (script == 0
+                    or real:read8(addr + PROC_FLAGS) & PROC_FLAG_STARTING == 0) then
+                byScript[script] = addr
+            end
         end
     end
     return {

@@ -91,14 +91,15 @@ do
     check(tostring(err):match("gen_symbols") ~= nil, true, "naming the export list to fix")
 end
 
--- One scan per frame: the second and later finds in a frame read nothing.
+-- One scan per frame: the second and later finds in a frame read nothing. The scan reads each
+-- slot's script word, and the flags byte of each live script's first slot (one here: A).
 do
     local procs, env, real, mem = setup()
     mem[slot(5)] = A
     procs.find(A)
-    check(real.reads, COUNT, "the first find of a frame scans the pool once")
+    check(real.reads, COUNT + 1, "the first find of a frame scans the pool once")
     for _ = 1, 30 do procs.find(B); procs.find(A); procs.live() end
-    check(real.reads, COUNT, "every later find in the same frame is free")
+    check(real.reads, COUNT + 1, "every later find in the same frame is free")
     -- Reads THROUGH THE GUARD do not drop the memo: they cannot start or end a proc. Each
     -- costs its own one read, and the find after them costs nothing.
     local reads = real.reads
@@ -202,6 +203,23 @@ do
     local ok, err = pcall(procs.find, A)
     check(ok, false, "a replaced guard is an error, not a stale answer")
     check(tostring(err):match("write guard") ~= nil, true, "and the error says why")
+end
+
+-- A proc still inside Proc_Start (PROC_FLAG_STARTING, +0x27 bit 3) has run none of its script:
+-- its fields are whatever the slot held before. find() answers past it, so a reader waits a
+-- frame instead of reading leftovers (vanilla chapter 61, judge-on s4005: Pick Units closed
+-- mid-frame and the prep menu read "current=11 count=1", crashing the lap twice).
+do
+    local procs, _, real, mem = setup()
+    mem[slot(17)] = A
+    mem[slot(17) + 0x27] = 0x08
+    check(procs.find(A), nil, "a starting proc is not found")
+    mem[slot(21)] = A
+    real.frame = real.frame + 1
+    check(procs.find(A), slot(21), "find answers the next slot that has started")
+    mem[slot(17) + 0x27] = 0x00
+    real.frame = real.frame + 1
+    check(procs.find(A), slot(17), "once started it is found again")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))
