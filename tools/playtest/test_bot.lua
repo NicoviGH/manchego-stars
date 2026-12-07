@@ -551,6 +551,14 @@ local function sightOf(o)
     -- a retry's memory (sight.knows, ADR 0399): the red unit ids it remembers
     if o.known then s.knows = function(u) return o.known[u.id] == true end end
     if o.openers then s.opensDoor = function(u) return o.openers[u.id] == true end end
+    -- the fields a way's leg past an obstacle steps over to a tile (sight.legFields, #767): the
+    -- test's barredField (the holders standing, nil when none stands in the way) and the open
+    -- one (o.field's), and the turns a holder's fall adds
+    if o.barredField then
+        s.legFields = function(u, tile, cleared)
+            return o.barredField(tile, u, cleared), o.field and o.field(tile, u), 1
+        end
+    end
     -- the tiles a door's or wall's map change opens ("x,y" -> { { x, y } }; sight.mapChange)
     if o.changes then s.mapChange = function(x, y) return o.changes[x .. "," .. y] end end
     -- what each unit holds no key for ("x,y" -> the lock), and who drops one (lock -> enemies)
@@ -2412,6 +2420,27 @@ local function test_shop_arms_by_usable_items_with_uses_left()
 end
 test_shop_arms_by_usable_items_with_uses_left()
 
+-- test_arms_reads_the_convoys_key_for_its_opener (#711, vanilla Ch8): a Lockpick left in the
+-- convoy is read as held by the thief it opens for, and by no one else, so the pick fields the
+-- only opener and takeKeys hands it the key. A full bag reads none. Fails on an arms that reads
+-- weapons only: Colm was benched in 96 of 96 Ch8 attempts and the three chests were missed.
+local function test_arms_reads_the_convoys_key_for_its_opener()
+    local function lance() return { kind = "weapon", id = 0x14, type = "lance", rank = 1,
+                                     usable = true, uses = 40 } end
+    local thief = unitOf(9, 0x09, 3, { items = { lance() } })
+    local knight = unitOf(3, 0x03, 4, { items = { lance() } })
+    local lockpick = { id = 0x6B, kind = "other", uses = 15,
+                       ["for"] = { [0x09] = { opens = { chests = true, doors = true } },
+                                   [0x03] = { opens = { chests = false, doors = false } } } }
+    local got = B.arms(0, {}, { knight, thief }, { lockpick })
+    check(csv(idsOf(got[0x09] or {})), "107", "arms: the thief is read holding the stored Lockpick")
+    check(got[0x09] and got[0x09][1].uses, 15, "arms: at its stored uses")
+    check(got[0x03], nil, "arms: a Lockpick opens nothing for a non-thief")
+    local full = unitOf(9, 0x09, 3, { items = { lance(), lance(), lance(), lance(), lance() } })
+    check(B.arms(0, {}, { full }, { lockpick })[0x09], nil, "arms: a full bag reads no key")
+end
+test_arms_reads_the_convoys_key_for_its_opener()
+
 -- test_shop_budgets_at_the_buyers_price: a Silver Card halves A's prices only, so 450 gold buys
 -- B's Vulnerary (300) and A's (150); priced at B's 300 for both, A's would not fit.
 local function test_shop_budgets_at_the_buyers_price()
@@ -2834,6 +2863,52 @@ do
     check(at(a), "1,0", "breach: from beside it")
 end
 
+-- test_a_holder_bars_the_leg_past_a_door (#767, vanilla Ch8): the chest at (4,0) is behind the
+-- door at (3,0), whose one front tile (2,0) the red R holds, and A reaches that tile only past
+-- the door at (1,0). The way runs through both doors, and its leg from (1,0) onto (3,0) passes
+-- R: it is the walk past R and the turn of its fall, so R bars the chest's way and is a release.
+-- The leg was read on the march field, which drops the holders where the unit is cut off, so R
+-- barred nothing once the way ran through another obstacle first (vanilla Ch8 k8d s4002: from
+-- turn 7, Colm in the north room, his way to (1,3) ran through the (4,8) wall and the (1,5)
+-- door, and the striker sent at the Armor Knight on (1,6) was called off).
+do
+    local A = blue(0x01, 0, 0, 0)
+    local R = red(0x88, 2, 0, {})
+    local E = red(0x81, 9, 3, { isBoss = true, minRange = false })
+    local open = fieldsOf {
+        ["1,0"] = { ["1,0"] = 0, ["0,0"] = 1 },
+        ["3,0"] = { ["3,0"] = 0, ["2,0"] = 1 },
+        ["4,0"] = { ["4,0"] = 0, ["3,0"] = 1 },
+        ["2,0"] = { ["2,0"] = 0, ["1,0"] = 1, ["3,0"] = 1 },
+    }
+    local o = {
+        objective = { kind = "boss" },
+        reach = { [0x01] = tiles({ 0, 0 }) },
+        field = open,
+        -- R on (2,0) stands on the door's one front tile: the (3,0) field reaches nothing past it
+        barredField = function(tile, u, cleared)
+            if cleared and cleared[0x88] then return nil end
+            if tile.x == 3 and tile.y == 0 then return { [0] = { [3] = 0 } } end
+            return open(tile, u)
+        end,
+        obstacles = {}, doors = { { x = 1, y = 0 }, { x = 3, y = 0 } },
+        openers = { [0x01] = true },
+        explorable = { { x = 4, y = 0, kind = "chest" } },
+        canExplore = { [0x01] = { ["4,0"] = "chest" } },
+        holders = { { id = 0x88, x = 2, y = 0 } },
+    }
+    local _, ctx = B.candidates(boardOf(A, R, E), sightOf(o), style("careful"))
+    local chest = { x = 4, y = 0 }
+    local barred, free = ctx.turnsTo(A, chest), ctx.turnsOn({}, nil, { [0x88] = true })(A, chest)
+    check(barred and free and string.format("%.1f %.1f", barred, free), "1.8 0.8",
+          "leg: the walk past the holder on the door's leg and its fall, against the way once it falls")
+    local r
+    for _, x in ipairs(ctx.releases or {}) do
+        if x.key == "block:" .. 0x88 then r = x end
+    end
+    check(r and r.x .. "," .. r.y, "2,0", "leg: the holder on the door's leg is a release")
+end
+
 -- test_a_key_holder_opens_the_door_before_a_wall: the same cut, a door at (2,0) as well as a
 -- wall: the opener uses Door; a unit with no key still strikes the wall.
 do
@@ -2927,7 +3002,11 @@ do
         local K = blue(0x02, 1, kx, ky, { weapons = { { slot = 0, min = 1, max = 1 } } })
         local R = red(0x88, 2, 0, { isBoss = opt.boss or nil })
         local E = red(0x81, 9, 3, { isBoss = not opt.boss or nil, minRange = false })
-        local chest = { x = 3, y = 0 }
+        -- opt.door: the chest one tile on, behind a door at (3,0) C may open; R holds the one
+        -- tile before the door
+        local chest = opt.door and { x = 4, y = 0 } or { x = 3, y = 0 }
+        local barred = opt.door and { x = 3, y = 0 } or chest
+        local ck = chest.x .. "," .. chest.y
         local o = {
             objective = { kind = "boss" },
             reach = { [0x01] = tiles({ 1, 0 }), [0x02] = tiles({ kx, ky }) },
@@ -2936,10 +3015,12 @@ do
                                                                           killsTarget = true } } } } or nil,
             -- R's tile's field (the striker's walk to it, strikeGap's)
             field = fieldsOf({ ["2,0"] = { ["2,0"] = 0, ["1,0"] = 1, ["2,1"] = 1, ["3,0"] = 1,
-                                           ["6,3"] = 7 } }),
-            obstacles = {}, doors = {},
-            explorable = { { x = 3, y = 0, kind = "chest" } },
-            canExplore = { [0x01] = { ["3,0"] = "chest" } },
+                                           ["6,3"] = 7 },
+                               ["4,0"] = opt.door and { ["4,0"] = 0, ["3,0"] = 1 } or nil }),
+            obstacles = {}, doors = opt.door and { { x = 3, y = 0 } } or {},
+            openers = opt.door and { [0x01] = true } or nil,
+            explorable = { { x = chest.x, y = chest.y, kind = "chest" } },
+            canExplore = { [0x01] = { [ck] = "chest" } },
             holders = not opt.moves and { { id = 0x88, x = 2, y = 0 } } or nil,
             turnsTo = function(u, tile, from, cleared)
                 -- a plan's read (from a plan position, no unit id; blockersOf's is from the unit)
@@ -2947,7 +3028,10 @@ do
                     opt.asked.cleared = true
                 end
                 local d = Board.distance(from.x, from.y, tile.x, tile.y)
-                if tile.x == chest.x and tile.y == chest.y and u.id == 0x01 and not opt.moves
+                -- a closed door is impassable on every class's costs: the game's walk to the
+                -- chest behind it finds no way
+                if opt.door and tile.x == chest.x and tile.y == chest.y then return nil end
+                if tile.x == barred.x and tile.y == barred.y and u.id == 0x01 and not opt.moves
                     and not (cleared and cleared[0x88] and (not opt.two or cleared[0x89])) then
                     return 3
                 end
@@ -3005,6 +3089,17 @@ do
     end
     table.sort(keys)
     check(table.concat(keys, " "), "block:136 block:137", "blocker: two holders in a row are each a release")
+    -- a chest behind a door: the game's own walk to the chest finds no way (a closed door is
+    -- impassable on every class's costs: data_terrains.c), and the goals' read goes through the
+    -- door, so the holder on the one tile before it bars the goals' way (vanilla Ch8, k8m/k8j,
+    -- all 12 attempts: the Armor Knight on (1,6) below the (1,5) door to the (1,3)/(2,3) chests
+    -- stood 20 turns, and Colm, holding the Lockpick, paced (5,2)-(5,8))
+    ctx = case({ door = true })
+    r = nil
+    for _, x in ipairs(ctx.releases or {}) do
+        if x.key == "block:" .. 0x88 then r = x end
+    end
+    check(r and r.need .. " " .. r.x .. "," .. r.y, "1 2,0", "blocker: a red holding a door's way to a chest is a release")
     -- the planner hands its kills to the walk: a plan where K kills R asks the chest's way with
     -- R cleared (planner's turnsOn, st.gone)
     local asked = {}
