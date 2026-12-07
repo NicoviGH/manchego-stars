@@ -194,7 +194,8 @@
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: the weapons
 --   and staves the convoy, then the shop, would give each unit that is not armed, in their
 --   order, the convoy and the purse shared (none: nothing in reach arms it, its bag is full, or
---   the units before it took it), and every convoy key that opens a lock for each unit. The
+--   the units before it took it), and every convoy key that opens a lock for it and not for
+--   every unit (a thief's Lockpick; a key anyone opens with is the party's, ADR 0511). The
 --   pick reads such a unit as holding them (harness.lua api.needs), so a unit the supply or
 --   the shop can arm ranks as armed, by the game's own numbers, not as the unarmed unit it is
 --   now, and a thief whose Lockpick is stored answers the chapter's chests (#711).

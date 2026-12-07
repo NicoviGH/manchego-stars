@@ -462,6 +462,15 @@ end
 -- the item as `charId` would hold it: its facts for that unit on top
 local function forUnit(it, charId) return (it["for"] or {})[charId] or {} end
 
+-- how many kinds of lock (chests, doors) `it` opens for `charId`: the game's read (`opens`)
+local function lockKinds(it, charId)
+    local n = 0
+    for _, yes in pairs(forUnit(it, charId).opens or {}) do
+        if yes then n = n + 1 end
+    end
+    return n
+end
+
 local function asHeld(it, charId)
     local h, f = Board.copy(it), forUnit(it, charId)
     h.usable, h.promotes, h.gains = f.usable, f.promotes, f.gains
@@ -578,11 +587,7 @@ local function takeKeys(L, party, demands)
             for _, u in ipairs(party) do
                 for _, it in ipairs(L.bags[u.charId]) do
                     if opens(u, it) then
-                        local kinds = 0
-                        for _, yes in pairs(forUnit(it, u.charId).opens) do
-                            if yes then kinds = kinds + 1 end
-                        end
-                        held[#held + 1] = { it = it, kinds = kinds, i = #held }
+                        held[#held + 1] = { it = it, kinds = lockKinds(it, u.charId), i = #held }
                     end
                 end
             end
@@ -775,12 +780,7 @@ function M.arms(gold, stock, roster, convoy)
     -- fielded, so it makes no unit the one to field. Read for all, one stored Door Key answered
     -- the doors for every unit and benched the thief (vanilla Ch14 s4003, s4005: 24 of 24
     -- attempts missed a chest).
-    local function opensFor(it, charId)
-        for _, yes in pairs(forUnit(it, charId).opens or {}) do
-            if yes then return true end
-        end
-        return false
-    end
+    local function opensFor(it, charId) return lockKinds(it, charId) > 0 end
     local own = {}   -- a convoy item -> it opens a lock for some unit and not for every unit
     for _, it in ipairs(convoy or {}) do
         local some, all = false, true
