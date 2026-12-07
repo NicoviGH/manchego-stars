@@ -555,7 +555,8 @@ function M.run(api)
                     end
                 end
                 local missed = rec.clear and (#(rec.clear.recruits_missing or {})
-                                              + #(rec.clear.rewards_missing or {})) or 0
+                                              + #(rec.clear.rewards_missing or {})
+                                              + #(rec.clear.gates_missing or {})) or 0
                 local win = { dead = nDead, missed = missed }
                 if api.scout and rec.outcome == "won" and M.scoutBetter(win, kept) then
                     kept = { state = api.keep(), attempt = entry.attempts, dead = nDead,
@@ -606,7 +607,8 @@ function M.run(api)
                     entry.scouted_from = kept.attempt
                     entry.deaths = r.deaths
                     entry.missed = r.clear and { recruits = r.clear.recruits_missing,
-                                                 rewards = r.clear.rewards_missing }
+                                                 rewards = r.clear.rewards_missing,
+                                                 gates = r.clear.gates_missing }
                     kept = nil   -- the state buffer and the trace are not held into the next chapter
                     break
                 end

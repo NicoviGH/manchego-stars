@@ -875,6 +875,33 @@ function M.spoilingDeaths(deaths, gated)
     return out
 end
 
+-- The greens a board holds that CountGreenUnits counts (bmunit.c: every green unit not dead,
+-- one carried off the field too), less the ones among `fell` (the deaths after the board was
+-- read: an enemy phase that ends the chapter; a green that arrived and fell within it was never
+-- counted), or nil with no board.
+function M.greensAlive(board, fell)
+    if not (board and board.units) then return nil end
+    local alive, n = {}, 0
+    for _, u in ipairs(board.units) do
+        if u.faction == "green" and not u.dead then
+            n = n + 1
+            if u.id then alive[u.id] = true end
+        end
+    end
+    for _, d in ipairs(fell or {}) do
+        if d.faction == "green" and alive[d.id] then n, alive[d.id] = n - 1, nil end
+    end
+    return n
+end
+
+-- The count gates a clean clear misses (#764: a clean clear misses no reward): the ending's gate
+-- (`gate`, Sight.endingCount's) when fewer greens live than it needs, as { min, item, alive }.
+-- None with no gate or no count read.
+function M.gatesMissing(gate, alive)
+    if not gate or alive == nil or alive >= gate.min then return {} end
+    return { { min = gate.min, item = gate.item, alive = alive } }
+end
+
 function M.run(api)
     local Bot, Json = api.Bot, api.Json
     if api.check_pinned then
@@ -1028,6 +1055,10 @@ function M.run(api)
     -- keeps out (EventScr_StrictLoadUniqueAlly: SET_HP 0 sets US_DEAD)
     local owed = nil
     local gated, gatedRead = nil, false
+    -- the ending's count gate (#764, Sight.endingCount: { min, item }, false for none, nil
+    -- unread) and the greens living at the last board read (CountGreenUnits' count: every green
+    -- not dead, a carried one too)
+    local greenGate, greenGateRead, greensAlive = nil, false, nil
     -- the owed recruits an earlier attempt of this chapter saw arrive (Timeline.arrivals,
     -- ADR 0436): Bot.candidates' opts.pending, the goals of units not on the board yet
     -- Then the arrivals the chapter's own turn events script (sight.scriptedUnits, #724: a unit a
@@ -1325,6 +1356,10 @@ function M.run(api)
         -- api.gated, or a read it could not finish (nil), leaves it nil, and then every green's
         -- death spoils it (ADR 0376's rule): never a pass on a read that failed
         if api.gated and not gatedRead then gated, gatedRead = api.gated(), true end
+        if api.greenGate and not greenGateRead then
+            greenGate, greenGateRead = api.greenGate(), true
+        end
+        greensAlive = M.greensAlive(after)
         if api.recruits and not owed then
             local party = {}
             for _, c in ipairs(api.party()) do party[c] = true end
@@ -1490,14 +1525,20 @@ function M.run(api)
         -- rest are kept in rec.thefts, each recovered one marked
         local stolen = M.unrecovered(rec.thefts, rec.drops)
         -- a clean clear loses no blue unit; a green's death spoils it only when the green is an
-        -- escort (its death ends the game) or gates a reward, i.e. the chapter's ending tests its
-        -- life (Nicolas, 2026-11-27, #788: vanilla Ch19's ten allied greens gate nothing). Every
-        -- death stays in rec.deaths, and the greens' in rec.greens
+        -- escort (its death ends the game) or the chapter's ending tests its life (#788). A
+        -- count gate is a reward of its own (`gates_missing`): vanilla Ch19's ending gives the
+        -- Light Brand only while six of its greens live (CHECK_OTHERS, #764), so no one green
+        -- spoils the clear, but too few living do. Every death stays in rec.deaths, and the
+        -- greens' in rec.greens
         rec.clear = { won = outcome == "won", lost = M.spoilingDeaths(rec.deaths, gated),
                       recruits_missing = missing, rewards_missing = explore.missing(),
-                      stolen = stolen }
+                      stolen = stolen,
+                      gates_missing = M.gatesMissing(greenGate, greensAlive) }
+        -- what the ending's count gate read (Sight.endingCount: { min, item }, false for none,
+        -- nil unread) and the greens alive at the end, for the record (#764)
+        rec.green_gate = { gate = greenGate, alive = greensAlive }
         local held = rec.clear.won and #rec.clear.lost == 0 and #rec.clear.rewards_missing == 0
-            and #stolen == 0
+            and #stolen == 0 and #rec.clear.gates_missing == 0
         if not held or (owed and #missing > 0) then rec.clean = false
         elseif owed then rec.clean = true end
         -- The graded outcomes (FR-006, FR-007), beside the clean clear. `clean` is derived
@@ -2347,6 +2388,9 @@ function M.run(api)
                 return "lost", "game over in the enemy phase"
             end
             if phase == "ended" then
+                -- the greens this phase's win leaves (the count gate, #764): the board before it
+                -- less the greens it killed; the board after it may be the ending's own
+                greensAlive = M.greensAlive(before, all)
                 if api.won() then return "won", "the chapter advanced in the enemy phase" end
                 return "lost", "the chapter ended without advancing"
             end

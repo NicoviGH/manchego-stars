@@ -1664,7 +1664,8 @@ end
 -- talkPrice's slot 4 do, so a script CALLed twice is walked twice and the total is bounded
 -- instead). walkScript returns (stopped, truncated): `truncated` is true when the budget ended a
 -- walk. The scripts being walked are a stack that guards a loop. Branches are not
--- evaluated: every command the bytes reach linearly is visited. Pure over mem.
+-- evaluated: every command the bytes reach linearly is visited. `visit(at, cmd, sub, script)`:
+-- `script` is the address of the script the command is in (labels are local to it). Pure over mem.
 -- Every ENQUEUE_CALL is followed, whatever its subcommand: an enqueued paid script reads as paid,
 -- which only withholds a free-talker demand, never adds a wrong one.
 local EV_CMD_LABEL, EV_CMD_GOTO, EV_CMD_CALL, EV_CMD_ENQUEUE_CALL, EV_CMD_BRANCH, EV_CMD_END =
@@ -1686,7 +1687,7 @@ function M.walkScript(mem, script, visit, opts)
             if len == 0 then break end
             if left <= 0 then truncated = true; break end
             left = left - 1
-            if visit(at, cmd, head & 0xF) then stopped = true; break end
+            if visit(at, cmd, head & 0xF, from) then stopped = true; break end
             if cmd == EV_CMD_LABEL then
                 reached[mem.u16(at + 2)] = true
             elseif cmd == EV_CMD_GOTO or cmd == EV_CMD_BRANCH then
@@ -1816,6 +1817,97 @@ function M.endingChecks(api, sandbox)
         local got, truncated = M.aliveChecks(api.mem, chapterEvents(api, call, CHAPTER_ENDING))
         if truncated then return nil end
         return got
+    end)
+end
+
+-- The count gates an event script holds, read from its bytes (#764): a reward the
+-- script gives only while enough green units live. CHECK_OTHERS (EvtGetNpcAmount,
+-- include/eventscript.h:647: CHECKVARIOUS 0x19 sub 5) puts CountGreenUnits (bmunit.c: every green
+-- unit not dead) in slot 0xC (Event19_Checks, eventscr.c:826); SADD (EvtSlotADD, :592: SLOT_OPS
+-- 0x06 sub 0, the to/a/b slots in the nibbles at +2) copies it on (slot 0 reads 0); SVAL (:591)
+-- sets a slot to the u32 at +4; a branch (EV_CMD_BRANCH 0x0C, :610-615: label at +2, s1 at +4, s2
+-- at +6) on the count against a constant, with a GIVEITEMTO (EvtGiveItemAtSlot3, :725: GIVEITEM
+-- 0x37 sub 0, the item in slot 3) before its label, gates that gift: it is given only when the
+-- branch is not taken. -> { { min = the fewest greens that get it, item = slot 3's item } },
+-- truncated. Vanilla Ch19's ending (ch19a-eventscript.h EventScr_089F8688): CHECK_OTHERS, SADD 7
+-- = C + 0, SVAL 8 = 6, BLT past GIVEITEMTO of 0x10, the Light Brand: 6. Branches are not
+-- evaluated (M.walkScript), so a gate inside a mode check is applied in every mode: a false miss,
+-- never a false pass. A label is the script's own (a CALLed script's LABEL leaves its caller's
+-- gate standing). Slot C holds the count only until another command runs: CHECK_MODE,
+-- CHECK_ALIVE and the other checks write it too. A gift whose item slot 3 does not name (set by
+-- other than an SVAL) is a gate with no `item`. Pure over mem.
+local EV_CMD_CHECKVARIOUS, EVSUB_CHECK_OTHERS, EV_CMD_SLOT_OPS, EVSUB_SADD = 0x19, 5, 0x06, 0
+local EV_CMD_GIVEITEM, EVSUB_GIVEITEMTO, EVENT_SLOT_C, EVENT_SLOT_3 = 0x37, 0, 0xC, 3
+-- per branch sub (EVSUBCMD_BGE 2, BGT 3, BLE 4, BLT 5), the fewest greens that do NOT take it:
+-- `count` the count's side (1 = s1, 2 = s2) and n the constant
+local GATE_MIN = {
+    [2] = function(side, n) return side == 1 and nil or n + 1 end,  -- skip when s1 >= s2
+    [3] = function(side, n) return side == 1 and nil or n end,      -- skip when s1 > s2
+    [4] = function(side, n) return side == 1 and n + 1 or nil end,  -- skip when s1 <= s2
+    [5] = function(side, n) return side == 1 and n or nil end,      -- skip when s1 < s2
+}
+function M.countGates(mem, script)
+    local out, slots, pending = {}, {}, {}
+    local function value(slot)
+        if slot == 0 then return { const = 0 } end
+        return slots[slot]
+    end
+    local _, truncated = M.walkScript(mem, script, function(at, cmd, sub, from)
+        -- slot C's count lasts only through the slot ops, SVALs, branches and labels (each slot op
+        -- or SVAL updates the slot it writes): any other command may write slot C (CHECK_MODE,
+        -- CHECK_ALIVE, ...)
+        if cmd ~= EV_CMD_SVAL and cmd ~= EV_CMD_SLOT_OPS and cmd ~= EV_CMD_BRANCH
+                and cmd ~= EV_CMD_LABEL then
+            slots[EVENT_SLOT_C] = nil
+        end
+        if cmd == EV_CMD_SVAL then
+            slots[mem.u16(at + 2)] = { const = mem.u32(at + 4) }
+        elseif cmd == EV_CMD_CHECKVARIOUS and sub == EVSUB_CHECK_OTHERS then
+            slots[EVENT_SLOT_C] = { count = true }
+        elseif cmd == EV_CMD_SLOT_OPS and sub ~= EVSUB_SADD then
+            -- SSUB, SMUL and the rest (EvtSlotSUB.., :593-601: the same to/a/b nibbles): the
+            -- `to` slot's value is no longer known
+            slots[mem.u16(at + 2) & 0xF] = nil
+        elseif cmd == EV_CMD_SLOT_OPS and sub == EVSUB_SADD then
+            local arg = mem.u16(at + 2)
+            local a, b = value((arg >> 4) & 0xF), value((arg >> 8) & 0xF)
+            local sum
+            if a and b and a.const and b.const then sum = { const = a.const + b.const }
+            elseif a and a.count and b and b.const == 0 then sum = a
+            elseif b and b.count and a and a.const == 0 then sum = b end
+            slots[arg & 0xF] = sum
+        elseif cmd == EV_CMD_BRANCH and GATE_MIN[sub] then
+            local s1, s2 = value(mem.u16(at + 4)), value(mem.u16(at + 6))
+            local side, n
+            if s1 and s1.count and s2 and s2.const then side, n = 1, s2.const
+            elseif s2 and s2.count and s1 and s1.const then side, n = 2, s1.const end
+            local min = side and GATE_MIN[sub](side, n)
+            if min then pending[from .. ":" .. mem.u16(at + 2)] = min end
+        elseif cmd == EV_CMD_LABEL then
+            pending[from .. ":" .. mem.u16(at + 2)] = nil
+        elseif cmd == EV_CMD_GIVEITEM and sub == EVSUB_GIVEITEMTO then
+            for _, min in pairs(pending) do
+                local item = value(EVENT_SLOT_3)
+                out[#out + 1] = { min = min, item = item and item.const }
+            end
+        end
+        return false
+    end, { budget = M.EV_WALK_BUDGET })
+    return out, truncated
+end
+
+-- The chapter's ending scene's count gate (#764): the strictest of M.countGates over
+-- endingSceneEvents (+4C), { min, item }, false when it has none, nil when the walk's budget cut
+-- it short (an unread gate gates nothing: the caller pays no green for it).
+function M.endingCount(api, sandbox)
+    return (sandbox or M.machine(api.cpu))(function(call)
+        local gates, truncated = M.countGates(api.mem, chapterEvents(api, call, CHAPTER_ENDING))
+        if truncated then return nil end
+        local best = false
+        for _, g in ipairs(gates) do
+            if not best or g.min > best.min then best = g end
+        end
+        return best
     end)
 end
 
