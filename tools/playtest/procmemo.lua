@@ -69,6 +69,7 @@ end
 --                     script, so its own fields are the slot's leftovers (vanilla chapter 61:
 --                     the prep menu read "current=11 count=1"). find() and live() still list it:
 --                     it is live, and a waiter must not read it as gone. Read once a frame.
+--   procs.tornAddr()  that proc's address, or nil
 -- `pool` is { base, stride, count }: SYM.sProcArray, sizeof(struct Proc), the pool size.
 -- struct Proc's flags byte (+0x27, include/proc.h) and the bits that say a live proc is still
 -- inside Proc_Start (src/proc.c): PROC_FLAG_STARTING until its script has run, and before that
@@ -103,7 +104,8 @@ function ProcMemo.install(env, pool)
             if byScript[script] == nil then byScript[script] = pool.base + i * pool.stride end
         end
     end
-    return {
+    local procs
+    procs = {
         raw = real,
         pool = pool,
         stamp = function() return real:currentFrame(), writes end,
@@ -131,6 +133,11 @@ function ProcMemo.install(env, pool)
             end
             return torn or nil
         end,
+        -- the address of torn()'s slot, or nil
+        tornAddr = function()
+            local slot = procs.torn()
+            return slot and pool.base + slot * pool.stride
+        end,
         live = function()
             refresh()
             local out = {}
@@ -143,6 +150,7 @@ function ProcMemo.install(env, pool)
             return out
         end,
     }
+    return procs
 end
 
 return ProcMemo

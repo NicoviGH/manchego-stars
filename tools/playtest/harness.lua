@@ -600,22 +600,18 @@ local function callbackName(a, names)
 end
 -- `at` (optional): the proc's address, for one found otherwise than by its script. `locked` is
 -- proc_lockCnt: a proc blocked on a child (Proc_StartBlocking) runs no loop and reads no keys.
--- A proc caught inside Proc_Start (tornProc) is `starting`: present, its fields unread (they are
--- the slot's leftovers), and every block below that reads a proc's own fields skips it.
-local function tornProc()
-    local slot = PROCS.torn()
-    return slot and PROCS.pool.base + slot * PROCS.pool.stride
-end
+-- A proc caught inside Proc_Start (PROCS.tornAddr) is `starting`: present, its fields unread
+-- (they are the slot's leftovers), and every block below that reads a proc's own fields skips it.
 local function observedProc(script, idleName, at)
     local addr = at or PROCS.find(script)
     if not addr then return nil end
-    if addr == tornProc() then return { addr = addr, idle = "proc_starting", starting = true } end
+    if addr == PROCS.tornAddr() then return { addr = addr, idle = "proc_starting", starting = true } end
     return { addr = addr, idle = idleName or callbackName(ru32(addr + 0x0C)),
              locked = ru8(addr + 0x28) ~= 0 }
 end
 local function observeMenu(observation)
     local addr = activeMenuProc()
-    if not addr or addr == tornProc() then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local count = ru8(addr + 0x60)
     if count == 0 or count > 11 then
         observation.error = string.format("malformed MenuProc itemCount=%d", count)
@@ -648,7 +644,7 @@ local function observeMenu(observation)
 end
 local function observePrep(observation)
     local addr = PROCS.find(SYM.ProcScr_PrepMenu)
-    if not addr or addr == tornProc() then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local count = ru8(addr + 0x2B)
     -- 0 rows is a menu being built, not a broken one: PrepMenu_OnInit zeroes max_index and the
     -- rows follow a frame later (vanilla Ch6, after Pick Units: one frame at 0, then 5).
@@ -685,7 +681,7 @@ local function observePrep(observation)
 end
 local function observeTarget(observation)
     local addr = PROCS.find(SYM.gProcScr_TargetSelection)
-    if not addr or addr == tornProc() then return end
+    if not addr or addr == PROCS.tornAddr() then return end
     local current = ru32(addr + 0x30)
     local routines = ru32(addr + 0x2C)
     if current == 0 then
@@ -9141,9 +9137,9 @@ function VISIT.shop(x, y, kind)
     local proc
     if not waitFor(function()
         proc = PROCS.find(SYM.gProcScr_Shop)
-        -- not while it is inside Proc_Start (tornProc): the stock below would be the slot's
+        -- not while it is inside Proc_Start (PROCS.tornAddr): the stock below would be the slot's
         -- leftovers
-        return proc ~= nil and proc ~= tornProc()
+        return proc ~= nil and proc ~= PROCS.tornAddr()
     end, 600) then return false, kind .. " command started no shop" end
     local stock = {}
     for i = 0, 19 do

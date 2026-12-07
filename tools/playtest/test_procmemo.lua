@@ -216,6 +216,7 @@ do
     mem[slot(17) + 0x27] = 0x08
     check(procs.find(A), slot(17), "a starting proc is still found: it is live")
     check(procs.torn(), 17, "torn: the starting proc's slot")
+    check(procs.tornAddr(), slot(17), "tornAddr: its address")
     mem[slot(17) + 0x27] = 0x01      -- script written, flags still the freed slot's ENDED
     real.frame = real.frame + 1
     check(procs.torn(), 17, "torn: a reused slot before its STARTING flag")
