@@ -64,9 +64,17 @@ end
 --                     what the next caller in the same frame is told
 --   procs.stamp()     (frame, writes): the memo's own key. Anything read from emulator
 --                     memory alone may be kept while both are unchanged (controllerState)
+--   procs.torn()      the slot of a live proc caught inside Proc_Start, or nil: the harness
+--                     can read while the game is mid-frame, and such a proc has run none of its
+--                     script, so its own fields are the slot's leftovers (vanilla chapter 61:
+--                     the prep menu read "current=11 count=1"). find() and live() still list it:
+--                     it is live, and a waiter must not read it as gone. Read once a frame.
 -- `pool` is { base, stride, count }: SYM.sProcArray, sizeof(struct Proc), the pool size.
--- struct Proc's flags byte and its "inside Proc_Start" bit (src/proc.c PROC_FLAG_STARTING)
-local PROC_FLAGS, PROC_FLAG_STARTING = 0x27, 0x08
+-- struct Proc's flags byte (+0x27, include/proc.h) and the bits that say a live proc is still
+-- inside Proc_Start (src/proc.c): PROC_FLAG_STARTING until its script has run, and before that
+-- (the script word is written first) a reused slot still holds the PROC_FLAG_ENDED its last
+-- proc ended with. A never-used slot holds 0 there: that one store-wide window is not seen.
+local PROC_FLAGS, PROC_FLAG_ENDED, PROC_FLAG_STARTING = 0x27, 0x01, 0x08
 
 function ProcMemo.install(env, pool)
     local real = env.emu
@@ -77,7 +85,7 @@ function ProcMemo.install(env, pool)
 
     -- scripts[i] is slot i's script word; byScript answers find(). live() is built from
     -- scripts on demand, so a frame that only asks find() never builds it.
-    local keyFrame, keyWrites, byScript, scripts
+    local keyFrame, keyWrites, byScript, scripts, torn
     local function refresh()
         -- A write that bypassed the guard could leave the memo stale with nothing to show for
         -- it, so a replaced guard is an error here, not a quiet wrong answer.
@@ -88,18 +96,11 @@ function ProcMemo.install(env, pool)
         local frame = real:currentFrame()
         if frame == keyFrame and writes == keyWrites then return end
         keyFrame, keyWrites = frame, writes
-        byScript, scripts = {}, {}
+        byScript, scripts, torn = {}, {}, nil
         for i = 0, pool.count - 1 do
-            local addr = pool.base + i * pool.stride
-            local script = real:read32(addr)
+            local script = real:read32(pool.base + i * pool.stride)
             scripts[i] = script
-            -- a proc still inside Proc_Start (PROC_FLAG_STARTING) has run none of its script,
-            -- so its fields are the slot's leftovers: the game may be mid-frame when we read
-            -- (vanilla chapter 61: the prep menu read "current=11 count=1"). Not found yet.
-            if byScript[script] == nil and (script == 0
-                    or real:read8(addr + PROC_FLAGS) & PROC_FLAG_STARTING == 0) then
-                byScript[script] = addr
-            end
+            if byScript[script] == nil then byScript[script] = pool.base + i * pool.stride end
         end
     end
     return {
@@ -115,6 +116,20 @@ function ProcMemo.install(env, pool)
             end
             refresh()
             return byScript[script]
+        end,
+        torn = function()
+            refresh()
+            if torn == nil then
+                torn = false
+                for i = 0, pool.count - 1 do
+                    if scripts[i] ~= 0 and real:read8(pool.base + i * pool.stride + PROC_FLAGS)
+                            & (PROC_FLAG_STARTING | PROC_FLAG_ENDED) ~= 0 then
+                        torn = i
+                        break
+                    end
+                end
+            end
+            return torn or nil
         end,
         live = function()
             refresh()

@@ -38,6 +38,14 @@ classify({ procs = proc("difficulty", "difficulty_input") }, "difficulty_input",
 classify({ procs = proc("chapter_intro", "chapter_intro_input") }, "chapter_intro_input",
     "chapter intro input")
 
+-- A frame read while a proc was inside Proc_Start (PROCS.torn) observed no proc fields: wait,
+-- even beside a proc whose leftovers would read as malformed (vanilla chapter 61's prep menu).
+classify({ torn = "slot 17 is inside Proc_Start", error = "malformed ProcPrepMenu current=11 count=1",
+           procs = proc("prep_menu", "prep_menu_input") }, "transition",
+    "a torn frame is a transition, not a malformed one")
+check(action({ torn = "slot 17 is inside Proc_Start", procs = {} }, "continue"), nil,
+    "a torn frame exposes no input")
+
 -- The same proc in a non-input callback is passive transition state, not permission to press.
 classify({ procs = {}, world = { chapter = 0, turn = 0 } }, "transition",
     "empty proc pool before FE8 startup is an input-free transition")

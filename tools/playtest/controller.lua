@@ -146,6 +146,16 @@ end
 
 local RULES = {
     {
+        -- the harness read this frame while a proc was inside Proc_Start (PROCS.torn): its
+        -- fields were the slot's leftovers, so nothing was observed. Wait a frame (vanilla
+        -- chapter 61: the prep menu read "current=11 count=1" and the lap failed at once)
+        name = "torn_frame",
+        check = function(observation)
+            if observation.torn then return matched("transition", observation.torn) end
+            return rejected("no proc was caught inside Proc_Start")
+        end,
+    },
+    {
         name = "observation",
         check = function(observation)
             if observation.error then return unsupported(observation.error) end

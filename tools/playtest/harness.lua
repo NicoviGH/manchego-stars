@@ -739,6 +739,14 @@ local function observeController()
             idle = ru32(addr + 0x0C), sleep = rs16(addr + 0x24), lock = ru8(addr + 0x28),
         }
     end
+    -- a proc caught inside Proc_Start (PROCS.torn): the game was mid-frame when we read, and
+    -- that proc's own fields are its slot's leftovers. Observe no proc this frame: the
+    -- controller's torn_frame rule waits for the next one
+    local torn = PROCS.torn()
+    if torn then
+        observation.torn = string.format("slot %d is inside Proc_Start", torn)
+        return observation
+    end
     local function put(name, value) if value then observation.procs[name] = value end end
     put("game_control", observedProc(SYM.gProcScr_GameControl, "game_control_root"))
     put("game_early_start", observedProc(SYM.ProcScr_GameEarlyStartUI))
@@ -9129,7 +9137,9 @@ function VISIT.shop(x, y, kind)
     local proc
     if not waitFor(function()
         proc = PROCS.find(SYM.gProcScr_Shop)
-        return proc ~= nil
+        -- not on a frame a proc is caught inside Proc_Start (PROCS.torn): the stock below
+        -- would be the slot's leftovers
+        return proc ~= nil and PROCS.torn() == nil
     end, 600) then return false, kind .. " command started no shop" end
     local stock = {}
     for i = 0, 19 do
