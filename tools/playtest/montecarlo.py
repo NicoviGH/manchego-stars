@@ -681,7 +681,8 @@ def theft(t, who=hex_id):
 def spoiled(r, who=hex_id):
     """What kept record `r` from a clean clear (#510 step 9 design, part A), in words: each unit
     lost, each owed recruit missed, each village or chest not taken, each theft ranked above the
-    stat boosters (ADR 0379); '' when nothing did."""
+    stat boosters (ADR 0379), each count gate the ending did not pay (#764); '' when nothing
+    did."""
     c = r.get('clear') or {}
     out = [death(d, who) for d in c.get('lost') or []]
     missing = c.get('recruits_missing')
@@ -699,6 +700,9 @@ def spoiled(r, who=hex_id):
                                        ' by %s' % who(t['closed_by'])
                                        if t.get('closed_by') is not None else ''))
     out += [theft(t, who) for t in c.get('stolen') or []]
+    # a count gate the ending did not pay (#764): fewer greens lived than it needs
+    out += ['%s of %s greens alive (item 0x%02X)' % (g['alive'], g['min'], g['item'])
+            for g in c.get('gates_missing') or []]
     return '; '.join(out)
 
 

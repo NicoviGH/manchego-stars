@@ -423,6 +423,28 @@ local function test_the_scout_lap_breaks_a_tie_on_misses_and_a_failed_restore_cr
 end
 test_the_scout_lap_breaks_a_tie_on_misses_and_a_failed_restore_crashes()
 
+-- a count gate the ending did not pay (#764: vanilla Ch19's Light Brand, six greens alive) is a
+-- miss like a recruit's: attempt 3 lost no unit but missed the gate, so it does not beat attempt
+-- 1's win with one recruit missed (a tie keeps the earlier one)
+local function test_the_scout_lap_counts_a_missed_count_gate()
+    local g = fakeGame({ game = "vanilla", chapters = {
+        { id = 5, outcomes = { "spoiled", "lost", "won" } }, { id = 6 } } })
+    local play = g.api.play
+    g.api.play = function(...)
+        local r = play(...)
+        if g.attempt == 3 then
+            r.clean = false
+            r.clear = { won = true, lost = {}, recruits_missing = {}, rewards_missing = {},
+                        gates_missing = { { min = 6, item = 0x10, alive = 3 } } }
+        end
+        return r
+    end
+    g.api.scout, g.api.attempts = true, 3
+    check(Campaign.run(g.api), true, "scout, gate: the lap goes on")
+    check(lines(g)[1].scouted_from, 1, "scout: a missed count gate is a miss")
+end
+test_the_scout_lap_counts_a_missed_count_gate()
+
 -- test_a_won_attempt_that_spoiled_a_part_is_retried: attempt 1 is won with a recruit missed,
 -- attempt 2 is clean; the failure keeps what spoiled it and the attempt's trace.
 local function test_a_won_attempt_that_spoiled_a_part_is_retried()

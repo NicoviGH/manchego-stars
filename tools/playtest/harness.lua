@@ -4018,6 +4018,9 @@ INSPECT.botApi = function(game)
         -- green among them may gate a reward, so its death spoils the clean clear; nil when the
         -- read was cut short (every green then counts)
         gated = function() return Sight.endingChecks(sightApi) end,
+        -- the ending's count gate (Sight.endingCount, #764): { min, item } when its gift needs
+        -- that many greens alive, false for none, nil when the read was cut short
+        greenGate = function() return Sight.endingCount(sightApi) end,
         -- the game's party, by charId (INSPECT.prepList)
         party = function()
             local out = {}

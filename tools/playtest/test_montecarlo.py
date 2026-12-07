@@ -665,6 +665,9 @@ class Attempts(unittest.TestCase):
         self.assertIn('lost 0x42 (green, turn 4, to 0x81)', line)
         self.assertIn('missed 0x30', line)
         self.assertIn('village 3,7 closed by 0x81', line)
+        gate = dict(r, clear={'won': True, 'lost': [], 'recruits_missing': [], 'rewards_missing': [],
+                              'gates_missing': [{'min': 6, 'item': 0x10, 'alive': 3}]})
+        self.assertIn('3 of 6 greens alive (item 0x10)', mc.attempt_line(gate, set()))
         clean = mc.attempt_line({'attempt': 2, 'outcome': 'won', 'turns': 8, 'clean': True,
                                  'thefts': [{'thief': 0x8E, 'from': 0x05, 'item': 0x6A,
                                              'turn': 7, 'spoils': False}]}, set())

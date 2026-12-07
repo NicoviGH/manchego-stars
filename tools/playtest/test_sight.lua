@@ -1871,6 +1871,40 @@ do
     check(Sight.aliveChecks(m, EV)[0xFA], nil, "aliveChecks: another CHECKSTATE is no life test")
 end
 
+-- countGates (#764): a reward the ending gives only while enough greens live, read
+-- off its bytes. Modelled on vanilla Ch19's ending (ch19a-eventscript.h EventScr_089F8688):
+-- CHECK_OTHERS, SADD 7 = C + 0, SVAL 8 = 6, BLT 7 < 8 to the label past the gift, SVAL 3 = 0x10,
+-- GIVEITEMTO, LABEL, a second gift past the label (no gate), END.
+do
+    local m = fakeMem()
+    local EV = 0x08005000
+    local at = EV
+    local function put(head, ...)
+        m.w16(at, head)
+        local args = { ... }
+        for i, v in ipairs(args) do m.w16(at + 2 * i, v) end
+        at = at + ((head >> 4) & 0xF) * 2
+    end
+    local function sval(slot, v) m.w16(at, 0x0540); m.w16(at + 2, slot); m.w32(at + 4, v); at = at + 8 end
+    put(0x1925, 0)                      -- CHECK_OTHERS -> slot C
+    put(0x0620, 0x7 | (0xC << 4))       -- SADD 7 = C + 0
+    sval(8, 6)                          -- SVAL 8 = 6
+    put(0x0C45, 0x2A, 7, 8)             -- BLT label 0x2A when slot 7 < slot 8
+    sval(3, 0x10)                       -- SVAL 3 = the Light Brand
+    put(0x3720, 0xFFFF)                 -- GIVEITEMTO the leader
+    put(0x0820, 0x2A)                   -- LABEL 0x2A
+    put(0x3720, 0xFFFF)                 -- a gift every ending gives: no gate
+    put(0x0120)                         -- END
+    local gates = Sight.countGates(m, EV)
+    check(#gates, 1, "countGates: one gated gift")
+    check(gates[1].min .. " " .. string.format("%X", gates[1].item), "6 10",
+          "countGates: six greens get the Light Brand")
+    -- the branch on a slot nothing counted is no gate (the SADD copies into slot 9, not 7)
+    m.w16(EV + 6, 0x9 | (0xC << 4))
+    local none = Sight.countGates(m, EV)
+    check(#none, 0, "countGates: a branch on an unread slot gates nothing")
+end
+
 -- scriptEffects (#724): a turn event's bytes say who it loads and removes. E_13's turn 5 sets slot 2
 -- to a unit array (SVAL), CALLs the shared reinforcement script (LOAD1(1, -1): the array in slot 2,
 -- EventScr_LoadReinforce) and a DISA removes a char; a LOADSINGLEUNIT is a load of its own.
