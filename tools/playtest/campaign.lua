@@ -508,7 +508,7 @@ function M.run(api)
                 if d.faction == "blue" then dead[#dead + 1] = d.charId end
             end
             stop.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
-                              trace = rec.trace }
+                              trace = rec.trace, steered = rec.steered }
             if rec.outcome == "won" and #dead == 0 then
                 stop.done = true
                 skirmishLine("won", nil, team.deploy, rec)

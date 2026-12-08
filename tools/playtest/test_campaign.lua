@@ -1057,7 +1057,7 @@ local function skirmishGame(tries, growth)
             g.skirmishPlays[#g.skirmishPlays + 1] = { style = style, pick = pick, dice = dice }
             local deaths = out == "won" and {} or { { charId = 0x04, faction = "blue" } }
             return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
-                     kills = { ["4"] = 3 }, trace = "s" .. n }
+                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2 }
         end
         return play(style, claims, attempt, pick, dice)
     end
@@ -1098,6 +1098,7 @@ local function test_a_skirmish_trains_and_writes_its_own_line()
     check(type(l.cpu_s), "number", "skirmish: its CPU")
     check(l.exp and #l.exp > 0, true, "skirmish: per-unit level and exp")
     check(g.restores, 0, "skirmish: a clean win is kept")
+    check(l.tries and l.tries[1] and l.tries[1].steered, 2, "skirmish: each try says what the credit steered")
     -- never a chapter attempt: chapter 1's line says one attempt
     local ch1
     for _, e in ipairs(g.emitted) do
