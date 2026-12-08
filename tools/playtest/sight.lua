@@ -2394,6 +2394,18 @@ function M.summonOf(mem, S, charId)
     end
     return nil
 end
+-- The characters gSummonConfig gives as summons (its second column, rows in use): { [charId] = true }.
+-- A unit of one is the game's Phantom: its death costs nothing (UnitKill clears only its character
+-- pointer, UNIT_IS_PHANTOM; ClearTemporaryUnits drops it at the chapter's end), whatever the ROM
+-- hack names it.
+function M.summonChars(mem, S)
+    local out = {}
+    for row = 0, 2 do
+        local c = mem.u8(S.gSummonConfig + row * 2 + 1)
+        if mem.u8(S.gSummonConfig + row * 2) ~= 0 and c ~= 0 then out[c] = true end
+    end
+    return out
+end
 -- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
 -- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
 -- summoner active and the tile in gActionData (SummonSelection_OnSelect), which loads the
@@ -6022,6 +6034,13 @@ function M.new(outer)
     -- and never from a name
     function s.summoner(u)
         return (attrsOf(u.addr) & M.CA_SUMMON) ~= 0 and M.summonOf(mem, S, u.charId) ~= nil
+    end
+
+    -- the characters that are summons (M.summonChars), once: { [charId] = true }
+    local phantomChars
+    function s.phantoms()
+        phantomChars = phantomChars or M.summonChars(mem, S)
+        return phantomChars
     end
 
     -- Each tile of `tiles` from which `u` may Summon, and where: the game's own list

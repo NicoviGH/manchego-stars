@@ -395,7 +395,7 @@ M.sortedKeys = sortedKeys
 -- What losing unit `charId` costs: the chapter, for one whose death ends the game (its death
 -- sets EVFLAG_GAMEOVER, a lord's: sight.objective.gameOver), else one unit's death.
 local function loss(W, st, charId)
-    -- a Phantom's death costs nothing (Board.isPhantom): the party never owned it
+    -- a Phantom's death costs nothing (a gSummonConfig summon character): the party never owned it
     if st.phantoms and st.phantoms[charId] then return 0 end
     return st.gameOver[charId] and W.win or W.death
 end
@@ -1161,10 +1161,8 @@ function M.plan(Bot, board, sight, style, opts)
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
                     gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
                     refreshed = {}, summons = {}, phantoms = {} }
-    -- the Phantoms on the board: their deaths cost nothing (loss), not a unit's of the party
-    for _, u in ipairs(board.units) do
-        if Board.isPhantom(u) then start.phantoms[u.charId] = true end
-    end
+    -- the Phantoms (the game's summon characters): their deaths cost nothing (loss), not a unit's of the party
+    for id in pairs(sight.phantoms and sight.phantoms() or {}) do start.phantoms[id] = true end
     -- who carries whom as the plan leaves it: [carried id] = { by = carrier id } while carried,
     -- { x, y } once dropped (score's fx.carry, fx.drop); the board's carries to start
     for _, u in ipairs(board.units) do
@@ -3050,8 +3048,8 @@ function M.plan(Bot, board, sight, style, opts)
                                             y = p.y, hp = p.hp, die = die[id], taken = taken[id],
                                             strikes = struck[id], strikers = by }
             -- the HP the phase leaves it short: the plan's own deficit, then the enemy's
-            -- a Phantom on the board is paid no death and no wound (Board.isPhantom)
-            if not Board.isPhantom(p.unit) then
+            -- a Phantom on the board is paid no death and no wound (start.phantoms)
+            if not start.phantoms[p.unit.charId] then
                 judged = judged - loss(W, st, p.unit.charId) * die[id] - W.taken * short[id]
             end
         end
@@ -3195,7 +3193,7 @@ function M.plan(Bot, board, sight, style, opts)
             rank.hp_left = rank.hp_left + (hp - (taken[u.id] or 0))
         end
         for _, p in ipairs(planned) do
-            if not Board.isPhantom(p.unit) then protect(p.unit, p.hp) end
+            if not start.phantoms[p.unit.charId] then protect(p.unit, p.hp) end
         end
         for _, g in ipairs(greens) do
             if gameOver[g.charId] then protect(g, g.hp) end

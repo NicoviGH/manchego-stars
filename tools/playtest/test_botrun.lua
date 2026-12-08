@@ -3786,12 +3786,11 @@ end
 
 -- The Summon record (army growth): the act is kept with what the enemy phase did to the Phantom.
 do
-    local Bd = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
     local summons = {}
     local act = { act = "summon", unit = 0x3E, summonAt = { x = 3, y = 2 } }
     check(Botrun.noteSummon(summons, 4, { act = "wait", unit = 1 }, {}), nil, "summon record: only a Summon")
-    local after = { units = { { id = 0x07, x = 3, y = 2, onField = true, classId = Bd.PHANTOM_CLASS },
-                              { id = 0x01, x = 2, y = 2, onField = true, classId = 0x31 } } }
+    local after = { units = { { id = 0x07, x = 3, y = 2, onField = true, faction = "blue", charId = 0x7E },
+                              { id = 0x01, x = 2, y = 2, onField = true, faction = "blue", charId = 0x3E } } }
     local e = Botrun.noteSummon(summons, 4, act, after)
     check(#summons .. ":" .. e.summoner .. ":" .. e.tile.x .. "," .. e.tile.y .. ":" .. e.phantom_id,
           "1:62:3,2:7", "summon record: who, where, the Phantom's id")

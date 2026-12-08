@@ -551,6 +551,8 @@ local function sightOf(o)
     if o.dancers then s.refresher = function(u) return o.dancers[u.id] == true end end
     -- who may Summon (sight.summoner, the game's CA_SUMMON and gSummonConfig): o.summoners[id];
     -- the tiles it may Summon from and onto (sight.summonTiles): o.summon[id]["x,y"] = { {x, y} }
+    -- the characters that are summons (sight.phantoms): o.phantoms[charId]
+    if o.phantoms then s.phantoms = function() return o.phantoms end end
     if o.summoners then
         s.summoner = function(u) return o.summoners[u.id] == true end
         s.summonTiles = function(u, from)
@@ -13932,15 +13934,15 @@ do
     check(none:find("summon", 1, true), nil, "summon: a unit that cannot Summon never does")
 end
 
--- test_a_phantom_on_the_board_costs_nothing_to_lose (army-growth): a blue unit of CLASS_PHANTOM
--- is the game's UnitKill-with-no-US_DEAD unit; its death is no loss and no cap breach, where the
--- same unit of another class dies at 100% over the cap.
+-- test_a_phantom_on_the_board_costs_nothing_to_lose (army-growth): a blue unit of a gSummonConfig summon
+-- character (sight.phantoms) is the game's UnitKill-with-no-US_DEAD unit; its death is no loss and no cap breach, where the
+-- same unit of another character dies at 100% over the cap.
 do
-    local function case(class)
-        local P = blue(0x01, 0, 4, 4, { hp = 1, maxhp = 1, minRange = false, classId = class })
+    local function case(summon)
+        local P = blue(0x01, 0, 4, 4, { hp = 1, maxhp = 1, minRange = false })
         local E = red(0x81, 6, 4, { hp = 20, minRange = false })
         local sight = sightOf {
-            reach = { [0x01] = tiles({ 4, 4 }) },
+            reach = { [0x01] = tiles({ 4, 4 }) }, phantoms = summon and { [0x01] = true } or nil,
             enemyPhase = function()
                 return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 9, takenHits = 1,
                            strikerHp = 20 } }
@@ -13949,7 +13951,7 @@ do
         local _, rec = Planner.plan(B, boardOf(P, E), sight, style("careful"))
         return rec
     end
-    local real, phantom = case(0x01), case(Board.PHANTOM_CLASS)
+    local real, phantom = case(false), case(true)
     check(real.rank.max_die > 0.9, true, "phantom: a unit of another class is read to die")
     check(phantom.rank.max_die, 0, "phantom: a Phantom's death is under no cap")
     check(phantom.rank.value > real.rank.value, true, "phantom: and costs no loss in the value")

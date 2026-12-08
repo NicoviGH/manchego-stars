@@ -48,12 +48,6 @@ end
 -- counts on a unit making: one that cannot act cannot be moved (the harness's move fails:
 -- vanilla Ch16 s4005, R7 a3, "could not perform trade").
 function Board.canAct(u) return not u.acted and not u.held end
--- include/constants/classes.h CLASS_PHANTOM: a Summoner's summon (mapanim_summon.c). The game
--- treats it as no unit of the party: UnitKill clears only its character pointer (no US_DEAD), and
--- ClearTemporaryUnits removes it at the chapter's end (bmunit.c UNIT_IS_PHANTOM). So its death
--- costs nothing: no death cap, no loss, no game over.
-Board.PHANTOM_CLASS = 0x51
-function Board.isPhantom(u) return u ~= nil and u.classId == Board.PHANTOM_CLASS end
 -- The +30 byte split as the struct's bitfields: statusIndex (low nibble), statusDuration (high)
 function Board.statusOf(byte) return byte & 0xF, byte >> 4 end
 -- The status the +30 `byte` leaves once `after` more of its faction's phase starts tick it

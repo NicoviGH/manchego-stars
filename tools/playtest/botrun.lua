@@ -202,14 +202,15 @@ end
 -- the Phantom. summons = { { turn, summoner = charId, tile = {x, y}, phantom_id, phantom_survived_phase
 -- (nil until the enemy phase has played), enemies_that_attacked_it = how many enemies struck it } }.
 -- noteSummon(summons, turn, action, board): the player's act, `board` read after it (the Phantom
--- stands on the act's tile, a Phantom by its class: Board.isPhantom) -> the entry, or nil.
+-- stands on the act's tile) -> the entry, or nil.
 function M.noteSummon(summons, turn, action, board)
     if action.act ~= "summon" then return nil end
     local e = { turn = turn, summoner = action.unit,
                 tile = { x = action.summonAt.x, y = action.summonAt.y },
                 enemies_that_attacked_it = 0 }
     for _, u in ipairs(board and board.units or {}) do
-        if u.onField and u.x == e.tile.x and u.y == e.tile.y and Board.isPhantom(u) then
+        if u.onField and u.faction == "blue" and u.x == e.tile.x and u.y == e.tile.y
+                and u.charId ~= action.unit then
             e.phantom_id = u.id
         end
     end
@@ -238,7 +239,7 @@ function M.noteSummonPhase(summons, turn, acts, now)
             e.enemies_that_attacked_it = n
             e.phantom_survived_phase = false
             for _, u in ipairs(now and now.units or {}) do
-                if u.id == e.phantom_id and u.onField and not u.dead and Board.isPhantom(u) then
+                if u.id == e.phantom_id and u.onField and not u.dead then
                     e.phantom_survived_phase = true
                 end
             end

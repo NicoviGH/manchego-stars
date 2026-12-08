@@ -2362,6 +2362,8 @@ do
         m.w8(to + 0x13, 1)   -- a Phantom's one HP
     end
     local summoner = { id = 0x01, addr = slotOf(1), faction = "blue", charId = 0x10 }
+    check(Sight.summonChars(m, S)[0x3E], true, "summonChars: the config's summon characters")
+    check(Sight.summonChars(m, S)[0x10], nil, "summonChars: never the summoner")
     local byId = { [0x01] = summoner }
     check(Sight.summonOf(m, S, 0x10), 0x3E, "summonOf: the Phantom a summoner calls")
     check(Sight.summonOf(m, S, 0x11), nil, "summonOf: a character gSummonConfig does not name")
