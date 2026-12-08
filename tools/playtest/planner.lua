@@ -234,7 +234,7 @@ M.WEIGHTS = {
 }
 
 -- The trainees' experience (army growth; prep.lua Bot.trainees chooses them, campaign.lua puts
--- them on style.trainees): a blow by a trainee earns W.exp again per point it teaches, on top
+-- them on style.trainees): a blow (or a heal) by a trainee earns W.exp again per point it teaches, on top
 -- of the W.exp every unit's blow earns, so of two blows equally safe and equally forward the
 -- trainee's ranks first and the strong units (a lord, a promoted unit: the game already teaches
 -- them less) soften for it (docs/research 0010: Seth softens, the growing units finish). Its
@@ -628,7 +628,11 @@ local function score(act, st, W, style, reads)
         -- the staff's amount the clamp leaves: what the target is short by, up to the amount
         local gain = Board.addHp(hp, act.amount, t.maxhp or hp) - hp
         -- and the experience the staff teaches the healer (the game's count, sight.staffExp)
-        v = v + W.heal * gain + (gain > 0 and W.exp * (act.exp or 0) or 0)
+        -- (a trainee healer's staff experience is credited as a trainee's blow is: the guides'
+        -- healers level by the staff, docs/research 0010)
+        local exp = gain > 0 and (act.exp or 0) or 0
+        fx.trained = M.traineeCredit(W, style, act.unit, exp)
+        v = v + W.heal * gain + W.exp * exp + fx.trained
         fx.heals = { id = t.id, hp = hp + gain }
         -- the game offers Staff only on someone hurt: a heal before the blow is no act
         fx.blocked = gain <= 0

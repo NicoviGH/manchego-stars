@@ -5976,6 +5976,30 @@ do
           "experience: the healer the staff teaches heals: " .. tostring(rec and rec.rank.key))
 end
 
+-- test_a_trainee_healer_takes_the_heal (army growth): as above, but both staves teach 15; H heals
+-- on the key's tie unless K is a trainee, whose staff experience is credited again.
+do
+    local function heal(trainees)
+        local A = blue(0x01, 0, 0, 0, { hp = 10, maxhp = 20, minRange = false, acted = true })
+        local H = blue(0x02, 1, 1, 0, { minRange = false })
+        local K = blue(0x03, 2, 0, 1, { minRange = false })
+        local sight = sightOf {
+            reach = { [0x02] = tiles({ 1, 0 }), [0x03] = tiles({ 0, 1 }) },
+            staves = { [0x02] = { { slot = 0, amount = 10, exp = 15 } },
+                       [0x03] = { { slot = 0, amount = 10, exp = 15 } } },
+            heals = { [0x02] = { ["1,0"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } },
+                      [0x03] = { ["0,1"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } } },
+        }
+        local st = style("careful")
+        st.trainees = trainees
+        local _, rec = Planner.plan(B, boardOf(A, H, K), sight, st)
+        return rec and rec.rank.key or ""
+    end
+    check(heal(nil):find("2>staff@", 1, true) ~= nil, true, "trainee heal: the tie goes to H")
+    check(heal({ ids = { 0x03 }, target = 9 }):find("3>staff@0,1>1", 1, true) ~= nil, true,
+          "trainee heal: the trainee healer heals")
+end
+
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
 -- (staffHeal) and the one for an ally the plan's blows may wound (the full-HP proposal) each
 -- carry the staff's count, through healWith.
