@@ -302,6 +302,26 @@ function M.trainees(units, team)
     return { ids = ids, target = target }
 end
 
+-- Each unit fielded at the start (`start`: api.growth's list, { charId, level, exp, promoted,
+-- onField }), its level and experience then and at the end (`finish`, the same read; a unit it
+-- lacks keeps its start), and its kills (rec.kills, by charId string). A promotion in between
+-- shows as promoted_end. Pure.
+function M.growthRecord(start, finish, kills)
+    local now = {}
+    for _, g in ipairs(finish or {}) do now[g.charId] = g end
+    local out = {}
+    for _, g in ipairs(start) do
+        if g.onField then
+            local e = now[g.charId] or g
+            out[#out + 1] = { charId = g.charId, level_start = g.level, exp_start = g.exp,
+                              level_end = e.level, exp_end = e.exp,
+                              promoted_end = (e.promoted and not g.promoted) or nil,
+                              kills = (kills or {})[tostring(g.charId)] or 0 }
+        end
+    end
+    return out
+end
+
 -- the cheapest stock entry `want` accepts, at `u`'s prices
 local function cheapest(stock, u, want)
     local best

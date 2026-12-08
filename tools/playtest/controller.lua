@@ -1066,8 +1066,11 @@ M.MENU_END_PHASE = MENU_END_PHASE
 -- (eventscr.c EVSUBCMD_MNC4) and hands the game to the post-chapter save menu (gamecontrol.c,
 -- label 16), so `finished` is the other way a chapter is won (#696). The one owner of the rule:
 -- harness.lua supplies the reads (`reads`, injectable so a test stubs them).
-function M.won(start, now, finished)
-    return now ~= start or finished == true
+-- A skirmish sets no next chapter either: its end (EventScr_SkirmishCommonEnd, eventinfo.c
+-- CallEndEvent) hands the game back to the world map on the same chapter index, so `back` (the
+-- world map is up again after a skirmish that began as `start`; reads.skirmishBack) is the third.
+function M.won(start, now, finished, back)
+    return now ~= start or finished == true or back == true
 end
 
 -- gPlaySt +0x4A: `u8 unk4A_1:1; u8 save_menu_type:3; u8 tutorial_exec_type:4` (types.h struct
@@ -1095,7 +1098,8 @@ function M.readFinished(reads)
 end
 
 function M.chapterWon(start, reads)
-    return M.won(start, reads.chapter(), M.readFinished(reads))
+    return M.won(start, reads.chapter(), M.readFinished(reads),
+                 reads.skirmishBack and reads.skirmishBack(start) or false)
 end
 
 -- The chapter a run starts in. A finished game on the first sample would read as won from the

@@ -13858,6 +13858,23 @@ do
     check(B.trainees({}, {}).target, nil, "no team: no curve")
 end
 
+-- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;
+-- a benched unit is left out, and a promotion in between is said
+do
+    local start = { { charId = 3, onField = true, level = 4, exp = 50, promoted = false },
+                    { charId = 5, onField = false, level = 1, exp = 0, promoted = false },
+                    { charId = 7, onField = true, level = 10, exp = 90, promoted = false } }
+    local finish = { { charId = 3, onField = true, level = 5, exp = 20, promoted = false },
+                     { charId = 7, onField = true, level = 1, exp = 0, promoted = true } }
+    local g = B.growthRecord(start, finish, { ["3"] = 2 })
+    check(#g, 2, "growth: the fielded units only")
+    check(g[1].charId == 3 and g[1].level_start == 4 and g[1].exp_start == 50
+          and g[1].level_end == 5 and g[1].exp_end == 20 and g[1].kills == 2, true,
+          "growth: level and exp at both ends, and the kills")
+    check(g[2].kills, 0, "growth: no kill reads 0")
+    check(g[2].promoted_end, true, "growth: a promotion in the attempt is said")
+end
+
 if fails > 0 then
     print(string.format("\n%d/%d FAILED", fails, tests)); os.exit(1)
 else

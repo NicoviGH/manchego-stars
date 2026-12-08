@@ -875,26 +875,6 @@ function M.spoilingDeaths(deaths, gated)
     return out
 end
 
--- Each unit fielded at the start (`start`: api.growth's list, { charId, level, exp, promoted,
--- onField }), its level and experience then and at the end (`finish`, the same read; a unit it
--- lacks keeps its start), and its kills (rec.kills, by charId string). A promotion in between
--- shows as promoted_end. Pure.
-function M.growthRecord(start, finish, kills)
-    local now = {}
-    for _, g in ipairs(finish or {}) do now[g.charId] = g end
-    local out = {}
-    for _, g in ipairs(start) do
-        if g.onField then
-            local e = now[g.charId] or g
-            out[#out + 1] = { charId = g.charId, level_start = g.level, exp_start = g.exp,
-                              level_end = e.level, exp_end = e.exp,
-                              promoted_end = (e.promoted and not g.promoted) or nil,
-                              kills = (kills or {})[tostring(g.charId)] or 0 }
-        end
-    end
-    return out
-end
-
 function M.run(api)
     local Bot, Json = api.Bot, api.Json
     if api.check_pinned then
@@ -1100,7 +1080,7 @@ function M.run(api)
     local startCosts = api.costs and api.costs() or {}
     -- the army's growth over the attempt (army growth): the trainees the campaign chose and the
     -- level curve they are behind (prep.lua M.trainees), and each fielded unit's level and
-    -- experience at the start, read again at the end (M.growthRecord)
+    -- experience at the start, read again at the end (Bot.growthRecord)
     rec.trainees = style.trainees
     local growthStart = api.growth and api.growth() or nil
     rec.steered = 0
@@ -1497,7 +1477,7 @@ function M.run(api)
                 end
             end
         end
-        if growthStart then rec.exp = M.growthRecord(growthStart, api.growth(), rec.kills) end
+        if growthStart then rec.exp = Bot.growthRecord(growthStart, api.growth(), rec.kills) end
         local party = {}
         local ok, list = pcall(api.party or function() return {} end)
         for _, c in ipairs(ok and list or {}) do party[c] = true end
@@ -1663,7 +1643,8 @@ function M.run(api)
                 diag.ref, outcome, why))
             return false, why, nil
         end
-        api.emit(M.PREFIX .. Json.encode(rec))
+        -- a skirmish is no chapter attempt: campaign.lua writes its SKIRMISH line
+        if not api.info.skirmish then api.emit(M.PREFIX .. Json.encode(rec)) end
         -- what this attempt showed, for campaign.lua's retry (Timeline, #765): handed back with
         -- the record, never printed in its line (the trace holds every event it is read from)
         rec.timeline = seenLine.result()

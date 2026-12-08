@@ -1025,5 +1025,116 @@ local function test_style_carries_the_trainees()
 end
 test_style_carries_the_trainees()
 
+-- Skirmishes (army growth): a fake world map. After chapter 1, arrive asks `skirmish` with one
+-- band at node 9; a node answered is a skirmish arrival (chapter 40) until the stop is done.
+-- `tries` scripts each skirmish try's outcome ("won" | "dead" | "lost").
+local function skirmishGame(tries, growth)
+    local g = fakeGame({ chapters = { { id = 1 }, { id = 2 } }, cap = 4 })
+    local arrivals, story, n = 0, 0, 0
+    g.restores, g.lines, g.skirmishPlays = 0, {}, {}
+    g.api.growth = function() return growth end
+    g.api.keep = function() return "worldmap" end
+    g.api.restore = function(t) g.restores = g.restores + 1; g.restoredTo = t; return true end
+    g.api.arrive = function(route, skirmish)
+        arrivals = arrivals + 1
+        if story >= 1 and skirmish and not g.stopDone then
+            local node = skirmish({ { node = 9, classId = 0x50 } })
+            if node then return { chapter = 40, skirmish = { node = node } } end
+            g.stopDone = true
+        end
+        story = story + 1
+        g.stopDone = nil
+        if story > 2 then return "end" end
+        g.at = story
+        g.attempt = 0
+        return { chapter = story }
+    end
+    local play = g.api.play
+    g.api.play = function(style, claims, attempt, pick, dice)
+        if g.at == 1 and story == 1 and arrivals > 1 then
+            n = n + 1
+            local out = tries[n] or "won"
+            g.skirmishPlays[#g.skirmishPlays + 1] = { style = style, pick = pick, dice = dice }
+            local deaths = out == "won" and {} or { { charId = 0x04, faction = "blue" } }
+            return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
+                     kills = { ["4"] = 3 }, trace = "s" .. n }
+        end
+        return play(style, claims, attempt, pick, dice)
+    end
+    local emit = g.api.emit
+    g.api.emit = function(line)
+        if line:sub(1, #Campaign.SKIRMISH_PREFIX) == Campaign.SKIRMISH_PREFIX then
+            g.lines[#g.lines + 1] = Json.decode(line:sub(#Campaign.SKIRMISH_PREFIX + 1))
+        end
+        return emit(line)
+    end
+    return g
+end
+local GROWING = {
+    { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+    { charId = 0x02, level = 3, exp = 0, promoted = false, expLevel = 3 },
+    { charId = 0x03, level = 9, exp = 0, promoted = false, expLevel = 9 },
+    { charId = 0x04, level = 1, exp = 0, promoted = false, expLevel = 1 },
+}
+
+local function test_a_skirmish_trains_and_writes_its_own_line()
+    local g = skirmishGame({ "won" }, GROWING)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 1, "skirmish: one try at the first stop")
+    local p = g.skirmishPlays[1]
+    check(p and p.style.aggression, "careful", "skirmish: played careful")
+    -- the trainees take the first slots (Bot.team's claim), the strongest fill the rest
+    local first = p and p.pick and p.pick.units
+    local claimed = {}
+    for _, u in ipairs(first or {}) do if u.why == "claim" then claimed[#claimed + 1] = u.charId end end
+    -- (the curve of 1, 3, 5, 9 is 3: only the level-1 unit is behind)
+    check(table.concat(claimed, ","), "4", "skirmish: the trainees are fielded first")
+    check(#g.lines, 2, "skirmish: one SKIRMISH line a world map stop (after chapters 1 and 2)")
+    local l = g.lines[1] or {}
+    check(l.outcome, "won", "skirmish: won")
+    check(l.after_chapter, 1, "skirmish: after chapter 1")
+    check(l.node, 9, "skirmish: its node")
+    check(l.reloads, 0, "skirmish: nothing reloaded")
+    check(type(l.cpu_s), "number", "skirmish: its CPU")
+    check(l.exp and #l.exp > 0, true, "skirmish: per-unit level and exp")
+    check(g.restores, 0, "skirmish: a clean win is kept")
+    -- never a chapter attempt: chapter 1's line says one attempt
+    local ch1
+    for _, e in ipairs(g.emitted) do
+        local r = e:match("^CAMPAIGN (.*)$")
+        r = r and Json.decode(r)
+        if r and r.chapter == 1 then ch1 = r end
+    end
+    check(ch1 and ch1.attempts, 1, "skirmish: not counted as an attempt")
+end
+test_a_skirmish_trains_and_writes_its_own_line()
+
+local function test_a_skirmish_that_loses_a_unit_is_reloaded()
+    local g = skirmishGame({ "dead", "won" }, GROWING)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 2, "skirmish: a death is tried again")
+    check(g.restores, 1, "skirmish: the world map before the walk is loaded back")
+    check(g.skirmishPlays[2] and g.skirmishPlays[2].dice, Campaign.DICE_STRIDE, "skirmish: the retry on other dice")
+    local l = g.lines[1] or {}
+    check(l.outcome, "won", "skirmish: the retry won")
+    check(l.reloads == 1 and l.deaths_reloaded == 1, true, "skirmish: the reload is counted")
+    local s = skirmishGame({ "dead", "lost" }, GROWING)
+    Campaign.run(s.api)
+    check(#s.skirmishPlays, Campaign.SKIRMISH_TRIES, "skirmish: at most SKIRMISH_TRIES tries")
+    check(s.restores, 2, "skirmish: each failed try loaded back")
+    check((s.lines[1] or {}).outcome, "skipped", "skirmish: then skipped")
+end
+test_a_skirmish_that_loses_a_unit_is_reloaded()
+
+local function test_no_trainee_no_skirmish()
+    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+                     { charId = 0x03, level = 9, exp = 0, promoted = true, expLevel = 29 } }
+    local g = skirmishGame({}, strong)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 0, "skirmish: none without a trainee behind")
+    check(#g.lines, 0, "skirmish: no line")
+end
+test_no_trainee_no_skirmish()
+
 print(string.format("%s -- %d assertions", fails == 0 and "ok" or (fails .. " FAILED"), tests))
 os.exit(fails == 0 and 0 or 1)

@@ -283,6 +283,11 @@ INSPECT.finishReads = {
     chapter = chapter,
     menuUp = function() return procActive(SYM.gProcScr_SaveMenuPostChapter) end,
     menuByte = function() return ru8(SYM.gPlaySt + Controller.SAVE_MENU_TYPE_OFFSET) end,
+    -- a skirmish (INSPECT.skirmishAt: its chapter index, set by botApi) ends back on the world
+    -- map with its index unchanged (Controller.won)
+    skirmishBack = function(start)
+        return INSPECT.skirmishAt == start and procActive(SYM.ProcScr_WorldMapMain)
+    end,
 }
 function INSPECT.chapterWon(start) return Controller.chapterWon(start, INSPECT.finishReads) end
 function INSPECT.gameFinished() return Controller.readFinished(INSPECT.finishReads) end
@@ -4048,7 +4053,7 @@ INSPECT.blueGrowth = function()
     local out = {}
     for _, u in BOARD.each("blue") do
         local g = BOARD.growth(u.addr)
-        g.charId, g.onField = u.charId, u.onField and not u.dead
+        g.charId, g.onField, g.dead = u.charId, u.onField and not u.dead, u.dead or nil
         out[#out + 1] = g
     end
     return out
@@ -4067,6 +4072,12 @@ INSPECT.botApi = function(game)
     local sightApi = INSPECT.sightApi()
     local Sight = INSPECT.Sight
     local start = INSPECT.startChapter()
+    -- a skirmish (GetBattleMapKind): its win is the world map back (Controller.won); its record
+    -- is the campaign's SKIRMISH line, never a BOTRUN line (botrun's info.skirmish)
+    local skirmish = SYM.GetBattleMapKind ~= nil and INSPECT.gameCalls(function(call)
+        return call(SYM.GetBattleMapKind, {})
+    end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
+    INSPECT.skirmishAt = skirmish and start or nil
     local function won() return INSPECT.chapterWon(start) end
     local lost = INSPECT.chapterLost
     local function decode(s, default)
@@ -4076,13 +4087,13 @@ INSPECT.botApi = function(game)
     local style = decode(PLAYTEST_STYLE, { aggression = "careful", deploy = {}, claims = {} })
     local api = {
         Bot = BOT, Json = Json, Planner = INSPECT.Planner,
-        -- every blue unit's growth (botrun's M.growthRecord): charId, onField, and Board.growth
+        -- every blue unit's growth (Bot.growthRecord): charId, onField, and Board.growth
         growth = INSPECT.blueGrowth,
         info = { game = game, rom_hash = PLAYTEST_ROMHASH, chapter = start,
                  mode = TUNE.difficultyName[TUNE.difficultyWant],
                  seed = tonumber(PLAYTEST_SEED) or 1,
                  -- the bot hash and suite version montecarlo.py ran it under (botrun's record)
-                 instrument = INSPECT.instrument() },
+                 instrument = INSPECT.instrument(), skirmish = skirmish or nil },
         style = style,
         claims = decode(PLAYTEST_CLAIMS, {}),
         -- an experiment's benched units (PT_BENCH, JSON charIds; montecarlo.py `pilot
@@ -4170,8 +4181,8 @@ INSPECT.botApi = function(game)
             api.info.trace = api.diag
                 and string.format("diag-%s-%d-a%d-r%d-%s.jsonl", game, api.info.chapter,
                                   api.info.attempt or 1, api.diag.ref, api.diag.mode)
-                or string.format("trace-%s-%d-a%d.jsonl", game, api.info.chapter,
-                                 api.info.attempt or 1)
+                or string.format("%s-%s-%d-a%d.jsonl", api.info.skirmish and "skirmish" or "trace",
+                                 game, api.info.chapter, api.info.attempt or 1)
             traceFile = assert(io.open(PLAYTEST_SHOTDIR .. "/" .. api.info.trace, "w"))
         end
         traceFile:write(Json.encode(ev), "\n")
@@ -4390,6 +4401,8 @@ INSPECT.CAMPAIGN = {
     -- GMapNodeData stride 0x20, armory +0C, vendor +10, x +18, y +1A.
     NODES = 0x1C, NODE_OPEN = 1, GM_IX = 0x08, GM_IY = 0x0C, GM_LORD = 0x11, GM_NODES = 0x30,
     GM_NODE_STRIDE = 4,
+    -- GMapData units[8] +10, 4 bytes each; the monster bands are units[4..6]
+    GM_UNITS = 0x10, GM_UNIT_STRIDE = 4, GM_MONSTERS = 4, GM_MONSTERS_N = 3,
     NODE_STRIDE = 0x20, NODE_SHOP = { armory = 0x0C, vendor = 0x10 }, NODE_X = 0x18, NODE_Y = 0x1A,
     SHOP_LIST_MAX = 20,                         -- bmshop.h SHOP_ITEMS_MAX_AMT + 1
     -- bmitem.h ItemData +07 weaponType, +08 attributes; IA_WEAPON. The type is a name only so
@@ -4455,6 +4468,19 @@ INSPECT.worldMap = function()
         end
     end
     return wm
+end
+
+-- The monster bands on the world map: gGMData.units[4..6] (worldmap.h WM_MONS_UID_ENTRY, a
+-- GMUnit of 4 bytes from +10: state, location (its node), id (its class)), each one with an id:
+-- { { node, classId } }, in slot order.
+INSPECT.monsters = function()
+    local C, out = INSPECT.CAMPAIGN, {}
+    for i = C.GM_MONSTERS, C.GM_MONSTERS + C.GM_MONSTERS_N - 1 do
+        local u = SYM.gGMData + C.GM_UNITS + i * C.GM_UNIT_STRIDE
+        local id = ru16(u + 2)
+        if id ~= 0 then out[#out + 1] = { node = ru8(u + 1), classId = id } end
+    end
+    return out
 end
 
 -- Run game functions in sight.lua's sandbox (keep = false: everything is loaded back) or kept
@@ -4828,13 +4854,29 @@ INSPECT.campaignApi = function(game)
         for _, d in ipairs(demands) do d.rep = nil end
         return { demands = demands, answers = answers, strength = strength }
     end
+    -- Every unit of the party, alive or dead, with how far it has grown and whether the game
+    -- forces it (INSPECT.blueGrowth; campaign.lua's skirmish rule reads it on the world map)
+    api.growth = function()
+        local list = INSPECT.blueGrowth()
+        INSPECT.gameCalls(function(call)
+            for _, g in ipairs(list) do
+                g.forced = call(SYM.IsCharacterForceDeployed, { g.charId }) ~= 0
+            end
+        end)
+        return list
+    end
     -- The team caps (team_groups.py, carried in PT_CAMPAIGN): class id -> group, and maxima.
     api.teamGroups = function() return cfg.groups or {}, cfg.maxima or {} end
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
     -- own L and A; it never enters any other node.
-    api.arrive = function(route)
+    -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
+    -- monster bands it shows (INSPECT.monsters); a node it answers is walked to instead of the
+    -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
+    -- node the cursor's L cycle never reaches, or whose walk the game refuses, is given up, said
+    -- in the next chapter's arrival (`skirmishRefused`).
+    api.arrive = function(route, skirmish)
         for _, last in ipairs(cfg.last or {}) do
             if played == last then return "end" end
         end
@@ -4864,6 +4906,7 @@ INSPECT.campaignApi = function(game)
                      carriedUnknown = saved.carried == nil, bots = saved.bots }
         end
         local stalled = INSPECT.watch("arrive")
+        local asked, walking, refused, cycled = false, nil, nil, 0
         -- the last three distinct messages decoded before a prompt opened, ids and first lines:
         -- a scene's question is among them (GetStringFromIndex's sActiveMsg). Its Yes/No labels
         -- can decode before the choice proc is seen (E_16's first prompt logged 0x843 "Yes"), so
@@ -4889,6 +4932,12 @@ INSPECT.campaignApi = function(game)
                 return nil, "parked on an unclassified wait (see the inspect snapshot)"
             end
             local ch = chapter()
+            if walking and ch ~= played and (state == "prep_main" or state == "player_map_idle") then
+                -- the band's battle: never a chapter start (`played` is the story's)
+                log(string.format("campaign: skirmish at node %d starts on chapter %d's map (%s)",
+                    walking, ch, state))
+                return { chapter = ch, skirmish = { node = walking } }
+            end
             if ch ~= played and (state == "prep_main"
                     or (state == "player_map_idle" and inChapter(ch))) then
                 if played == nil then
@@ -4899,23 +4948,39 @@ INSPECT.campaignApi = function(game)
                 local first = played == nil
                 played = ch
                 log(string.format("campaign: chapter %d starts (%s)", ch, state))
-                return { chapter = ch, bots = first and {} or nil }
+                return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
-                local target = INSPECT.gameCalls(function(call)
+                if skirmish and not asked then
+                    asked = true
+                    local bands = INSPECT.monsters()
+                    if #bands > 0 then walking, cycled = skirmish(bands), 0 end
+                end
+                local target = walking or INSPECT.gameCalls(function(call)
                     return call(SYM.GetNextUnclearedNode, { SYM.gGMData })
                 end)
                 if target >= 0x80 then return nil, "the world map has no next story node" end
                 local wm = obs.world_map
                 local ok
                 if wm.cursor_node ~= target then
+                    cycled = cycled + 1
+                    if walking and cycled > INSPECT.CAMPAIGN.NODES then
+                        refused = string.format("node %d is not on the cursor's cycle", walking)
+                        log("campaign: skirmish given up: " .. refused)
+                        walking = nil
+                    end
                     ok = guardedInput("wm_next_node", "L", "the cursor moves to another open node",
                         function(after)
                             return after.world_map == nil or after.world_map.cursor_node ~= wm.cursor_node
                         end, 120)
                 else
-                    ok = guardedInput("wm_select", "A", "A on the story node walks or enters",
+                    ok = guardedInput("wm_select", "A", "A on the node walks or enters",
                         function(after) return controllerState(after) ~= "world_map_idle" end, 120)
+                    if not ok and walking then
+                        refused = string.format("the game refused the walk to node %d", walking)
+                        log("campaign: skirmish given up: " .. refused)
+                        walking, ok = nil, true
+                    end
                 end
                 if not ok then return nil, "the world map refused its input (see the trace)" end
             elseif state == "generic_menu" and game == "ours" then

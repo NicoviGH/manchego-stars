@@ -249,7 +249,7 @@ end
 -- }, so a pick can be read without the worker's log) or nil, why when the harness could not do
 -- a step, and, once the supply has begun, the team so far (its supply and buys: the acts that
 -- ran before the failed one).
-local function between(api, style, followed, need, carried)
+local function between(api, style, followed, need, carried, first)
     local Bot = api.Bot
     local roster = api.roster()
     local cap, cwhy = api.cap()
@@ -261,7 +261,7 @@ local function between(api, style, followed, need, carried)
         for _, u in ipairs(roster) do u.group = groups[tostring(u.classId)] end
         team = Bot.team({ roster = roster, cap = cap, maxima = maxima, demands = need.demands,
                           answers = need.answers, strength = need.strength, carried = carried,
-                          style = Bot.applyClaims(followed, { deploy = {} }) })
+                          style = Bot.applyClaims(followed, { deploy = { table.unpack(first or {}) } }) })
         local said, answered, fielded = {}, {}, {}
         team.pick = { cap = cap, demands = need.demands, units = {} }
         for _, u in ipairs(roster) do
@@ -362,7 +362,37 @@ local function between(api, style, followed, need, carried)
     local inTeam = {}
     for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
     team.trainees = Bot.trainees(api.roster(), inTeam)
+    local ids = {}
+    for _, charId in ipairs(team.trainees.ids) do ids[#ids + 1] = string.format("0x%02X", charId) end
+    api.log(string.format("campaign: trainees %s (the team's level curve %s)",
+        #ids > 0 and table.concat(ids, ",") or "none", tostring(team.trainees.target)))
     return team
+end
+
+-- ── Skirmishes (army growth) ────────────────────────────────────────────────────────────
+-- Between chapters, where the world map shows a monster band (the game spawns them once the
+-- next story chapter is Ch9 or later: worldmap_timemons.c), the campaign may stop to train:
+-- docs/research 0010 and 0004, an occasional skirmish to catch a unit that fell behind up. The
+-- rule, in plain words: at each world map stop, if the carried team has a trainee (Bot.trainees:
+-- a growing unit behind the team's level curve), walk to the first band the cursor reaches and
+-- fight it with the trainees first and the strongest units filling the rest (Bot.team, its
+-- `claim` slots); the state before the walk is kept, and a try that loses a unit, or does not
+-- win, is loaded back. A lost try is tried again on other dice (diceFor), at most
+-- SKIRMISH_TRIES times, then the stop skips its skirmish. At most one skirmish a stop.
+-- The skirmish's record is its own `SKIRMISH <json>` line: never a BOTRUN line, never a chapter
+-- attempt, so a lap's chapter records stay comparable with one played without skirmishes.
+M.SKIRMISH_TRIES = 2
+M.SKIRMISH_PREFIX = "SKIRMISH "
+
+-- Whether the stop wants a skirmish, and its trainees: the units alive now (`growth`: api.growth's
+-- list) the carried team (`carried`: a set) holds. -> trainees ({ ids, target }) when any. Pure.
+function M.skirmishTrainees(Bot, growth, carried)
+    local alive = {}
+    for _, g in ipairs(growth or {}) do
+        if not g.dead then alive[#alive + 1] = g end
+    end
+    local t = Bot.trainees(alive, carried)
+    return #t.ids > 0 and t or nil
 end
 
 -- the team a chapter line keeps: who was fielded, and why each was
@@ -416,12 +446,103 @@ function M.run(api)
         local carried = {}
         -- the bots that played every chapter before this start (ADR 0417); nil: unknown
         local bots, arrived = nil, false
+        -- this world map stop's skirmish: the chapter before it, its trainees, the node walked
+        -- to, the state kept before the walk, and its tries so far (M.SKIRMISH_TRIES)
+        local stop = { after = nil, done = false, tries = {}, reloads = 0, deathsReloaded = 0 }
+        local function choose(monsters)
+            if stop.done or api.only or not api.growth then return nil end
+            if not stop.trainees then
+                stop.trainees = M.skirmishTrainees(Bot, api.growth(), carried)
+                stop.clock, stop.before = os.clock(), api.growth()
+            end
+            if not stop.trainees then stop.done = true; return nil end
+            stop.node = stop.node or monsters[1].node
+            stop.token = stop.token or api.keep()
+            api.log(string.format("campaign: skirmish at node %d after chapter %s, try %d; trainees %s",
+                stop.node, tostring(stop.after), #stop.tries + 1, table.concat(stop.trainees.ids, ",")))
+            return stop.node
+        end
+        -- the stop's one SKIRMISH line: what it did to every unit it fielded
+        local function skirmishLine(outcome, why, deploy, rec)
+            local fielded = {}
+            for _, charId in ipairs(deploy or {}) do fielded[charId] = true end
+            local start = {}
+            for _, g in ipairs(stop.before or {}) do
+                if fielded[g.charId] then
+                    local c = {}
+                    for k, v in pairs(g) do c[k] = v end
+                    c.onField = true
+                    start[#start + 1] = c
+                end
+            end
+            local last = stop.tries[#stop.tries]
+            api.emit(M.SKIRMISH_PREFIX .. Json.encode({
+                campaign = info.campaign, game = info.game, seed = info.seed,
+                after_chapter = stop.after, node = stop.node, chapter = stop.chapter,
+                trainees = stop.trainees, units = deploy, outcome = outcome, why = why,
+                exp = Bot.growthRecord(start, api.growth(), rec and rec.kills),
+                tries = stop.tries, reloads = stop.reloads, deaths_reloaded = stop.deathsReloaded,
+                turns = last and last.turns, cpu_s = os.clock() - (stop.clock or os.clock()) }))
+        end
+        -- one try at the skirmish `at` arrived at (its prep screen): the trainees first
+        local function skirmish(at)
+            stop.chapter = at.chapter
+            local style = { aggression = "careful", claims = {}, route = route,
+                            sealAt = info.sealAt or 10 }
+            local cap, cwhy = api.cap()
+            if cwhy then return nil, "cap: " .. cwhy end
+            local need
+            if cap then
+                local roster0 = api.roster()
+                need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0,
+                                                   api.convoy(roster0) or {}))
+            end
+            local team, bwhy = between(api, style, {}, need, carried, stop.trainees.ids)
+            if not team then return nil, bwhy end
+            style.trainees = team.trainees
+            local n = #stop.tries + 1
+            local dice = api.advanceDice(M.diceFor(n))
+            local rec = api.play(style, {}, n, team.pick, dice)
+            local dead = {}
+            for _, d in ipairs(rec.deaths or {}) do
+                if d.faction == "blue" then dead[#dead + 1] = d.charId end
+            end
+            stop.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
+                              trace = rec.trace }
+            if rec.outcome == "won" and #dead == 0 then
+                stop.done = true
+                skirmishLine("won", nil, team.deploy, rec)
+                return true
+            end
+            -- a try that lost a unit or did not win: the world map before the walk is loaded back
+            stop.reloads = stop.reloads + 1
+            stop.deathsReloaded = stop.deathsReloaded + #dead
+            local ok, rwhy = api.restore(stop.token)
+            if not ok then return nil, "restore: " .. tostring(rwhy) end
+            if n >= M.SKIRMISH_TRIES or rec.outcome == "crashed" or rec.outcome == "timeout" then
+                stop.done = true
+                skirmishLine("skipped", string.format("%d tries, the last %s with %d lost",
+                    n, tostring(rec.outcome), #dead), team.deploy, nil)
+            end
+            return true
+        end
         while true do
             local at, why = api.arrive(function(options)
                 return Bot.route(options, { route = route })
-            end)
+            end, choose)
             if at == "end" then return "done", "the game has no next chapter" end
             if not at then return "crashed", "arrive: " .. tostring(why) end
+            if at.skirmish then
+                local ok, swhy = skirmish(at)
+                if not ok then return "crashed", "skirmish: " .. tostring(swhy) end
+                goto continue
+            end
+            -- a chapter starts: the next world map stop is a new one
+            if stop.node and not stop.done then
+                -- the walk to the band never reached it (arrive went on to the chapter)
+                skirmishLine("unreached", at.skirmishRefused, {}, nil)
+            end
+            stop = { after = at.chapter, done = false, tries = {}, reloads = 0, deathsReloaded = 0 }
             local ch = at.chapter
             -- a resumed start or New Game's first map says who played before it; any later start
             -- was reached by this run playing the chapter before
@@ -627,6 +748,7 @@ function M.run(api)
                 end
             end
             line(entry)
+            ::continue::
         end
     end
 
