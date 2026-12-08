@@ -13796,6 +13796,36 @@ do
     check(r, nil, "join: a loose recruit is no front, no release")
 end
 
+-- Bot.pickBranch: the promotion menu's pick from the game's class data (ADR 0370 took the first
+-- row: Joshua became Assassin 7 of 7, Knoll Druid 8 of 8; the guides pick Swordmaster and
+-- Summoner, docs/research/0018). Rows below are fireemblem8u/src/data_classes.c's values.
+do
+    local function row(class, mov, caps, gains, attrs, ranks)
+        local r = {}
+        for t = 1, 8 do r[t] = ranks[t] or 0 end
+        return { class = class, mov = mov, caps = caps, gains = gains, attrs = attrs, ranks = r }
+    end
+    local SWORD, STAFF, ANIMA, DARK = 1, 5, 6, 8
+    local joshua = { ranks = { 71, 0, 0, 0, 0, 0, 0, 0 } }
+    local assassin = row(0x35, 6, { 20, 30, 30, 20, 20 }, 10, (1 << 3) | (1 << 8) | (1 << 25), { [SWORD] = 31 })
+    local swordmaster = row(0x34, 6, { 24, 29, 30, 22, 23 }, 10, (1 << 6) | (1 << 8), { [SWORD] = 71 })
+    local i, why = B.pickBranch(joshua, { assassin, swordmaster })
+    check(i, 2, "pickBranch: Joshua takes the Swordmaster (higher caps, sword rank, crit bonus)")
+    local knoll = { ranks = { 0, 0, 0, 0, 0, 0, 0, 71 } }
+    local druid = row(0x3A, 6, { 29, 26, 26, 21, 28 }, 11, 1 << 8, { [STAFF] = 1, [ANIMA] = 31, [DARK] = 71 })
+    local summoner = row(0x3B, 6, { 27, 27, 26, 20, 28 }, 11, (1 << 8) | (1 << 27), { [STAFF] = 1, [DARK] = 71 })
+    i, why = B.pickBranch(knoll, { druid, summoner })
+    check(i, 2, "pickBranch: Knoll takes the Summoner (the Summon skill)")
+    -- movement outweighs caps: the 8-move mounted row over the 6-move one with higher caps
+    local paladin = row(1, 8, { 25, 26, 24, 25, 25 }, 8, 1 << 1, { [SWORD] = 31 })
+    local gk = row(2, 6, { 28, 24, 24, 29, 25 }, 10, 1 << 1, { [SWORD] = 1 })
+    i, why = B.pickBranch({ ranks = { 31 } }, { gk, paladin })
+    check(i, 2, "pickBranch: movement is the biggest part")
+    check(why, "mov", "pickBranch: and the reason names it")
+    check((B.pickBranch(joshua, { swordmaster })), 1, "pickBranch: one row is no choice")
+    check((B.pickBranch(joshua, { assassin, assassin })), 1, "pickBranch: a tie keeps the first row")
+end
+
 if fails > 0 then
     print(string.format("\n%d/%d FAILED", fails, tests)); os.exit(1)
 else

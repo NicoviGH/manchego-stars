@@ -727,6 +727,68 @@ function M.uses(party, convoy, style)
     return L.acts
 end
 
+-- Bot.pickBranch(unit, options) -> index, reason: which class a promotion menu's rows the unit takes,
+-- as players pick (docs/research 0009: mostly for movement; 0018: per unit, what the guides pick).
+-- Pure over what the game's class data says; no unit or class is named. `unit` = { ranks = the
+-- unit's 8 weapon-rank exps (struct Unit +28) }; `options` = the menu's rows in order, each
+-- { class, mov (ClassData +12), caps = { pow, skl, spd, def, res } (+14..+18), gains = the six
+-- promotion bonuses summed (+22..+27), attrs = ClassData +28, ranks = its 8 base-rank exps (+2C) }.
+-- A row's value, in quarter points: 16 a point of movement; 1 a point of stat cap (a unit seldom
+-- reaches it); 8 a point of promotion gain (paid at once); 12 a rank level (E 1 .. S 6) in a
+-- weapon type the unit already holds a rank in, 2 in a type new to it, a staff's three times
+-- either (a healer's rank buys range and the Warp staves); 12 for a crit bonus (CA_CRITBONUS),
+-- 16 for Canto, 24 for Summon (CA_SUMMON). The highest value wins; a tie keeps the first row the
+-- game lists. reason = the winner's biggest margin over the next row, for the record.
+M.CA_CRITBONUS, M.CA_CANTO, M.CA_SUMMON = 1 << 6, 1 << 1, 1 << 27
+local RANK_AT = { 1, 31, 71, 121, 181, 251 }   -- the exp each rank, E to S, starts at (bmitem.h)
+local ITYPE_STAFF = 4
+local function rankLevel(exp)
+    local lv = 0
+    for i, at in ipairs(RANK_AT) do if (exp or 0) >= at then lv = i end end
+    return lv
+end
+local function branchValue(unit, o)
+    local parts = {}
+    parts.mov = 16 * (o.mov or 0)
+    local caps = 0
+    for _, c in ipairs(o.caps or {}) do caps = caps + c end
+    parts.caps = caps
+    parts.gains = 8 * (o.gains or 0)
+    local attrs = o.attrs or 0
+    parts.skill = (attrs & M.CA_CRITBONUS ~= 0 and 12 or 0) + (attrs & M.CA_CANTO ~= 0 and 16 or 0)
+        + (attrs & M.CA_SUMMON ~= 0 and 24 or 0)
+    local w = 0
+    for t = 1, 8 do
+        local lv = rankLevel(o.ranks and o.ranks[t])
+        if lv > 0 then
+            local held = rankLevel(unit.ranks and unit.ranks[t]) > 0
+            w = w + lv * (held and 12 or 2) * ((t - 1) == ITYPE_STAFF and 3 or 1)
+        end
+    end
+    parts.weapons = w
+    return parts.mov + parts.caps + parts.gains + parts.skill + parts.weapons, parts
+end
+function M.pickBranch(unit, options)
+    local best, bestV, bestParts
+    local vals = {}
+    for i, o in ipairs(options) do
+        local v, parts = branchValue(unit, o)
+        vals[i] = { v = v, parts = parts }
+        if not bestV or v > bestV then best, bestV, bestParts = i, v, parts end
+    end
+    if not best then return nil, "no options" end
+    if #options == 1 then return 1, "only option" end
+    -- the part that most separates the winner from the best other row
+    local other
+    for i, x in ipairs(vals) do if i ~= best and (not other or x.v > other.v) then other = x end end
+    local why, gap = "tie, first listed", 0
+    for _, name in ipairs({ "mov", "gains", "skill", "weapons", "caps" }) do
+        local d = bestParts[name] - other.parts[name]
+        if d > gap then why, gap = name, d end
+    end
+    return best, why
+end
+
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: every weapon or
 -- staff that would arm each unit that is not armed (M.armed), then every convoy key that opens
 -- a lock for each unit (below). The weapons: the convoy's first (takeWeapons,

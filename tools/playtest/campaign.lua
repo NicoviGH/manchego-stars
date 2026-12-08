@@ -325,13 +325,19 @@ local function between(api, style, followed, need, carried)
         end
         return out, convoy, benched
     end
-    team.supply = {}
+    team.supply, team.promotions = {}, {}
     local function apply(acts)
         for _, a in ipairs(acts) do
-            local ok, why = api[a.act](a)
+            -- a seal's use is handed the branch rule (Bot.pickBranch) and answers with what it
+            -- chose: the second result, a promotion record, is kept for the BOTRUN record
+            local ok, why = api[a.act](a, Bot.pickBranch)
             if not ok then
                 return nil, string.format("%s 0x%02X item 0x%X: %s", a.act, a.unit, a.item,
                     tostring(why))
+            end
+            if type(why) == "table" then
+                why.item = a.item
+                team.promotions[#team.promotions + 1] = why
             end
             team.supply[#team.supply + 1] = a
         end
@@ -514,7 +520,7 @@ function M.run(api)
                     entry.prep = entry.prep or {}
                     entry.prep[#entry.prep + 1] = { attempt = entry.attempts,
                                                     supply = prepped.supply, buys = prepped.buys,
-                                                    short = prepped.short }
+                                                    short = prepped.short, promotions = prepped.promotions }
                 end
                 if not team then
                     entry.outcome = "crashed"

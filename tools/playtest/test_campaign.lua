@@ -104,9 +104,16 @@ local function fakeGame(o)
         convoy = function() return o.convoy end,
         give = function(a) g.calls[#g.calls + 1] = "give"; return true end,
         take = function(a) g.calls[#g.calls + 1] = "take"; return true end,
-        use = function(a)
+        use = function(a, pick)
             g.used[#g.used + 1] = a.unit
             g.calls[#g.calls + 1] = "use"
+            g.picks = g.picks or {}
+            g.picks[#g.picks + 1] = pick
+            -- a seal answers with its promotion record, as harness.lua's api.use does
+            if a.seal then
+                return true, { charId = a.unit, level = 10, from_class = 0x0C, options = { 0x35, 0x34 },
+                               chosen = 0x34, rule_reason = "caps" }
+            end
             return true
         end,
         claims = function() return o.claims or {} end,
@@ -288,6 +295,31 @@ local function test_seal_at_is_the_campaign_setting()
     for _, p in ipairs(g.plays) do check(p.style.sealAt, 20, "every attempt's style carries sealAt") end
 end
 test_seal_at_is_the_campaign_setting()
+
+-- The promotions a prep made are on the chapter line's prep entry (montecarlo.py files them on the
+-- attempt's BOTRUN record as `promotions`), and the use is handed the branch rule.
+local function test_promotions_are_recorded()
+    local g = fakeGame({ cap = 2, random = cycle({ 0.1 }),
+                         chapters = { { id = 1, needs = { demands = { { id = "s", kind = "sustain", need = 1 } },
+                                                          answers = { [0x03] = { s = true } }, strength = {} } } } })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        r[3].level = 10
+        r[3].items = { { id = 0x88, kind = "other", uses = 1, promotes = true } }
+        return r
+    end
+    Campaign.run(g.api)
+    local prep = (lines(g)[1].prep or {})[1] or {}
+    local p = (prep.promotions or {})[1] or {}
+    check(p.charId, 3, "the promotion names the unit")
+    check(p.chosen, 0x34, "and the class taken")
+    check(p.item, 0x88, "and the seal")
+    check(#(p.options or {}), 2, "and the classes the menu offered")
+    check(p.rule_reason, "caps", "and the rule's reason")
+    check(g.picks and g.picks[1], Bot.pickBranch, "the use was handed Bot.pickBranch")
+end
+test_promotions_are_recorded()
 
 local function test_crash_is_never_retried()
     local g = fakeGame({ chapters = { { id = 1, outcomes = { "crashed", "won" } }, { id = 2 } } })

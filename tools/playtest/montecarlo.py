@@ -447,6 +447,9 @@ def records_of(task, text, where, log_path):
             r['supply'], r['buys'] = p.get('supply') or [], p.get('buys') or []
             # the lock uses the bags and convoy left unopened, the shop's keys (#711)
             r['short'] = p.get('short') or {}
+            # each seal's promotion: who, the class it left, the menu's classes, the one taken
+            # and the rule's reason (Bot.pickBranch)
+            r['promotions'] = p.get('promotions') or []
         # every record says it: a chapter with no line (a Lua error cut it short) is unknown
         r['stale'] = stale_start(bots.get(r.get('chapter')), r.get('instrument'))
     ends = [c for c in lines if c.get('chapter') is None]
