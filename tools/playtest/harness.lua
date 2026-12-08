@@ -3009,6 +3009,73 @@ scenarios.goodberry = function()
     result("PASS", "Goodberry item menu captured (see screenshots)")
 end
 
+-- The promotion menu (classchg-menuselect.c): the rows are the classes of ProcPromoSel.jid[]
+-- (+2C, three u16), the menu's grandparent proc. Reads each row's ClassData off the game
+-- (GetClassData) and the unit's weapon ranks (struct Unit +28), asks `pick` (Bot.pickBranch) for
+-- the row and walks the menu there (the caller's A commits it). Returns true, { charId, from_class, options =
+-- the rows' class ids, chosen = the class id taken, rule_reason } or nil.
+INSPECT.chooseBranch = function(unit, from, pick)
+    local obs = observeController()
+    local menu = obs.menu
+    local rows = menu and #menu.items or 0
+    local addr = anyMenuProc()
+    local sel = addr and ru32(ru32(addr + 0x14) + 0x14)
+    local ids, options = {}, {}
+    if rows > 0 and sel then
+        for i = 1, math.min(rows, 3) do ids[i] = ru16(sel + 0x2C + (i - 1) * 2) end
+        INSPECT.gameCalls(function(call)
+            for i, id in ipairs(ids) do
+                local c = call(SYM.GetClassData, { id })
+                local o = { class = id, mov = ru8(c + 0x12), attrs = ru32(c + 0x28), caps = {},
+                            ranks = {}, gains = 0 }
+                for k = 0x14, 0x18 do o.caps[#o.caps + 1] = ru8(c + k) end
+                for k = 0x22, 0x27 do o.gains = o.gains + ru8(c + k) end
+                for t = 0, 7 do o.ranks[t + 1] = ru8(c + 0x2C + t) end
+                options[i] = o
+            end
+        end)
+    end
+    local ranks = {}
+    for t = 0, 7 do ranks[t + 1] = ru8(unit.addr + 0x28 + t) end
+    local row, why = 1, "no class data read"
+    if pick and #options > 0 then row, why = pick({ ranks = ranks }, options) end
+    local walked, wwhy = INSPECT.walkMenuRow(row - 1, observeController(), "promotion")
+    if not walked then return nil, wwhy end
+    return true, { charId = unit.charId, from_class = from, options = ids, chosen = ids[row] or false,
+                   rule_reason = why }
+end
+
+-- The walk half of pickMenuRow: the LIVE cursor to row `want` (0-based), landing asserted.
+-- Returns true, or nil, why.
+INSPECT.walkMenuRow = function(want, observation, what)
+    local rows = observation.menu and #observation.menu.items or 0
+    if want < 0 or want >= rows then
+        return nil, string.format("%s row %d is not in the live menu of %d rows", what, want, rows)
+    end
+    -- Walk off the LIVE cursor and stop when it ARRIVES, rather than pressing a fixed
+    -- count: a fixed count reaches the wanted row only if the menu opened on row 0, which
+    -- nothing guarantees, and FE8 menus WRAP -- so being wrong picks a different lead and
+    -- passes anyway.
+    for _ = 1, rows do
+        local at = observeController()
+        if at.menu and at.menu.current == want then break end
+        if not guardedInput("menu_next", "DOWN", what .. " menu selection moves",
+            function(after, before)
+                return after.menu ~= nil and before.menu ~= nil
+                    and after.menu.current ~= before.menu.current
+            end, 60) then
+            return nil, "could not walk the " .. what .. " menu to the chosen row"
+        end
+    end
+    local landed = observeController()
+    if not (landed.menu and landed.menu.current == want) then
+        shot(what .. "-menu-walk-lost")
+        return nil, string.format("%s menu walk landed on row %s of %d, not row %d",
+            what, tostring(landed.menu and landed.menu.current), rows, want)
+    end
+    return true
+end
+
 -- A choice menu: commit row `want` -- "default" (the highlighted row), "last" (the final row)
 -- or a NUMBER (that row of the LIVE menu, 0-based). `what` names the menu in the trace: our
 -- ch01 lead menu (ADR 0062) or vanilla's Ch8 route split (MenuDef_RouteSplit). Returns the row
@@ -3019,30 +3086,8 @@ INSPECT.pickMenuRow = function(want, observation, what)
     local rows = observation.menu and #observation.menu.items or 0
     if want == "last" then want = rows - 1 end
     if type(want) == "number" then
-        if want < 0 or want >= rows then
-            return nil, string.format("%s row %d is not in the live menu of %d rows", what, want, rows)
-        end
-        -- Walk off the LIVE cursor and stop when it ARRIVES, rather than pressing a fixed
-        -- count: a fixed count reaches the wanted row only if the menu opened on row 0, which
-        -- nothing guarantees, and FE8 menus WRAP -- so being wrong picks a different lead and
-        -- passes anyway.
-        for _ = 1, rows do
-            local at = observeController()
-            if at.menu and at.menu.current == want then break end
-            if not guardedInput("menu_next", "DOWN", what .. " menu selection moves",
-                function(after, before)
-                    return after.menu ~= nil and before.menu ~= nil
-                        and after.menu.current ~= before.menu.current
-                end, 60) then
-                return nil, "could not walk the " .. what .. " menu to the chosen row"
-            end
-        end
-        local landed = observeController()
-        if not (landed.menu and landed.menu.current == want) then
-            shot(what .. "-menu-walk-lost")
-            return nil, string.format("%s menu walk landed on row %s of %d, not row %d",
-                what, tostring(landed.menu and landed.menu.current), rows, want)
-        end
+        local ok, why = INSPECT.walkMenuRow(want, observation, what)
+        if not ok then return nil, why end
     end
     local committing = observeController().menu
     local picked = committing and committing.current or want
@@ -5287,10 +5332,10 @@ INSPECT.campaignApi = function(game)
     api.give, api.take = INSPECT.giveToConvoy, INSPECT.takeFromConvoy
 
     -- Use a seal or a booster as the player does: the unit's Item command, the item's row, Use.
-    -- A branched promotion takes the first class the game's menu offers, and every prompt after
-    -- it a yes; done when the map is back and the unit holds one fewer of the item at those uses
+    -- A branched promotion takes the row `pick` (Bot.pickBranch) chooses from the classes the
+    -- game's menu offers, read off the game's class data, and every prompt after it a yes; done when the map is back and the unit holds one fewer of the item at those uses
     -- (a booster's one use is spent) and, for a seal (act.seal), its class has changed.
-    api.use = function(a)
+    api.use = function(a, pick)
         local u = BOARD.find("blue", a.unit)
         local slot = u and INSPECT.slotOf(u.addr, a.item, a.uses)
         if not slot then
@@ -5299,6 +5344,7 @@ INSPECT.campaignApi = function(game)
         local before = INSPECT.countItem(BOARD.items(u.addr), a.item, a.uses)
         local function classOf() return ru8(ru32(u.addr + 4) + 4) end
         local class = classOf()
+        local promotion   -- the branch menu's record, when the seal opens one
         local function spent()
             return INSPECT.countItem(BOARD.items(u.addr), a.item, a.uses) < before
                 and (not a.seal or classOf() ~= class)
@@ -5318,7 +5364,8 @@ INSPECT.campaignApi = function(game)
             if state == "player_map_idle" and spent() then
                 log(string.format("supply: 0x%02X uses item 0x%X (%s; class 0x%02X to 0x%02X)", a.unit,
                     a.item, a.why or "", class, classOf()))
-                return true
+                if promotion then promotion.level = u.level end
+                return true, promotion
             -- a Canto unit is handed back its move after the seal (playerphase.c
             -- PlayPhaseForceActiveUnitCanto; vanilla Ch14's start, Cormag's Elysian Whip, on
             -- the scout lap of 2026-11-14 from campaign 4006: class 0x1F to 0x21, then player_range_idle, and B does not
@@ -5331,8 +5378,13 @@ INSPECT.campaignApi = function(game)
             elseif state == "yes_no_choice" then
                 ok = INSPECT.answerYes("the item's prompt takes Yes")
             elseif state == "generic_menu" then
-                ok = guardedInput("select_current_menu_item", "A", "the first class is chosen",
-                    function(after) return controllerState(after) ~= "generic_menu" end, 120)
+                if promotion then
+                    -- the branch is chosen: this is its confirmation (Menu_PromoSubConfirm)
+                    ok = guardedInput("select_current_menu_item", "A", "the class is confirmed",
+                        function(after) return controllerState(after) ~= "generic_menu" end, 120)
+                else
+                    ok, promotion = INSPECT.chooseBranch(u, class, pick)
+                end
             else
                 yield()
             end
