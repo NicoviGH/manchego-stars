@@ -4906,7 +4906,9 @@ INSPECT.campaignApi = function(game)
                      carriedUnknown = saved.carried == nil, bots = saved.bots }
         end
         local stalled = INSPECT.watch("arrive")
-        local asked, walking, refused, cycled = false, nil, nil, 0
+        -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the
+        -- scene prompts' message trail)
+        local bandsAsked, walking, refused, cycled = false, nil, nil, 0
         -- the last three distinct messages decoded before a prompt opened, ids and first lines:
         -- a scene's question is among them (GetStringFromIndex's sActiveMsg). Its Yes/No labels
         -- can decode before the choice proc is seen (E_16's first prompt logged 0x843 "Yes"), so
@@ -4951,8 +4953,8 @@ INSPECT.campaignApi = function(game)
                 return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
-                if skirmish and not asked then
-                    asked = true
+                if skirmish and not bandsAsked then
+                    bandsAsked = true
                     local bands = INSPECT.monsters()
                     local said = {}
                     for _, b in ipairs(bands) do
