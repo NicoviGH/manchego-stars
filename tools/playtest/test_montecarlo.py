@@ -68,6 +68,13 @@ class Records(unittest.TestCase):
         self.assertEqual([r['attempt'] for r in got], [2, 3])
         self.assertEqual(mc.parse_lines(text, mc.CAMPAIGN), [{'outcome': 'played'}])
 
+    def test_a_skirmish_line_is_no_botrun_record(self):
+        # a skirmish (army growth) is never a chapter attempt: its line is read on its own
+        text = '\n'.join(['[f9] SKIRMISH {"node": 9, "outcome": "won"}',
+                          '[f10] BOTRUN {"attempt": 1, "outcome": "won"}'])
+        self.assertEqual(mc.parse_lines(text, mc.SKIRMISH), [{'node': 9, 'outcome': 'won'}])
+        self.assertEqual([r['attempt'] for r in mc.parse_lines(text, mc.BOTRUN)], [1])
+
     def test_a_v2_record_reads_as_its_v1(self):
         # the plan's contract: parsers ignore fields they do not know, so v1 records still parse;
         # a v2 line says what v1 says and more (T018: its graded causes)
@@ -1646,6 +1653,10 @@ class Suite(unittest.TestCase):
         one = mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem2', chapter=6, last=7,
                               instrument='b0t+v2')
         self.assertEqual((one[0]['campaign']['from'], one[0]['campaign']['last']), (6, [7]))
+        stop = mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem6', chapter=6, start_only=7,
+                               instrument='b0t+v2')
+        self.assertEqual(stop[0]['campaign']['start_only'], 7, 'stops at that start, unplayed')
+        self.assertNotIn('start_only', one[0]['campaign'], 'no stop unless asked')
         with self.assertRaisesRegex(ValueError, 'already exists'):
             mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem1')
         with self.assertRaisesRegex(ValueError, 'no saved start at chapter index 3'):
