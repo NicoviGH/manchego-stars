@@ -1125,6 +1125,35 @@ local function after(g, ch)
 end
 
 local function test_a_skirmish_trains_and_writes_its_own_line()
+
+-- A band whose walk the game refuses (another band in the way) is written off as unreached, and
+-- the stop asks again among the bands left: it trains on the next one
+local function test_a_refused_band_gives_way_to_the_next()
+    local g = skirmishGame({ "won" }, GROWING, 3)
+    local story, asked = 0, {}
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            g.stopDone = true
+            asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
+            asked[#asked + 1] = skirmish({ { node = 7, classId = 0x51 } },
+                                         "the lord does not move to node 9")
+            if asked[2] then return { chapter = 40, skirmish = { node = asked[2] } } end
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "9,7", "the refused band gives way to the next")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
+    check(ls[1] and ls[1].node, 9, "at its node")
+    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
+    check(ls[2] and ls[2].node, 7, "the next band is fought")
+    check(ls[2] and ls[2].outcome, "won", "and won")
+end
+test_a_refused_band_gives_way_to_the_next()
     -- the curve of 1, 3, 5, 9 is 3: only the level-1 unit is behind; one skirmish lifts it past
     local g = skirmishGame({ "won" }, GROWING, 3)
     Campaign.run(g.api)

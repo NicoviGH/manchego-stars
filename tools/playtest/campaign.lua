@@ -508,7 +508,14 @@ function M.run(api)
             end
             return out
         end
-        local function choose(monsters)
+        local skirmishLine   -- below: each skirmish's line
+        -- `refused`: arrive asks again after the walk to the band chosen (cur) was refused, with
+        -- the bands still left; that band is written off as unreached and skipped
+        local function choose(monsters, refused)
+            if refused and cur then
+                skirmishLine("unreached", refused, {}, nil)
+                stop.skipped[cur.node], cur = true, nil
+            end
             if stop.done or api.only or not api.growth then return nil end
             if not cur then
                 local growth = api.growth()
@@ -539,7 +546,7 @@ function M.run(api)
         end
         -- each skirmish's SKIRMISH line: what it did to every unit it fielded, and where the
         -- stop's trainees stand against the level they started the stop at
-        local function skirmishLine(outcome, why, deploy, rec)
+        function skirmishLine(outcome, why, deploy, rec)
             local fielded = {}
             for _, charId in ipairs(deploy or {}) do fielded[charId] = true end
             local start = {}

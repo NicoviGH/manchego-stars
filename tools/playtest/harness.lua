@@ -4875,8 +4875,9 @@ INSPECT.campaignApi = function(game)
     -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
     -- monster bands it shows (INSPECT.monsters); a node it answers is walked to instead of the
     -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
-    -- node the cursor's L cycle never reaches, or whose walk the game refuses, is given up, said
-    -- in the next chapter's arrival (`skirmishRefused`).
+    -- node the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
+    -- lord standing, is given up: `skirmish` is asked again with the other bands and why
+    -- (skirmish(bands, refused)), and the next chapter's arrival says it (`skirmishRefused`).
     api.arrive = function(route, skirmish)
         for _, last in ipairs(cfg.last or {}) do
             if played == last then return "end" end
@@ -4910,6 +4911,15 @@ INSPECT.campaignApi = function(game)
         -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the
         -- scene prompts' message trail)
         local bandsAsked, walking, refused, cycled = false, nil, nil, 0
+        -- written off: band nodes whose walk was refused; `selected`: the last A on a band's node
+        -- and where the lord stood then
+        local writtenOff, selected = {}, nil
+        -- the walk to the band chosen is refused: write it off, and ask again among the rest
+        local function giveUp(why)
+            refused = why
+            log("campaign: skirmish given up: " .. why)
+            writtenOff[walking], walking, bandsAsked, selected = true, nil, false, nil
+        end
         -- the last three distinct messages decoded before a prompt opened, ids and first lines:
         -- a scene's question is among them (GetStringFromIndex's sActiveMsg). Its Yes/No labels
         -- can decode before the choice proc is seen (E_16's first prompt logged 0x843 "Yes"), so
@@ -4954,6 +4964,13 @@ INSPECT.campaignApi = function(game)
                 return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
+                local wm = obs.world_map
+                if walking and selected and selected.node == walking
+                        and wm.lord_node == selected.lord then
+                    -- A on the band's node left the lord where it stood: another band in the
+                    -- way stops the walk (run trs5: a band on node 4 between the lord and node 6)
+                    giveUp(string.format("the lord does not move to node %d", walking))
+                end
                 if skirmish and not bandsAsked then
                     bandsAsked = true
                     -- only a band on an open node (GM_NODE_STATE_VALID): the cursor's L cycle
@@ -4964,36 +4981,34 @@ INSPECT.campaignApi = function(game)
                     for _, b in ipairs(INSPECT.monsters()) do
                         said[#said + 1] = string.format("node %d class 0x%X%s", b.node, b.classId,
                             open[b.node] and "" or " (not open)")
-                        if open[b.node] then bands[#bands + 1] = b end
+                        if open[b.node] and not writtenOff[b.node] then bands[#bands + 1] = b end
                     end
                     log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
                         #said > 0 and (": " .. table.concat(said, ", ")) or ""))
-                    if #bands > 0 then walking, cycled = skirmish(bands), 0 end
+                    -- asked again after a refusal even with no band left: it writes that one off
+                    if #bands > 0 or refused then walking, cycled = skirmish(bands, refused), 0 end
                 end
                 local target = walking or INSPECT.gameCalls(function(call)
                     return call(SYM.GetNextUnclearedNode, { SYM.gGMData })
                 end)
                 if target >= 0x80 then return nil, "the world map has no next story node" end
-                local wm = obs.world_map
                 local ok
                 if wm.cursor_node ~= target then
                     cycled = cycled + 1
                     if walking and cycled > INSPECT.CAMPAIGN.NODES then
-                        refused = string.format("node %d is not on the cursor's cycle", walking)
-                        log("campaign: skirmish given up: " .. refused)
-                        walking = nil
+                        giveUp(string.format("node %d is not on the cursor's cycle", walking))
                     end
                     ok = guardedInput("wm_next_node", "L", "the cursor moves to another open node",
                         function(after)
                             return after.world_map == nil or after.world_map.cursor_node ~= wm.cursor_node
                         end, 120)
                 else
+                    if walking then selected = { node = walking, lord = wm.lord_node } end
                     ok = guardedInput("wm_select", "A", "A on the node walks or enters",
                         function(after) return controllerState(after) ~= "world_map_idle" end, 120)
                     if not ok and walking then
-                        refused = string.format("the game refused the walk to node %d", walking)
-                        log("campaign: skirmish given up: " .. refused)
-                        walking, ok = nil, true
+                        giveUp(string.format("the game refused the walk to node %d", walking))
+                        ok = true
                     end
                 end
                 if not ok then return nil, "the world map refused its input (see the trace)" end
