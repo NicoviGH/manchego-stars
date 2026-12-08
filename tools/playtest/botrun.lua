@@ -198,6 +198,56 @@ function M.noteDance(dances, pending, turn, action, fell, before)
     return e
 end
 
+-- The Summon record (army growth): every Summon an attempt made, with what the enemy phase did to
+-- the Phantom. summons = { { turn, summoner = charId, tile = {x, y}, phantom_id, phantom_survived_phase
+-- (nil until the enemy phase has played), enemies_that_attacked_it = how many enemies struck it } }.
+-- noteSummon(summons, turn, action, board): the player's act, `board` read after it (the Phantom
+-- stands on the act's tile, a Phantom by its class: Board.isPhantom) -> the entry, or nil.
+function M.noteSummon(summons, turn, action, board)
+    if action.act ~= "summon" then return nil end
+    local e = { turn = turn, summoner = action.unit,
+                tile = { x = action.summonAt.x, y = action.summonAt.y },
+                enemies_that_attacked_it = 0 }
+    for _, u in ipairs(board and board.units or {}) do
+        if u.onField and u.x == e.tile.x and u.y == e.tile.y and Board.isPhantom(u) then
+            e.phantom_id = u.id
+        end
+    end
+    summons[#summons + 1] = e
+    return e
+end
+-- noteSummonPhase(summons, turn, acts, now): the enemy phase after turn `turn` played, `acts` its
+-- enemy acts (harness endPhase's: each with `.battles`, { actor, target }) and `now` the board
+-- after it: the entries of that turn learn who struck the Phantom (each enemy once) and whether
+-- it stands. -> the entries it settled.
+function M.noteSummonPhase(summons, turn, acts, now)
+    local settled = {}
+    for _, e in ipairs(summons) do
+        if e.turn == turn and e.phantom_survived_phase == nil and e.phantom_id then
+            local struck = {}
+            for _, a in ipairs(acts or {}) do
+                for _, b in ipairs(a.battles or {}) do
+                    if b.target and b.target.id == e.phantom_id and b.actor
+                            and b.actor.id == a.id and b.actor.id ~= e.phantom_id then
+                        struck[a.id] = true
+                    end
+                end
+            end
+            local n = 0
+            for _ in pairs(struck) do n = n + 1 end
+            e.enemies_that_attacked_it = n
+            e.phantom_survived_phase = false
+            for _, u in ipairs(now and now.units or {}) do
+                if u.id == e.phantom_id and u.onField and not u.dead and Board.isPhantom(u) then
+                    e.phantom_survived_phase = true
+                end
+            end
+            settled[#settled + 1] = e
+        end
+    end
+    return settled
+end
+
 -- Whether the team pick fielded a unit that refreshes an ally (a pick unit's `refresher`, read
 -- off the game's class attributes by the roster): its charId, else false. nil pick (no prep
 -- screen): false.
@@ -936,7 +986,7 @@ function M.run(api)
                   bench = api.bench,
                   claims_played = played, claims_unplayed = unplayed, deaths = {}, kills = {},
                   deployed = {}, bot_faults = {}, watch_faults = {}, thefts = {}, drops = {},
-                  dances = {}, dancer_fielded = M.dancerFielded(api.info.team),
+                  dances = {}, dancer_fielded = M.dancerFielded(api.info.team), summons = {},
                   -- unsplit: the counter kills the judged phases left unsplit (sight's
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
                   -- (the planner's, ADR 0415); unjoined: per decision, the most Talked
@@ -2305,6 +2355,7 @@ function M.run(api)
                 record(fell, "player", playing, action, nil, after)
                 if not trapped then
                     M.noteDance(rec.dances, pendingDance, turn, action, fell, byId(board))
+                    M.noteSummon(rec.summons, turn, action, after)
                 end
                 trace({ t = "act", phase = "player", unit = action.unit, id = action.unitId,
                         from = from and { x = from.x, y = from.y },
@@ -2348,6 +2399,7 @@ function M.run(api)
             changes(before)
             trace({ t = "phase", phase = "enemy", units = M.snapshot(before) })
             local phase, deaths, acts = api.endPhase()
+            if #rec.summons > 0 then M.noteSummonPhase(rec.summons, turn, acts, api.board()) end
             -- who acted in it: an arrival among them landed in this enemy phase, not the next
             -- player phase the board is read on (arrivals_seen's turn)
             actedIn = { turn = turn, ids = {} }

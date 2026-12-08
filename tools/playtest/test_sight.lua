@@ -2325,6 +2325,62 @@ do
           "joinTalked: no slot, she stays as she was and is counted unjoined")
 end
 
+
+-- summonPhantoms (army growth, the Summon act): the plan's Summon played as the game plays it: the
+-- summoner active, the tile in gActionData (+13, +14), GenerateSummonUnitDef loads the Phantom
+-- into the first free blue slot, and it stands on its tile with the HP the game gave it. The
+-- summoner pointer, the action's tile and the slot are kept first (the call's writes are not
+-- journaled). A summoner gSummonConfig does not name, or no free slot, summons nothing.
+do
+    local m = fakeMem()
+    local S = { gBmMapUnit = 0x100, gActiveUnit = 0x110, gActionData = 0x120, gUnitLookup = 0x2000,
+                gSummonConfig = 0x300, GenerateSummonUnitDef = 0x0800CCCC }
+    m.w32(0x100, 0x200)
+    for y = 0, 15 do m.w32(0x200 + y * 4, 0x1000 + y * 0x20) end
+    local function at(x, y) return 0x1000 + y * 0x20 + x end
+    local SIZE = 0x48
+    local function slotOf(id) return 0x5000 + id * SIZE end
+    for id = 0x01, 0x3F do
+        m.w32(S.gUnitLookup + id * 4, slotOf(id)); m.w8(slotOf(id) + 0x0B, id)
+    end
+    m.w32(slotOf(0x01), 0x08AA0000)   -- the summoner's slot is loaded; 0x02 is the first free one
+    for id = 3, 0x3F do m.w32(slotOf(id), 0x08AA0000 + id) end
+    m.w8(0x300, 0x10); m.w8(0x301, 0x3E)   -- gSummonConfig row 0: summoner 0x10 calls Phantom 0x3E
+    local kept, calls = {}, {}
+    local api = { mem = m, SYM = S,
+                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys },
+                  write8 = m.w8, write32 = m.w32,
+                  keep16 = function(a, n) kept[#kept + 1] = string.format("%X:%d", a, n) end }
+    api.board = function()
+        local u = { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E, level = 7 }
+        return { units = { u } }
+    end
+    local call = function(fn)
+        calls[#calls + 1] = string.format("%X", fn)
+        local to = slotOf(2)
+        m.w32(to, 0x08AA0099)
+        m.w8(to + 0x13, 1)   -- a Phantom's one HP
+    end
+    local summoner = { id = 0x01, addr = slotOf(1), faction = "blue", charId = 0x10 }
+    local byId = { [0x01] = summoner }
+    check(Sight.summonOf(m, S, 0x10), 0x3E, "summonOf: the Phantom a summoner calls")
+    check(Sight.summonOf(m, S, 0x11), nil, "summonOf: a character gSummonConfig does not name")
+    local out = Sight.summonPhantoms(api, call, S, byId, { summons = { { id = 0x01, x = 3, y = 2 } } })
+    local ph = out[0x01]
+    check(ph and string.format("%d|%X|%d|%d,%d|%d", ph.id, ph.charId, ph.hp, ph.x, ph.y, ph.level),
+          "2|3E|1|3,2|7", "summonPhantoms: the Phantom the game loaded, stood on its tile")
+    check(calls[1], "800CCCC", "summonPhantoms: the game's own GenerateSummonUnitDef")
+    check(table.concat(kept, ","), "5090:36,110:2,132:2", "summonPhantoms: slot, summoner and tile kept first")
+    check(m.u8(S.gActionData + 0x13) .. "," .. m.u8(S.gActionData + 0x14) .. "|" .. m.u32(S.gActiveUnit)
+          .. "|" .. m.u8(at(3, 2)) .. "|" .. tostring(byId[0x02] ~= nil),
+          "3,2|20552|2|true", "summonPhantoms: the tile in gActionData, the summoner active, the map cell, byId")
+    calls = {}
+    byId = { [0x01] = { id = 0x01, addr = slotOf(1), faction = "blue", charId = 0x11 } }
+    check(next(Sight.summonPhantoms(api, call, S, byId, { summons = { { id = 0x01, x = 3, y = 2 } } })),
+          nil, "summonPhantoms: a character the config does not name summons nothing")
+    check(#calls, 0, "summonPhantoms: and the game is not called")
+end
+
 -- the closings key reads our units as the AI's targets only for the second look, which runs only
 -- for a watched unit: with one, same tiles and another HP or carrier is another read; with none
 -- (a looters-only chapter), the tiles are all that count.

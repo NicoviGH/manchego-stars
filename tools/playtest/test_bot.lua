@@ -549,6 +549,19 @@ local function sightOf(o)
     end
     -- who refreshes an ally (sight.refresher, the game's CA_DANCE | CA_PLAY): o.dancers[id]
     if o.dancers then s.refresher = function(u) return o.dancers[u.id] == true end end
+    -- who may Summon (sight.summoner, the game's CA_SUMMON and gSummonConfig): o.summoners[id];
+    -- the tiles it may Summon from and onto (sight.summonTiles): o.summon[id]["x,y"] = { {x, y} }
+    if o.summoners then
+        s.summoner = function(u) return o.summoners[u.id] == true end
+        s.summonTiles = function(u, from)
+            local out = {}
+            for _, t in ipairs(from) do
+                local at = ((o.summon or {})[u.id] or {})[t.x .. "," .. t.y]
+                if at and #at > 0 then out[#out + 1] = { x = t.x, y = t.y, summons = at } end
+            end
+            return out
+        end
+    end
     if o.keys then s.holdsKey = function(u) return o.keys[u.id] == true end end
     -- a retry's memory (sight.knows, ADR 0399): the red unit ids it remembers
     if o.known then s.knows = function(u) return o.known[u.id] == true end end
@@ -12898,7 +12911,7 @@ do
     local keys = {}
     for k in pairs(sight.asked[1]) do keys[#keys + 1] = k end
     table.sort(keys)
-    check(table.concat(keys, ","), "blues,carry,gone,joined,opened,redWear,reds,trades,waits",
+    check(table.concat(keys, ","), "blues,carry,gone,joined,opened,redWear,reds,summons,trades,waits",
           "lookahead: the staged board, nothing more")
 end
 
@@ -13861,6 +13874,85 @@ do
     -- a unit that cannot act and has not acted is never danced on
     local p = case({ held = true })
     check(p:find("dance>3", 1, true), nil, "dance: a unit that has not acted is never refreshed")
+end
+
+-- test_a_summoner_summons_a_phantom_that_draws_the_strike (army-growth, the Summon act): the
+-- Summoner S has no blow to make; W, a real unit at 5 HP, cannot leave its tile and the enemy E
+-- kills it for sure. A Phantom summoned beside S draws E's strike instead (the judged phase plays
+-- the game's own AI with the Phantom standing: here the fixture's), so W lives. The Phantom's own
+-- death costs nothing: no loss, no cap, never a mend.
+do
+    local PH = 0x3E   -- the Phantom's blue id in the phase (sight's .summoned)
+    local function case(o)
+        o = o or {}
+        local S = blue(0x01, 0, 2, 2, { hp = 20, minRange = false })
+        local W = blue(0x02, 1, 8, 2, { hp = 5, maxhp = 5, minRange = false })
+        local E = red(0x81, 10, 2, { hp = 20, minRange = false })
+        local seen = {}
+        local sight = sightOf {
+            summoners = o.summoner ~= false and { [0x01] = true } or nil,
+            summon = o.free == false and {} or { [0x01] = { ["2,2"] = { { x = 3, y = 2 }, { x = 2, y = 3 } } } },
+            reach = { [0x01] = tiles({ 2, 2 }), [0x02] = tiles({ 8, 2 }) },
+            enemyPhase = function(plan)
+                seen[#seen + 1] = #(plan.summons or {})
+                if #(plan.summons or {}) > 0 then
+                    local sm = plan.summons[1]
+                    return { { enemy = 0x81, target = PH, takenHit = 100, takenDmg = 9, takenHits = 1,
+                               strikerHp = 20, targetHp = 1 },
+                             summoned = { [sm.id] = { id = PH, charId = 0x3E, hp = 1, x = sm.x,
+                                                      y = sm.y, level = 10 } } }
+                end
+                return { { enemy = 0x81, target = 0x02, takenHit = 100, takenDmg = 9, takenHits = 1,
+                           strikerHp = 20 } }
+            end,
+        }
+        local _, rec = Planner.plan(B, boardOf(S, W, E), sight, style("careful"))
+        local acts = {}
+        for i, a in ipairs(rec and rec.acts or {}) do
+            acts[i] = a.unitId .. ":" .. a.act .. (a.summonAt and ("@" .. a.summonAt.x .. "," .. a.summonAt.y) or "")
+        end
+        return table.concat(acts, " "), rec, seen
+    end
+    local plan, rec = case()
+    check(plan:find("1:summon@", 1, true) ~= nil, true,
+          "summon: the Phantom that draws the strike is summoned (" .. plan .. ")")
+    local ph
+    for _, p in ipairs(rec and rec.predict or {}) do
+        if p.phantom then ph = p end
+    end
+    check(ph ~= nil and ph.id == PH and ph.strikes == 1 and #ph.strikers == 1, true,
+          "summon: the plan reads E striking the Phantom")
+    check(ph and ph.die, 1, "summon: the Phantom dies for sure")
+    check(rec and rec.rank and rec.rank.admitted, true,
+          "summon: the Phantom's certain death is under the cap (free)")
+    check(rec and rec.rank and rec.rank.max_die, 0, "summon: no unit of ours is read to die")
+    local none = case({ free = false })
+    check(none:find("summon", 1, true), nil, "summon: no free tile beside, no Summon")
+    none = case({ summoner = false })
+    check(none:find("summon", 1, true), nil, "summon: a unit that cannot Summon never does")
+end
+
+-- test_a_phantom_on_the_board_costs_nothing_to_lose (army-growth): a blue unit of CLASS_PHANTOM
+-- is the game's UnitKill-with-no-US_DEAD unit; its death is no loss and no cap breach, where the
+-- same unit of another class dies at 100% over the cap.
+do
+    local function case(class)
+        local P = blue(0x01, 0, 4, 4, { hp = 1, maxhp = 1, minRange = false, classId = class })
+        local E = red(0x81, 6, 4, { hp = 20, minRange = false })
+        local sight = sightOf {
+            reach = { [0x01] = tiles({ 4, 4 }) },
+            enemyPhase = function()
+                return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 9, takenHits = 1,
+                           strikerHp = 20 } }
+            end,
+        }
+        local _, rec = Planner.plan(B, boardOf(P, E), sight, style("careful"))
+        return rec
+    end
+    local real, phantom = case(0x01), case(Board.PHANTOM_CLASS)
+    check(real.rank.max_die > 0.9, true, "phantom: a unit of another class is read to die")
+    check(phantom.rank.max_die, 0, "phantom: a Phantom's death is under no cap")
+    check(phantom.rank.value > real.rank.value, true, "phantom: and costs no loss in the value")
 end
 
 if fails > 0 then

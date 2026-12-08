@@ -385,6 +385,9 @@ M.CA_CANTO = 1 << 1
 -- include/bmunit.h CA_DANCE / CA_PLAY (CA_REFRESHER): the class commands that refresh an adjacent
 -- ally who has acted (bmmenu.c DanceCommandUsability, PlayCommandUsability)
 M.CA_DANCE, M.CA_REFRESHER = 1 << 4, (1 << 4) | (1 << 5)
+-- include/bmunit.h CA_SUMMON: the class command Summon (bmmenu.c SummonCommandUsability), which
+-- also asks gSummonConfig (classchg-data.c) for the unit's character
+M.CA_SUMMON = 1 << 27
 -- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
 -- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
 -- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
@@ -2380,6 +2383,53 @@ function M.joinTalked(api, call, S, byId, plan)
         end
     end
     return joined, unjoined
+end
+-- The Phantom character the summoner `charId` calls (gSummonConfig, classchg-data.c: rows of
+-- { summoner, its Phantom }, three of them), or nil when the character is none of the three.
+function M.summonOf(mem, S, charId)
+    for row = 0, 2 do
+        if mem.u8(S.gSummonConfig + row * 2) == charId then
+            return mem.u8(S.gSummonConfig + row * 2 + 1)
+        end
+    end
+    return nil
+end
+-- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
+-- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
+-- summoner active and the tile in gActionData (SummonSelection_OnSelect), which loads the
+-- Phantom (CLASS_PHANTOM, the summoner's level, an axe by that level: mapanim_summon.c) into the
+-- first free blue slot, and it stands on its tile. `byId` (a phase's units by id) gains it.
+-- The game's own writes are not journaled: the summoner pointer, the action's tile and the
+-- slot are kept first (a sandbox that nests puts them back).
+-- -> { [summoner id] = { id, charId, hp, x, y, level } } of the Phantoms that stood; a Summon the
+-- game refuses (no free slot) is left out
+function M.summonPhantoms(api, call, S, byId, plan)
+    local mem, Board = api.mem, api.Board
+    local out = {}
+    for _, sm in ipairs(plan.summons or {}) do
+        local who = byId[sm.id]
+        local phantom = who and M.summonOf(mem, S, who.charId)
+        local slot = phantom and M.freeSlots(mem, S, BLUE_FIRST, BLUE_LAST)[1]
+        if slot then
+            api.keep16(slot.addr, Board.UNIT_SIZE // 2)
+            api.keep16(S.gActiveUnit, 2)
+            api.keep16(S.gActionData + (ACTION_X_OTHER & ~1), 2)   -- xOther and yOther, halfword-aligned
+            api.write32(S.gActiveUnit, who.addr)
+            api.write8(S.gActionData + ACTION_X_OTHER, sm.x)
+            api.write8(S.gActionData + ACTION_Y_OTHER, sm.y)
+            call(S.GenerateSummonUnitDef, {})
+            -- read fresh, off the memory the call wrote: the Phantom's record as a phase's unit
+            for _, u in ipairs(api.board().units) do
+                if u.id == slot.id and u.faction == "blue" and u.charId == phantom then
+                    byId[u.id] = u
+                    M.standOn(api, u, sm.x, sm.y)
+                    out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
+                                   x = sm.x, y = sm.y, level = u.level }
+                end
+            end
+        end
+    end
+    return out
 end
 -- Inside a sandbox: the HP a plan leaves its enemies (`reds` = plan.reds, { [id] = hp }) written
 -- on each. A recruit that joined (`joined` = M.joinTalked's) stands under her blue id now, and
@@ -4967,6 +5017,9 @@ function M.new(outer)
         -- the game lets a recruit act on the turn it joins (the bot replans its move); the phase
         -- reads it where it stands, which can be worse than its best move.
         local joined, unjoined = M.joinTalked(api, call, S, byId, plan)
+        -- the Phantoms the plan's Summons call (M.summonPhantoms): blue on their tiles, where the
+        -- reds may strike them, as the game plays the command
+        local summoned = M.summonPhantoms(api, call, S, byId, plan)
         -- the waits the plan makes run the chapter's Misc events before the enemy phase: an AREA
         -- event that wakes an enemy (vanilla Ch16's Sage, #712) has done so by then
         seen.area = seen.area or { tiles = {}, scripts = {} }
@@ -5084,7 +5137,7 @@ function M.new(outer)
             return M.pilfer(api, call, S, Board, standOn, e, act)
         end
         return byId, order, decides, strike, remove, gone, wearing, berserkFirst, cast, pilfer, area,
-               joined, unjoined
+               joined, unjoined, summoned
     end
 
     -- The phase over `list`, each enemy deciding in turn (M.phaseWays splits it where a counter
@@ -5143,9 +5196,12 @@ function M.new(outer)
     function s.enemyPhase(plan)
         return learningAs(true, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, _, berserkFirst, cast, pilfer, area,
-                  joined, unjoined = stagePhase(call, proc, plan)
+                  joined, unjoined, summoned = stagePhase(call, proc, plan)
             local out = playPhase(call, proc, byId, berserkFirst, 0, order, decides, strike, remove,
                                   plan.mass, cast, pilfer)
+            -- each Phantom the plan's Summons stood (M.summonPhantoms), by its summoner's id:
+            -- the id the strikes on it carry
+            out.summoned = summoned
             -- what the plan's waits' events left unread (M.areaWake's stats), for the cost line
             out.areaPositional, out.areaTruncated = area.positional, area.truncated
             -- each Talked recruit's new blue id ({ [red id] = blue id }): its strikes' target
@@ -5859,6 +5915,7 @@ function M.new(outer)
                          visit = "VisitCommandUsability", chest = "ChestCommandUsability",
                          seize = "UnitActionMenu_CanSeize", rescue = "RescueUsability",
                          drop = "DropUsability", supply = "SupplyUsability",
+                         summon = "SummonCommandUsability",
                          trade = "ItemSubMenu_IsTradeAvailable" }
 
     -- whether the last target list built holds unit `id`, or the tile `at` with uid `uid` (a
@@ -5960,6 +6017,35 @@ function M.new(outer)
         end)
     end
 
+    -- Whether `u` can summon: its class or character carries CA_SUMMON and its character is one
+    -- gSummonConfig names (SummonCommandUsability asks both), read from the game's own tables
+    -- and never from a name
+    function s.summoner(u)
+        return (attrsOf(u.addr) & M.CA_SUMMON) ~= 0 and M.summonOf(mem, S, u.charId) ~= nil
+    end
+
+    -- Each tile of `tiles` from which `u` may Summon, and where: the game's own list
+    -- (SummonCommandUsability builds it, bmtarget.c MakeTargetListForSummon: a free, unfogged
+    -- tile beside the unit that its class may cross, and no Phantom of its own standing)
+    -- -> { { x, y, summons = { {x, y} } } }
+    function s.summonTiles(u, tiles)
+        return sandbox(function(call)
+            local out = {}
+            for _, t in ipairs(tiles) do
+                asActive(u, t.x, t.y)
+                if call(S[MENU_CHECK.summon], { 0, 0 }) == M.MENU_ENABLED then
+                    local at = {}
+                    for k = 0, call(S.GetSelectTargetCount, {}) - 1 do
+                        local p = call(S.GetTarget, { k })
+                        at[#at + 1] = { x = mem.u8(p), y = mem.u8(p + 1) }
+                    end
+                    if #at > 0 then out[#out + 1] = { x = t.x, y = t.y, summons = at } end
+                end
+            end
+            return out
+        end)
+    end
+
     -- Whether a Trade act `a` of `u`'s still finds its items where it names them: the item
     -- (`item`, `uses`) in the holder's bag (`u`'s own with a.gives, else the target's), and
     -- the taker with room, or holding the item it gives back (`back`).
@@ -6029,6 +6115,10 @@ function M.new(outer)
             elseif a.act == "drop" then
                 return call(S[MENU_CHECK.drop], { 0, 0 }) == M.MENU_ENABLED
                     and listed(call, nil, a.dropAt)   -- a drop tile's uid is 0 (TryAddToDropTargetList)
+            elseif a.act == "summon" then
+                -- the Summon command lists the free tiles beside the unit (a tile's uid is 0)
+                return call(S[MENU_CHECK.summon], { 0, 0 }) == M.MENU_ENABLED
+                    and listed(call, nil, a.summonAt)
             elseif a.act == "dance" then
                 -- the command Dance or Play, whichever the class has: its list is the adjacent
                 -- allies that have acted (MakeTargetListForRefresh), and holds the target

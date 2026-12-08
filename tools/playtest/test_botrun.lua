@@ -3783,5 +3783,36 @@ do
     check(Botrun.dancerFielded(nil), false, "dancer fielded: no pick, none")
 end
 
+
+-- The Summon record (army growth): the act is kept with what the enemy phase did to the Phantom.
+do
+    local Bd = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
+    local summons = {}
+    local act = { act = "summon", unit = 0x3E, summonAt = { x = 3, y = 2 } }
+    check(Botrun.noteSummon(summons, 4, { act = "wait", unit = 1 }, {}), nil, "summon record: only a Summon")
+    local after = { units = { { id = 0x07, x = 3, y = 2, onField = true, classId = Bd.PHANTOM_CLASS },
+                              { id = 0x01, x = 2, y = 2, onField = true, classId = 0x31 } } }
+    local e = Botrun.noteSummon(summons, 4, act, after)
+    check(#summons .. ":" .. e.summoner .. ":" .. e.tile.x .. "," .. e.tile.y .. ":" .. e.phantom_id,
+          "1:62:3,2:7", "summon record: who, where, the Phantom's id")
+    check(e.phantom_survived_phase, nil, "summon record: the phase has not played")
+    -- two enemies strike it (one twice) and a third strikes a unit of the party; it is gone after
+    local acts = {
+        { id = 0x81, battles = { { actor = { id = 0x81 }, target = { id = 0x07 } },
+                                 { actor = { id = 0x81 }, target = { id = 0x07 } } } },
+        { id = 0x82, battles = { { actor = { id = 0x82 }, target = { id = 0x07 } } } },
+        { id = 0x83, battles = { { actor = { id = 0x83 }, target = { id = 0x01 } } } },
+    }
+    local settled = Botrun.noteSummonPhase(summons, 4, acts, { units = { after.units[2] } })
+    check(#settled .. ":" .. e.enemies_that_attacked_it .. ":" .. tostring(e.phantom_survived_phase),
+          "1:2:false", "summon record: two enemies struck it, it fell")
+    -- another turn's Summon is not settled by this phase; one the Phantom outlived reads true
+    Botrun.noteSummon(summons, 5, act, after)
+    check(#Botrun.noteSummonPhase(summons, 4, {}, after), 0, "summon record: settled once")
+    Botrun.noteSummonPhase(summons, 5, {}, after)
+    check(tostring(summons[2].phantom_survived_phase) .. ":" .. summons[2].enemies_that_attacked_it,
+          "true:0", "summon record: unstruck and standing")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

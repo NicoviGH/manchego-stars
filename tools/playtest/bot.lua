@@ -76,7 +76,8 @@
 --   (a bait's or a gentle wait's: equipped first), a heal's staff or a used item; nil =
 --   the first the Weapon Select menu lists.
 --   "talk" and "staff" are acts the claim behaviours add; "visit", "chest", "rescue",
---   "drop" (a Drop's `dropAt` is the tile it sets the carried unit on) and "supply" (the
+--   "drop" (a Drop's `dropAt` is the tile it sets the carried unit on), "summon" (`summonAt`,
+--   the tile a Summoner's Phantom appears on) and "supply" (the
 --   convoy's door key taken, `item`/`uses`, then Wait: supplyKey) and "trade" (a teammate's
 --   key, `item`/`uses`/`lock`, handed over on the Trade screen with the target: taken by the
 --   actor, or with `gives` handed by it; `back` the { id, uses } a full bag gives back; then
@@ -437,6 +438,8 @@ end
 -- (the runner's list). The team is not an axis: Bot.team picks it from the map and the claims.
 -- The route is not one either: a campaign SETTING (#510 plan comment, "Lords").
 M.HOLDS = 3        -- hold tiles offered per unit (candidates), safest first
+M.SUMMON_FROM = 3   -- wait tiles a Summoner may Summon from (candidates), safest first
+M.SUMMON_AT = 2     -- Phantom tiles offered from each, nearest an enemy first
 M.GENTLE = 2       -- waits, and attacks, holding a recruit-sparing weapon offered per unit,
                    -- each menu apart (#730), the best first
 
@@ -2584,6 +2587,40 @@ local function drops(ctx, u, gate)
     return out
 end
 
+-- The Summons `u` may make (Army growth: the Summoner's command, bmmenu.c SummonCommandUsability):
+-- from each of the SUMMON_FROM safest wait tiles the gate allows, onto the SUMMON_AT free tiles
+-- the game lists beside it (sight.summonTiles) that are nearest an enemy, where the Phantom
+-- draws the strikes meant for a unit of the party. Which is the planner's to judge: the enemy phase
+-- is played with the Phantom standing there.
+local function summons(ctx, u, gate)
+    local out = {}
+    local sight = ctx.sight
+    if not (sight.summoner and sight.summonTiles and sight.summoner(u)) then return out end
+    local from = {}
+    for _, t in ipairs(bySafety(ctx, u, waitTiles(ctx, u))) do
+        if #from < M.SUMMON_FROM and gate(ctx, u, t.x, t.y, nil) then from[#from + 1] = t end
+    end
+    local function nearest(at)
+        local d = math.huge
+        for _, e in ipairs(ctx.enemies) do d = math.min(d, manhattan(e.x, e.y, at.x, at.y)) end
+        return d
+    end
+    for _, t in ipairs(#from > 0 and sight.summonTiles(u, from) or {}) do
+        local at = {}
+        for i, p in ipairs(t.summons) do at[i] = { p = p, d = nearest(p), i = i } end
+        table.sort(at, function(a, b)
+            if a.d ~= b.d then return a.d < b.d end
+            return a.i < b.i
+        end)
+        for i = 1, math.min(M.SUMMON_AT, #at) do
+            local a = action(u, t, "summon")
+            a.summonAt = { x = at[i].p.x, y = at[i].p.y }
+            out[#out + 1] = a
+        end
+    end
+    return out
+end
+
 -- A Talk from a wait tile the gate allows where the Talk command offers `t` (sight.offers);
 -- nil when `u` cannot reach one. The tiles are asked once per pair per decide.
 local function talkFrom(ctx, u, t, gate)
@@ -4308,6 +4345,7 @@ local function proposeOne(ctx, u)
         local k = a.act .. "@" .. a.move.x .. "," .. a.move.y .. ">" .. tostring(a.targetId)
             .. (a.obstacle and (a.obstacle.x .. "," .. a.obstacle.y) or "")
             .. (a.dropAt and ("/" .. a.dropAt.x .. "," .. a.dropAt.y) or "")
+            .. (a.summonAt and ("/" .. a.summonAt.x .. "," .. a.summonAt.y) or "")
             .. (a.canto and ("~" .. a.canto.x .. "," .. a.canto.y) or "")
             .. (a.slotKey and ("#" .. tostring(a.slot)) or "")
         if seen[k] then return end
@@ -4405,6 +4443,7 @@ local function proposeOne(ctx, u)
     end
     for _, a in ipairs(rescues(ctx, u, open)) do add(a, "rescue") end
     for _, a in ipairs(drops(ctx, u, open)) do add(a, "drop") end
+    for _, a in ipairs(summons(ctx, u, open)) do add(a, "summon") end
     add(staffHeal(ctx, open, u), "heal")
     -- a heal the plan may need after its blows land: per ally the game would let `u`
     -- heal were it hurt, from the safest tile that reaches it

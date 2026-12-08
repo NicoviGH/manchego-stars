@@ -182,6 +182,7 @@ M.BEAM = 6         -- partial plans kept at each depth
 M.PER_UNIT = 4     -- a unit's best acts, by their own score, that the beam tries (and its
                    -- hold and retreat, always: the way out survives the cut)
 M.FINAL = 4        -- complete plans judged against the enemy phase
+M.SUMMON_PLANS = 2  -- Summons a Summoner's plans are built on, judged beside the beam's
 M.MEND_ROUNDS = 3  -- the mend's rounds; past the first, only while no plan is under the cap
                    -- or the best still forfeits a theft ("stolen:<id>", ADR 0475) or our
                    -- counter may fell a recruit in it (ADR 0487)
@@ -394,6 +395,8 @@ M.sortedKeys = sortedKeys
 -- What losing unit `charId` costs: the chapter, for one whose death ends the game (its death
 -- sets EVFLAG_GAMEOVER, a lord's: sight.objective.gameOver), else one unit's death.
 local function loss(W, st, charId)
+    -- a Phantom's death costs nothing (Board.isPhantom): the party never owned it
+    if st.phantoms and st.phantoms[charId] then return 0 end
     return st.gameOver[charId] and W.win or W.death
 end
 
@@ -570,6 +573,11 @@ local function score(act, st, W, style, reads)
         -- it may act again, which its second act's own score pays. The Dance is worth nothing
         -- on its own, and the game offers it only on an ally that has acted (extend)
         fx.refresh = act.targetId
+    elseif act.act == "summon" then
+        -- the Phantom stands on act.summonAt (mapanim_summon.c). The act is worth nothing of its
+        -- own: what the Phantom draws away from our units is the judged phase's to read, the
+        -- enemy phase played with it standing there (fx.summon -> st.summons)
+        fx.summon = { id = act.unitId, x = act.summonAt.x, y = act.summonAt.y }
     elseif act.act == "rescue" then
         -- the target is carried (bmunit.c UnitRescue): off the map, never the AI's target, and
         -- dropped alive if its carrier dies (DropRescueOnDeath). What that saves it is the
@@ -676,7 +684,8 @@ local function key(act)
         tostring(act.targetId or (act.obstacle and (act.obstacle.x .. "," .. act.obstacle.y))
                  or (act.terrain and "lock" .. tostring(act.terrain))))
     -- a Drop is told apart by where it sets the unit down, a Canto move by where it ends
-    if act.dropAt then k = k .. "/" .. act.dropAt.x .. "," .. act.dropAt.y end
+    local at = act.dropAt or act.summonAt
+    if at then k = k .. "/" .. at.x .. "," .. at.y end
     if act.canto then k = k .. "~" .. act.canto.x .. "," .. act.canto.y end
     -- the same strike with another of the unit's weapons (#642): its slot
     if act.slotKey then k = k .. "#" .. tostring(act.slot) end
@@ -722,6 +731,8 @@ local function unkey(k)
     rest, dx, dy = tgt:match("^(.-)/(%-?%d+),(%-?%d+)$")
     if rest then
         tgt, a.dropAt = rest, { x = tonumber(dx), y = tonumber(dy) }
+        -- a Summon names the tile its Phantom appears on, as a Drop names its tile
+        if act == "summon" then a.summonAt, a.dropAt = a.dropAt, nil end
     end
     local ox, oy = tgt:match("^(%-?%d+),(%-?%d+)$")
     local lock = tgt:match("^lock(.+)$")
@@ -890,7 +901,8 @@ end
 function M.staged(st)
     local ph = st.phase
     return { blues = ph.blues, waits = ph.waits, gone = ph.gone, reds = ph.reds, redWear = ph.redWear,
-             joined = ph.joined, opened = ph.opened, carry = ph.carry, trades = ph.trades }
+             joined = ph.joined, summons = ph.summons, opened = ph.opened, carry = ph.carry,
+             trades = ph.trades }
 end
 
 -- A Trade act's two ends, holder (who has the item) and taker (bot.lua tradeAct: the actor takes
@@ -1148,7 +1160,11 @@ function M.plan(Bot, board, sight, style, opts)
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
                     gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
-                    refreshed = {} }
+                    refreshed = {}, summons = {}, phantoms = {} }
+    -- the Phantoms on the board: their deaths cost nothing (loss), not a unit's of the party
+    for _, u in ipairs(board.units) do
+        if Board.isPhantom(u) then start.phantoms[u.charId] = true end
+    end
     -- who carries whom as the plan leaves it: [carried id] = { by = carrier id } while carried,
     -- { x, y } once dropped (score's fx.carry, fx.drop); the board's carries to start
     for _, u in ipairs(board.units) do
@@ -1895,6 +1911,8 @@ function M.plan(Bot, board, sight, style, opts)
                 -- a Dance on an ally that has acted and stands beside the dancer; the second act
                 -- of a unit no Dance has refreshed is no act
                 or (a.act == "dance" and not dancesOn(st, a))
+                -- a Summon onto a tile the plan has filled (a unit ends there, or a Phantom)
+                or (a.act == "summon" and st.tiles[a.summonAt.x .. "," .. a.summonAt.y])
                 or (a.again and not st.refreshed[who])
                 or (a.act == "staff" and moved(st, a.targetId))
                 -- an ally's tile, until the plan has moved that ally off it
@@ -1915,6 +1933,7 @@ function M.plan(Bot, board, sight, style, opts)
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
                     fought = copy(st.fought), healed = copy(st.healed), walls = copy(st.walls),
                     opened = copy(st.opened), refreshed = copy(st.refreshed),
+                    summons = copy(st.summons), phantoms = st.phantoms,
                     objective = objective, winBoss = winBoss,
                     recruits = st.recruits, loose = st.loose, loots = st.loots,
                     gameOver = st.gameOver,
@@ -1933,6 +1952,12 @@ function M.plan(Bot, board, sight, style, opts)
             n.refreshed[fx.refresh] = true
             local at0 = finalTile(st, fx.refresh)
             if at0 then n.tiles[at0.x .. "," .. at0.y] = nil end
+        end
+        -- the Phantom's tile is filled for the plan's later acts: a unit that ends there would
+        -- stand on it (extend's own tile test holds it)
+        if fx.summon then
+            n.summons[#n.summons + 1] = fx.summon
+            n.tiles[fx.summon.x .. "," .. fx.summon.y] = true
         end
         if fx.gone then n.gone[fx.gone] = true end
         if fx.enemyHp then n.enemyHp[fx.enemyHp.id] = fx.enemyHp.hp end
@@ -2612,8 +2637,11 @@ function M.plan(Bot, board, sight, style, opts)
         -- so its death is read as a player unit's (`ours` below), never left out with the gone
         local joined = talkedIn(st.acts)
         local trades = M.tradesIn(st.acts)
+        -- the Phantoms the plan's Summons call: each stands on its tile as a blue unit in the
+        -- judged phase (sight's plan.summons), where the reds may strike it instead of a unit
+        local summons = st.summons
         st.phase = { blues = blues0, waits = M.waitsIn(planned, {}, blues0), gone = gone, reds = reds,
-                     redWear = st.redWear, joined = joined,
+                     redWear = st.redWear, joined = joined, summons = summons,
                      opened = st.opened, carry = st.carry, trades = trades }
         local ways = { { p = 1, gone = gone, reds = reds, hp = {}, dead = {} } }
         st.branched, st.floored = 0, 0
@@ -2680,6 +2708,7 @@ function M.plan(Bot, board, sight, style, opts)
         -- apart from `averaged`, which stays the plan's own uncertain kills past BRANCH
         local unsplit = 0
         local ours = {}   -- [recruit id] = its blue id in the phase (sight's .joined)
+        local summoned = {}   -- [summoner id] = its Phantom as the phase stood it (sight's .summoned)
         local unjoined = 0   -- the recruits no blue slot was free for (sight's .unjoined)
         -- each way's staged board and chance, and the units its own counters killed: what the
         -- playout judge plays (PT_PLAYOUT, ADR 0510)
@@ -2689,7 +2718,7 @@ function M.plan(Bot, board, sight, style, opts)
             if now then now.phases = cost.phases end
             local blues = bluesIn(w)
             local args = { blues = blues, waits = M.waitsIn(planned, w.dead, blues), gone = w.gone,
-                           reds = w.reds, joined = joined,
+                           reds = w.reds, joined = joined, summons = summons,
                            redWear = st.redWear, mass = w.p,
                            opened = st.opened, carry = st.carry,
                            trades = trades }
@@ -2707,6 +2736,8 @@ function M.plan(Bot, board, sight, style, opts)
             -- each joined recruit's blue id, the one the phase's strikes on it carry: the
             -- game's free slot, alike in every way
             for id, blue in pairs(s.joined or {}) do ours[id] = blue end
+            -- each Phantom the phase stood (a summoner's id -> its record): the same in every way
+            for id, ph in pairs(s.summoned or {}) do summoned[id] = ph end
         end
         cost.averaged = cost.averaged + st.averaged
         cost.unsplit = cost.unsplit + unsplit
@@ -2745,6 +2776,13 @@ function M.plan(Bot, board, sight, style, opts)
         end
         for _, g in ipairs(greens) do strikers[g.id] = {} end
         for _, p in ipairs(planned) do strikers[p.unit.id] = {} end
+        -- the Phantoms, in their summoners' id order: read like a unit of the party for the strikes on
+        -- it, never paid (their death is free: loss, protect), reported in the prediction
+        local phantoms = {}
+        for _, sid in ipairs(sortedKeys(summoned)) do
+            phantoms[#phantoms + 1] = summoned[sid]
+            strikers[summoned[sid].id] = {}
+        end
         -- the recruits the plan Talks over, each as the phase stands it: a player unit, under
         -- its blue id, at the HP it has, with its own charId
         local recruited = {}
@@ -2773,6 +2811,9 @@ function M.plan(Bot, board, sight, style, opts)
         for _, g in ipairs(greens) do hit[#hit + 1] = { id = g.id, charId = g.charId, hp = g.hp } end
         for _, r in ipairs(recruited) do
             hit[#hit + 1] = { id = r.id, charId = r.charId, hp = r.hp }
+        end
+        for _, ph in ipairs(phantoms) do
+            hit[#hit + 1] = { id = ph.id, charId = ph.charId, hp = ph.hp }
         end
         st.phase.hit = hit
         -- per way: a counter it plays struck on the HP it left (no chain: the counter is
@@ -2995,6 +3036,13 @@ function M.plan(Bot, board, sight, style, opts)
                                             strikes = struck[r.id],
                                             strikers = sortedKeys(strikers[r.id]), joined = r.from }
         end
+        -- a Phantom's strikes and chance to die: reported, never paid
+        for _, ph in ipairs(phantoms) do
+            st.predict[#st.predict + 1] = { id = ph.id, charId = ph.charId, x = ph.x, y = ph.y,
+                                            hp = ph.hp, die = die[ph.id] or 0,
+                                            taken = taken[ph.id] or 0, strikes = struck[ph.id] or 0,
+                                            strikers = sortedKeys(strikers[ph.id]), phantom = true }
+        end
         for _, p in ipairs(planned) do
             local id = p.unit.id
             local by = sortedKeys(strikers[id])
@@ -3002,7 +3050,10 @@ function M.plan(Bot, board, sight, style, opts)
                                             y = p.y, hp = p.hp, die = die[id], taken = taken[id],
                                             strikes = struck[id], strikers = by }
             -- the HP the phase leaves it short: the plan's own deficit, then the enemy's
-            judged = judged - loss(W, st, p.unit.charId) * die[id] - W.taken * short[id]
+            -- a Phantom on the board is paid no death and no wound (Board.isPhantom)
+            if not Board.isPhantom(p.unit) then
+                judged = judged - loss(W, st, p.unit.charId) * die[id] - W.taken * short[id]
+            end
         end
         -- the goals, as the phase leaves them: who lives to take each, and each recruit our
         -- counter may have felled (its goal lost)
@@ -3143,7 +3194,9 @@ function M.plan(Bot, board, sight, style, opts)
                                                 counter = o, branches = branches, cap = cap }
             rank.hp_left = rank.hp_left + (hp - (taken[u.id] or 0))
         end
-        for _, p in ipairs(planned) do protect(p.unit, p.hp) end
+        for _, p in ipairs(planned) do
+            if not Board.isPhantom(p.unit) then protect(p.unit, p.hp) end
+        end
         for _, g in ipairs(greens) do
             if gameOver[g.charId] then protect(g, g.hp) end
         end
@@ -3266,6 +3319,29 @@ function M.plan(Bot, board, sight, style, opts)
                 -- turn 11: the Talk plan read 87.2%, all of it another unit's attack across
                 -- the map; the Talk alone read 30.8%). offer() drops it when it is the same plan.
                 offer(alone, "lone")
+            end
+        end
+    end
+    -- The Summon (army growth): the beam scores a Summon at nothing of its own -- what the
+    -- Phantom draws off our units is the judged phase's to read, with the Phantom standing --
+    -- so it is offered as plans, as a goal's act is: each Summoner's M.SUMMON_PLANS best Summons
+    -- by the act's own score, the beam's best plan's other acts kept where they still fit (the
+    -- Phantom's tile and the Summoner's own act aside). The rank judges them with the rest.
+    do
+        local first = finals[1] and finals[1].st
+        for _, c in ipairs(cands) do
+            local list = {}
+            for _, x in ipairs(c.acts) do
+                if x.act == "summon" then list[#list + 1] = x end
+            end
+            table.sort(list, betterOwn)
+            for i = 1, math.min(M.SUMMON_PLANS, #list) do
+                local alone = extend(start, list[i], c.unit.id)
+                if alone then
+                    offer(rebuild(alone, first and first.acts or {}, function(x)
+                        if x.unitId == c.unit.id then return false end
+                    end), "summon")
+                end
             end
         end
     end
@@ -3760,7 +3836,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid)
         for _, p in ipairs(base.predict) do
-            if p.die > 0 and not (p.green and not M.greenPaid(base, p, gated)) then
+            if p.die > 0 and not p.phantom
+                    and not (p.green and not M.greenPaid(base, p, gated)) then
                 risky[#risky + 1] = p
             end
         end

@@ -24,6 +24,7 @@ local MENU_VENDOR = 0x60
 local MENU_ARENA = 0x62
 local MENU_ITEM = 0x67
 local MENU_STAFF = 0x51
+local MENU_SUMMON = 0x57   -- menu_def.c: Summon (CA_SUMMON, SummonCommandUsability)
 local MENU_PLAY, MENU_DANCE = 0x54, 0x55   -- menu_def.c: Play (CA_PLAY) and Dance (CA_DANCE), one effect
 local MENU_TRADE = 0x68   -- menu_def.c: the unit menu's Trade (ItemSubMenu_IsTradeAvailable)
 local MENU_SUPPLY = 0x69
@@ -232,7 +233,8 @@ local RULES = {
             end
             local kind = observation.target.kind
             if kind ~= "attack" and kind ~= "talk" and kind ~= "heal" and kind ~= "rescue"
-                    and kind ~= "drop" and kind ~= "trade" and kind ~= "dance" then
+                    and kind ~= "drop" and kind ~= "trade" and kind ~= "dance"
+                    and kind ~= "summon" then
                 return unsupported("unsupported target selection kind")
             end
             return matched("target_selection", "target_selection in its input loop")
@@ -827,6 +829,7 @@ function M.legalActions(observation)
         addMenuCommand(actions, observation, MENU_STAFF, "staff")
         addMenuCommand(actions, observation, MENU_PLAY, "dance")
         addMenuCommand(actions, observation, MENU_DANCE, "dance")
+        addMenuCommand(actions, observation, MENU_SUMMON, "summon")
         addMenuCommand(actions, observation, MENU_TRADE, "trade")
         addMenuCommand(actions, observation, MENU_SUPPLY, "open_supply")
         addMenuCommand(actions, observation, MENU_WAIT, "wait")

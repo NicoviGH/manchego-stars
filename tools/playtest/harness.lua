@@ -694,6 +694,7 @@ local function observeTarget(observation)
     elseif routines == SYM.gSelectInfo_Drop then kind = "drop"
     elseif routines == SYM.gSelectInfo_Heal then kind = "heal"
     elseif routines == SYM.gSelectInfo_Dance then kind = "dance"
+    elseif routines == SYM.gSelectInfo_Summon then kind = "summon"
     elseif routines == SYM.gSelectInfo_Trade then kind = "trade"
     else kind = string.format("0x%08X", routines) end
     observation.target = {
@@ -4255,6 +4256,17 @@ INSPECT.botApi = function(game)
             INSPECT.talkLog[#INSPECT.talkLog + 1] = { turn = turn(), unit = a.unit, target = a.target,
                 asked = INSPECT.talkQuestions > asked, spent = goldBefore - INSPECT.partyGold() }
             return acted
+        elseif a.act == "summon" then
+            -- the Summon command opens the tile selector over the free tiles beside the unit
+            -- (bmtarget.c MakeTargetListForSummon); stepped to the Phantom's tile, then A, and
+            -- the summon's animation plays. The Summoner is spent (no Canto)
+            if not selectSemantic("summon", "Summon opens its tile selector", function(after)
+                return controllerState(after) == "target_selection"
+                    and after.target and after.target.kind == "summon"
+            end, 300) then return false end
+            return INSPECT.stepThen(nil, a.summonAt, function()
+                return INSPECT.commitTarget(u.addr, function() return won() or lost() end, "summon")
+            end)
         elseif a.act == "rescue" or a.act == "drop" then
             -- the command's own selector (RescueEffect, DropEffect), stepped to the unit or the
             -- tile, then A; the act's animation plays, and Canto (playerphase.c) moves the unit

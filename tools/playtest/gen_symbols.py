@@ -181,6 +181,7 @@ WANTED = [
     'TargetSelection_Loop',     # exact target-selector input callback
     'gSelectInfo_Attack',       # distinguishes attack targets from other selectors
     'gSelectInfo_Talk',         # distinguishes Talk targets from other selectors
+    'gSelectInfo_Summon',       # the Summon command's tile selector (bmmenu.c SummonCommandEffect)
     'gSelectInfo_Dance',        # the Dance/Play command's ally selector (bmmenu.c ItemMenu_Select1stCommand)
     'gSelectInfo_Heal',         # distinguishes a healing staff's targets (bmitemuse.c)
     'gSelectInfo_Rescue',       # the Rescue command's unit selector (bmmenu.c RescueEffect)
@@ -362,6 +363,9 @@ WANTED = [
     'ChestCommandUsability',    # Chest: a key or lockpick and CanUnitUseChestKeyItem (bmmenu.c)
     # A kept act is played on the game's word (sight.legal): the rest of the unit menu's checks.
     'TalkCommandUsability',     # Talk: MakeTalkTargetList finds a partner, not Silenced (bmmenu.c)
+    'SummonCommandUsability',   # Summon: CA_SUMMON, a free tile beside, no Phantom standing (bmmenu.c)
+    'GenerateSummonUnitDef',    # the Summon's Phantom, made as the game makes it (mapanim_summon.c)
+    'gSummonConfig',            # the summoners' characters and the Phantom each calls (classchg-data.c)
     'DanceCommandUsability',    # Dance: an adjacent ally that has acted (bmmenu.c sub_80230F0)
     'PlayCommandUsability',     # Play, the same list for CA_PLAY (bmmenu.c)
     'DoorCommandUsability',     # Door: a key and a door beside the unit (bmmenu.c)
