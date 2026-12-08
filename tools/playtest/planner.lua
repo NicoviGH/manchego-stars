@@ -808,6 +808,16 @@ end
 -- The playout judge (PT_PLAYOUT, #764, ADR 0510): how many times each finalist is played
 -- through the game's own enemy phase.
 M.PLAYOUT_DICE = 4
+-- The judge's mode from PT_PLAYOUT (Nicolas, 2026-12-08: on by default, after the #764 laps:
+-- judge on lost 425 units to judge off's 658 over the same 96 chapter runs). Unset or "1": the
+-- finalists are played; "all": every judged plan too; "0" or "off": the rank alone picks, the
+-- old bot. Anything else raises. Pure. -> "1" | "all" | nil (off)
+function M.playoutMode(v)
+    if v == nil or v == "" or v == "1" then return "1" end
+    if v == "all" then return "all" end
+    if v == "0" or v == "off" then return nil end
+    error("PT_PLAYOUT: 1, all, 0 or off, not " .. tostring(v))
+end
 -- The way of `ways` ({ p }, the judge's, by chance) the cumulative chance `u` (0..1) falls in.
 -- Pure. -> its index
 function M.wayAt(ways, u)

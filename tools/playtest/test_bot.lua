@@ -1037,6 +1037,17 @@ do
     check(pr and pr.counter <= pr.die + 1e-12, true, "counter part: within the unit's die")
 end
 
+-- The playout judge is on unless PT_PLAYOUT turns it off (Planner.playoutMode, Nicolas 2026-12-08)
+do
+    check(Planner.playoutMode(nil), "1", "playoutMode: unset plays the finalists")
+    check(Planner.playoutMode(""), "1", "playoutMode: empty plays the finalists")
+    check(Planner.playoutMode("1"), "1", "playoutMode: 1 plays the finalists")
+    check(Planner.playoutMode("all"), "all", "playoutMode: all plays every judged plan")
+    check(Planner.playoutMode("0"), nil, "playoutMode: 0 is the rank alone")
+    check(Planner.playoutMode("off"), nil, "playoutMode: off is the rank alone")
+    check(pcall(Planner.playoutMode, "yes"), false, "playoutMode: an unknown value raises")
+end
+
 -- The playout judge (PT_PLAYOUT, #764, ADR 0510): the finalists are played through the game's
 -- own enemy phase (opts.playout) and the pick goes by the deaths met there, then the rank. Bold
 -- strikes into the 10% counter on the rank alone; when every playout of the strike's board kills

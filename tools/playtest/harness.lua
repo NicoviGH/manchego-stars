@@ -16,7 +16,8 @@
 --   PLAYTEST_USEPRICE -- "off" | gold: what a plan pays per weapon use (#642, Bot.RARE_USE)
 --   PLAYTEST_SHADOW   -- a PT_USEPRICE value: each decision's shadow plan at it (#642, botrun)
 --   PLAYTEST_SKIPCHECK -- "1": each enemy phase also played cut and rewound (#764, skippedPhase)
---   PLAYTEST_PLAYOUT  -- "1": each decision's finalists played through the real phase (#764, playout)
+--   PLAYTEST_PLAYOUT  -- unset|"1": each decision's finalists played through the real phase
+--                        (#764, playout); "all": every judged plan; "0"|"off": the rank alone
 --                        (api.reply)
 --   PLAYTEST_DIAG     -- a diagnostic replay (PT_DIAG, JSON; INSPECT.diag, botrun.lua's api.diag)
 --   PLAYTEST_PINNED   -- a pinned decision state to load and read (PT_PINNED; api.check_pinned)
@@ -4173,11 +4174,13 @@ INSPECT.botApi = function(game)
     api.usePrice = (PLAYTEST_USEPRICE ~= nil and PLAYTEST_USEPRICE ~= "") and PLAYTEST_USEPRICE or nil
     -- PT_SHADOW (#642): each decision also plans at this weapon-use price, judged, never played
     api.shadow = (PLAYTEST_SHADOW ~= nil and PLAYTEST_SHADOW ~= "") and PLAYTEST_SHADOW or nil
-    -- PT_PLAYOUT=1 (#764, ADR 0510): each decision's finalists are also played through the game's
-    -- own enemy phase (INSPECT.playout), and the pick goes by the deaths they meet there
-    api.playout = (PLAYTEST_PLAYOUT == "1" or PLAYTEST_PLAYOUT == "all") and INSPECT.playout or nil
-    -- PT_PLAYOUT=all: every judged plan is played too, the pick still among the finalists (#764)
-    api.playoutAll = PLAYTEST_PLAYOUT == "all" or nil
+    -- The playout judge (#764, ADR 0510), on unless PT_PLAYOUT=0|off (Planner.playoutMode): each
+    -- decision's finalists are also played through the game's own enemy phase (INSPECT.playout),
+    -- and the pick goes by the deaths they meet there; "all": every judged plan is played too,
+    -- the pick still among the finalists
+    local playoutMode = INSPECT.Planner.playoutMode(PLAYTEST_PLAYOUT)
+    api.playout = playoutMode and INSPECT.playout or nil
+    api.playoutAll = playoutMode == "all" or nil
     api.dice = function() return Sight.dice(sightApi) end
     -- The game's state at the pinned decision, kept beside the trace: a board fixture (T084).
     -- The board that decision read goes beside it (.json): what a fresh emulator's load of the
