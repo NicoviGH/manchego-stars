@@ -13914,7 +13914,7 @@ do
     check(#B.trainees(many, all).ids, 5, "at most five trainees")
     check(B.TRAINEES_MAX, 5, "the cap is the guides' upper bound")
     check(B.trainees({}, {}).target, nil, "no team: no curve")
-    -- the most combat growth trains first, not the furthest behind
+    -- the most stat points to gain (combat growth x levels behind the curve) trains first
     local function g(charId, level, growth, o)
         local x = u(charId, level, o)
         x.combatGrowth, x.fights, x.heals = growth, not (o and o.healer), (o and o.healer) or false
@@ -13927,16 +13927,22 @@ do
     -- curve: 1,2,3,4,6,13,14,15 -> 4; below: 4 (L2), 7 (L1 healer), 8 (L3)... and 6? L4 is not below
     local t2 = B.trainees(army, team2)
     check(t2.target, 4, "growth: the curve")
-    check(table.concat(t2.ids, ","), "7,4,8", "growth: most combat growth first (no healer keeps up: one healer trains)")
+    check(table.concat(t2.ids, ","), "7,4,8", "growth: most points to gain first (no healer keeps up: one healer trains)")
     army[#army + 1] = g(9, 20, 90, { healer = true })   -- a healer above the curve
     -- (the curve is now 6: unit 6 at L4 is behind too)
-    check(table.concat(B.trainees(army, team2).ids, ","), "6,4,8",
-          "growth: a healer keeps up, so no healer trains")
+    -- curve 6: 4 (L2, 120 -> 480 points to gain), 6 (L4, 230 -> 460), 8 (L3, 100 -> 300)
+    check(table.concat(B.trainees(army, team2).ids, ","), "4,6,8",
+          "growth: a healer keeps up, so no healer trains; most points to gain first")
+    -- a L1 unit of 210 growth, 6 behind a curve of 7, outranks a L5 of 260, 2 behind
+    local farBehind = { g(1, 1, 210), g(2, 5, 260), g(3, 7, 0), g(4, 8, 0), g(5, 9, 0) }
+    check(table.concat(B.trainees(farBehind, { [2] = true, [3] = true, [4] = true, [5] = true,
+                                               [1] = true }).ids, ","), "1,2",
+          "growth: a high-growth unit far behind outranks a stronger one nearly caught up")
     local wide = { g(1, 20, 0), g(2, 20, 0), g(3, 20, 0), g(7, 20, 0), g(4, 2, 120), g(5, 3, 260),
                    g(6, 1, 230) }
     check(table.concat(B.trainees(wide, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true,
                                           [6] = true, [7] = true }).ids, ","), "5,6,4",
-          "growth: the highest combat growth trains first, whatever its level")
+          "growth: the most points to gain trains first")
 end
 
 -- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;

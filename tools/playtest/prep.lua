@@ -287,8 +287,8 @@ end
 -- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
 -- only a unit that gains no more (exp 0xFF), came promoted, or stands at the curve already is
 -- out. A unit with neither weapon nor staff rank (a dancer) earns no credit the planner counts,
--- so it takes no slot. -> { ids = { charId... } (the most growth first), target = the level
--- curve (nil: no team) }. Pure.
+-- so it takes no slot. -> { ids = { charId... } (the most stat points to gain catching up
+-- first), target = the level curve (nil: no team) }. Pure.
 function M.trainees(units, team)
     local inTeam = {}
     for _, u in ipairs(units) do
@@ -305,12 +305,18 @@ function M.trainees(units, team)
     for i, u in ipairs(units) do
         local level = levelOf(u)
         if not u.promoted and u.exp ~= 0xFF and target and level < target then
-            local c = { u = u, level = level, growth = u.combatGrowth or 0, i = i }
+            local growth = u.combatGrowth or 0
+            -- the stat points it gains catching up to the curve: growth per level times the
+            -- levels it is behind, so a high-growth unit far behind outranks one a little
+            -- stronger that is nearly caught up
+            local c = { u = u, gain = growth * (target - level), growth = growth, level = level,
+                        i = i }
             if u.fights ~= false then fighters[#fighters + 1] = c
             elseif u.heals and not healerUp then healers[#healers + 1] = c end
         end
     end
     local function better(a, b)
+        if a.gain ~= b.gain then return a.gain > b.gain end
         if a.growth ~= b.growth then return a.growth > b.growth end
         if a.level ~= b.level then return a.level < b.level end
         return a.i < b.i
