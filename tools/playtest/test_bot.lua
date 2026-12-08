@@ -13885,11 +13885,24 @@ do
     local t = B.trainees(units, team)
     -- curve: levels 1,2,4,7,9,10,23 -> lower median 7
     check(t.target, 7, "the level curve is the team's median experience level")
-    check(table.concat(t.ids, ","), "6,4,7", "the growing units below the curve, furthest behind first")
-    -- the benched L1 (8) is not needed; the lord and the promoted never train
+    -- the benched L1 (8) trains too (a skirmish fields it); the promoted and the lord at the
+    -- curve do not
+    check(table.concat(t.ids, ","), "6,8,4,7", "the units below the curve, benched too, furthest behind first")
     local seen = {}
     for _, id in ipairs(t.ids) do seen[id] = true end
-    check(seen[8] or seen[1] or seen[2] or false, false, "no benched, forced or promoted trainee")
+    check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")
+    -- a forced lord behind the curve trains: the game fields it, so it should grow
+    local lordBehind = { u(1, 3, { forced = true }), u(2, 9), u(3, 10), u(4, 8) }
+    check(table.concat(B.trainees(lordBehind, { [1] = true, [2] = true, [3] = true, [4] = true }).ids,
+                       ","), "1", "a forced lord behind the curve trains")
+    -- a dancer (no weapon, no staff rank) earns no credit, so it takes no slot of the five
+    local withDancer, all6 = {}, {}
+    for i = 1, 5 do withDancer[i] = u(i, 1); all6[i] = true end
+    withDancer[6] = u(6, 1); withDancer[6].fights = false; withDancer[6].heals = false
+    for i = 7, 13 do withDancer[i] = u(i, 20); all6[i] = true end
+    all6[6] = true
+    check(table.concat(B.trainees(withDancer, all6).ids, ","), "1,2,3,4,5",
+          "a dancer takes no trainee slot")
     -- a unit at its level cap (exp 0xFF) grows no more
     local capped = { u(1, 20), u(2, 20), u(5, 20), u(3, 2, { exp = 0xFF }), u(4, 3) }
     check(table.concat(B.trainees(capped, { [1] = true, [2] = true, [3] = true, [4] = true,

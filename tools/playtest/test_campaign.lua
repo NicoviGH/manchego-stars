@@ -1010,7 +1010,7 @@ end
 test_api_attempts_bounds_the_retries()
 
 -- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
--- team's level curve, never the forced lord
+-- team's level curve, never a benched one (it earns nothing in the chapter)
 local function test_style_carries_the_trainees()
     local g = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
     g.api.roster = function()
@@ -1022,6 +1022,27 @@ local function test_style_carries_the_trainees()
     local t = g.plays[1] and g.plays[1].style.trainees
     check(t and t.target, 3, "the curve: the team's median experience level (1, 3, 5, 9)")
     check(t and table.concat(t.ids, ","), "4", "the unit below the curve trains; the lord does not")
+    -- a fifth unit at L1 past a cap of 4 stays benched: below the curve, yet no trainee here
+    local b = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
+    b.api.roster = function()
+        local r = roster()
+        r[#r + 1] = { id = 5, charId = 0x05, classId = 5, level = 1, canUse = {}, items = {} }
+        for _, u in ipairs(r) do u.expLevel, u.exp, u.promoted = u.level, 0, false end
+        return r
+    end
+    Campaign.run(b.api)
+    local p = b.plays[1]
+    local fielded = {}
+    for _, u in ipairs(p and p.pick and p.pick.units or {}) do
+        if u.why ~= "benched" then fielded[u.charId] = true end
+    end
+    local benchedBehind = not fielded[0x04] or not fielded[0x05]
+    check(benchedBehind, true, "a L1 unit is benched")
+    local stray = false
+    for _, id in ipairs(p and p.style.trainees.ids or {}) do
+        if not fielded[id] then stray = true end
+    end
+    check(stray, false, "a benched unit is no trainee in the chapter")
 end
 test_style_carries_the_trainees()
 

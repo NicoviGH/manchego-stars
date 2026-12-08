@@ -237,7 +237,7 @@ M.WEIGHTS = {
 -- them on style.trainees): a blow (or a heal) by a trainee earns W.exp again per point it teaches, on top
 -- of the W.exp every unit's blow earns, so of two blows equally safe and equally forward the
 -- trainee's ranks first and the strong units (a lord, a promoted unit: the game already teaches
--- them less) soften for it (docs/research 0010: Seth softens, the growing units finish). Its
+-- them less) soften for it (docs/research 0010). Its
 -- bound: a blow teaches at most 100 (a level), so the credit is at most W.exp * 100 = 30, below
 -- every style's death (60 at the least), and it sits in `value`, which ranks after the cap, the
 -- forfeits and the progress (ADMITTED): it never buys a goal, a turn or a risk over the cap.

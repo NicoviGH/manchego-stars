@@ -282,9 +282,13 @@ function M.levelCurve(team)
     return levels[(#levels + 1) // 2]
 end
 
--- units: roster entries ({ charId, level, exp, promoted, expLevel, forced, combatGrowth, fights,
--- heals }); team: a set of the charIds the army fields or carried. -> { ids = { charId... }
--- (the most growth first), target = the level curve (nil: no team) }. Pure.
+-- units: roster entries ({ charId, level, exp, promoted, expLevel, combatGrowth, fights, heals });
+-- team: a set of the charIds the army fields or carried, whose levels make the curve. Any unit
+-- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
+-- only a unit that gains no more (exp 0xFF), came promoted, or stands at the curve already is
+-- out. A unit with neither weapon nor staff rank (a dancer) earns no credit the planner counts,
+-- so it takes no slot. -> { ids = { charId... } (the most growth first), target = the level
+-- curve (nil: no team) }. Pure.
 function M.trainees(units, team)
     local inTeam = {}
     for _, u in ipairs(units) do
@@ -298,9 +302,9 @@ function M.trainees(units, team)
         if u.heals and target and levelOf(u) >= target then healerUp = true end
     end
     local fighters, healers = {}, {}
-    for i, u in ipairs(inTeam) do
+    for i, u in ipairs(units) do
         local level = levelOf(u)
-        if not u.promoted and u.exp ~= 0xFF and not u.forced and target and level < target then
+        if not u.promoted and u.exp ~= 0xFF and target and level < target then
             local c = { u = u, level = level, growth = u.combatGrowth or 0, i = i }
             if u.fights ~= false then fighters[#fighters + 1] = c
             elseif u.heals and not healerUp then healers[#healers + 1] = c end

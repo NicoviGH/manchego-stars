@@ -360,10 +360,14 @@ local function between(api, style, followed, need, carried, first, limit)
     local ok, why = apply(Bot.uses(fielded, convoy or {}, style))
     if not ok then return nil, "use: " .. why, team end
     -- who trains this attempt (Bot.trainees): the fielded units behind the team's level curve,
-    -- read after the seals (a promotion changes who is behind)
-    local inTeam = {}
+    -- read after the seals (a promotion changes who is behind). Only a fielded unit earns in a
+    -- chapter, so a benched one takes no slot here (it trains in a skirmish).
+    local inTeam, onField = {}, {}
     for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
-    team.trainees = Bot.trainees(api.roster(), inTeam)
+    for _, u in ipairs(api.roster()) do
+        if inTeam[u.charId] then onField[#onField + 1] = u end
+    end
+    team.trainees = Bot.trainees(onField, inTeam)
     local ids = {}
     for _, charId in ipairs(team.trainees.ids) do ids[#ids + 1] = string.format("0x%02X", charId) end
     api.log(string.format("campaign: trainees %s (the team's level curve %s)",
