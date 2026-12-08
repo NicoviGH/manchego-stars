@@ -523,6 +523,41 @@ local function test_between_deploys_shops_promotes()
 end
 test_between_deploys_shops_promotes()
 
+-- The hoard's upgrade into a full bag: the item it replaces goes to the convoy first (the shop
+-- record's `stored`), then the buy; the record's price is what the purse paid, not the listing.
+local function test_between_stores_to_make_room_and_records_the_paid_price()
+    local iron = { id = 0x10, kind = "weapon", type = "sword", usable = true, uses = 40,
+                   maxUses = 40, might = 5, hit = 90, crit = 0 }
+    local stock = { { item = 0x11, price = { 450, 450, 450, 450 }, kind = "weapon", type = "sword",
+                      maxUses = 40, might = 9, hit = 80, crit = 0 } }
+    local g = fakeGame({ cap = 1, gold = 10000, stock = stock, random = cycle({ 0.1 }),
+                         convoy = {}, chapters = { { id = 1 } } })
+    g.api.roster = function()
+        local r = roster()
+        r[1].canUse = { [0x11] = true }
+        r[1].items = { iron, iron, iron, iron, iron }
+        return r
+    end
+    g.api.convoy = function() return {} end
+    -- the game charges two thirds of the listing, as the world map's shop did in the replay
+    g.api.buy = function(p)
+        g.bought[#g.bought + 1] = p
+        g.calls[#g.calls + 1] = "buy"
+        g.gold = (g.gold or 10000) - p.price * 2 // 3
+        return true
+    end
+    g.api.gold = function() return g.gold or 10000 end
+    Campaign.run(g.api)
+    local rec = lines(g)[1].prep[1].shop
+    check(table.concat(g.calls, ","), "give,buy", "a full bag gives to the convoy, then buys")
+    check(#rec.stored, 1, "the record lists what went to the convoy")
+    check(rec.stored[1].item .. ":" .. rec.stored[1].from_charId, "16:1", "its item and holder")
+    check(rec.bought[1].price, 300, "the price is what the purse paid")
+    check(rec.bought[1].listed, 450, "the listing is kept beside it")
+    check(rec.gold_after, 9700, "and gold after is the purse")
+end
+test_between_stores_to_make_room_and_records_the_paid_price()
+
 -- The convoy (the party plan's PR 2): a fielded unit takes its weapon from the convoy before
 -- the shop, so the shop buys none of it; a seal comes out after the shop and is used; the
 -- chapter's record lists every act; a failed take stops the campaign with its reason.

@@ -2312,7 +2312,24 @@ local function test_shop_upgrades_from_the_hoard()
         "1800 above: the Steel (1500) fits, the Killer-like (3000) does not")
     local full = unitOf(3, 0x03, 1, { canUse = use,
         items = { iron, iron, iron, iron, iron } })
-    check(names(B.upgrade(9700, 300, stock, { full })), "", "a full bag buys nothing")
+    -- a full bag sends the item the upgrade replaces to the convoy first (never a potion or key)
+    local fplan = B.upgrade(9700, 300, stock, { full })
+    check(names(fplan), "3:18:upgrade", "a full bag of Irons still takes the better sword")
+    check(fplan[1].store.item .. ":" .. fplan[1].store.uses, "16:40", "and stores one Iron to make room")
+    local broken = { kind = "weapon", id = 0x30, type = "lance", usable = true, uses = 0, might = 7, hit = 80, crit = 0 }
+    local mixed = unitOf(5, 0x05, 1, { canUse = use, items = { iron, broken, vul, vul, vul } })
+    local mplan = B.upgrade(9700, 300, stock, { mixed })
+    check(mplan[1].store.item, 0x30, "a broken weapon goes before the sword being replaced")
+    local sacred = unitOf(6, 0x06, 1, { canUse = use, items = { vul, vul, vul, vul, vul } })
+    check(names(B.upgrade(9700, 300, stock, { sacred })), "",
+        "a bag of nothing but potions gives none away: no upgrade")
+    local oneHeal = unitOf(7, 0x07, 1, { canUse = use, items = { iron, vul, vul, vul, vul } })
+    check(names(B.upgrade(9700, 300, stock, { oneHeal })), "7:18:upgrade",
+        "the Iron it replaces goes, never a Vulnerary")
+    local fullHealer = unitOf(8, 0x08, 1, { canUse = { [0x40] = true, [0x41] = true },
+                                              items = { heal, vul, vul, vul, vul } })
+    local hplan = B.upgrade(9700, 300, stock, { fullHealer })
+    check(hplan[1].store.item, 0x3F, "a healer's weaker staff goes for the stronger one")
     -- a held weapon with no shop type (a Dragonstone: the harness reads no type name for it) is
     -- carried, not compared; it raised "table index is nil" in the first Ch20 replay
     local stone = { kind = "weapon", id = 0xB0, usable = true, uses = 20, might = 10, hit = 80, crit = 0 }

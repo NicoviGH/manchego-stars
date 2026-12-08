@@ -352,17 +352,36 @@ local function between(api, style, followed, need, carried)
     -- (none: nothing is sold). Gold is the purse read back, never the plan's arithmetic. The
     -- essentials and keys first; then the hoard (Bot.upgrade) from the bags re-read after them.
     local gold0 = api.gold()
-    team.shop = { gold_before = gold0, bought = {}, sold = {} }
+    team.shop = { gold_before = gold0, bought = {}, sold = {}, stored = {} }
+    -- `price` is what the purse paid, read before and after each buy: the listing is not it
+    -- (the prep screen's price read adds half again, GetItemPurchasePrice's BM_FLAG_PREPSCREEN,
+    -- and a Silver Card halves it; the shop opened from here sells at the item's cost).
+    -- A purchase whose full bag must give an item to the convoy first (`store`) gives it, then
+    -- buys; a convoy that cannot take it skips that purchase and leaves the bag as it was.
     local function purchase(plan)
         for _, p in ipairs(plan) do
-            local ok, why = api.buy(p)
-            if not ok then
-                team.shop.gold_after = api.gold()
-                return nil, "buy: " .. tostring(why)
+            local stored = true
+            if p.store then
+                stored = api.give({ act = "give", unit = p.unit, item = p.store.item,
+                                    uses = p.store.uses, why = "room for " .. p.why })
+                if stored then
+                    team.supply[#team.supply + 1] = { act = "give", unit = p.unit,
+                        item = p.store.item, uses = p.store.uses, why = "room for " .. p.why }
+                    team.shop.stored[#team.shop.stored + 1] = { item = p.store.item,
+                                                                from_charId = p.unit }
+                end
             end
-            team.buys[#team.buys + 1] = p
-            team.shop.bought[#team.shop.bought + 1] = { item = p.item, price = p.price,
-                                                        for_charId = p.unit, why = p.why }
+            if stored then
+                local before = api.gold()
+                local ok, why = api.buy(p)
+                if not ok then
+                    team.shop.gold_after = api.gold()
+                    return nil, "buy: " .. tostring(why)
+                end
+                team.buys[#team.buys + 1] = p
+                team.shop.bought[#team.shop.bought + 1] = { item = p.item,
+                    price = before - api.gold(), listed = p.price, for_charId = p.unit, why = p.why }
+            end
         end
         return true
     end
