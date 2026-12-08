@@ -547,6 +547,8 @@ local function sightOf(o)
             return table.unpack(out, 1, out.n)
         end
     end
+    -- who refreshes an ally (sight.refresher, the game's CA_DANCE | CA_PLAY): o.dancers[id]
+    if o.dancers then s.refresher = function(u) return o.dancers[u.id] == true end end
     if o.keys then s.holdsKey = function(u) return o.keys[u.id] == true end end
     -- a retry's memory (sight.knows, ADR 0399): the red unit ids it remembers
     if o.known then s.knows = function(u) return o.known[u.id] == true end end
@@ -2109,6 +2111,29 @@ local function test_team_forced_past_the_ceiling_claims_under_it()
     check(#p.give, 0, "no transfer rule decided: give is empty")
 end
 test_team_forced_past_the_ceiling_claims_under_it()
+
+-- the unit that refreshes an ally (roster `refresher`, the game's CA_DANCE | CA_PLAY) is fielded
+-- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
+-- never ahead of a demand's answerer
+local function test_team_fields_the_dancer_while_a_slot_is_left()
+    local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
+                     teamUnit(3, 0x03, "dancer", { refresher = true }) }
+    local demands = { { id = "enemy1", need = 1 } }
+    local strength = { [0x01] = { enemy1 = 9 }, [0x02] = { enemy1 = 8 }, [0x03] = { enemy1 = 0 } }
+    local p = team({ roster = roster, cap = 2, demands = demands, strength = strength })
+    check(csv(p.deploy), "3,1", "dancer: taken before the strongest fill, while a slot is left")
+    check(p.reasons[0x03].why, "dance", "dancer: the reason is the Dance")
+    -- a demand's answerer comes first: the one slot left after it is the dancer's
+    local answers = { [0x02] = { chests = true } }
+    p = team({ roster = roster, cap = 2, demands = { { id = "chests", need = 1 } },
+               answers = answers })
+    check(csv(p.deploy), "2,3", "dancer: after the demand's answerer, ahead of the fill")
+    -- a roster with no refresher fields as before
+    roster[3].refresher = nil
+    p = team({ roster = roster, cap = 2, demands = demands, strength = strength })
+    check(csv(p.deploy), "1,2", "dancer: none in the roster, the fill alone")
+end
+test_team_fields_the_dancer_while_a_slot_is_left()
 
 local function test_team_covers_the_most_demand_first()
     local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "thief"),
@@ -13794,6 +13819,48 @@ do
     r, ctx = case(0, true, true)
     check(ctx.looseRecruits and ctx.looseRecruits[0x82], true, "join: M read as a loose recruit")
     check(r, nil, "join: a loose recruit is no front, no release")
+end
+
+-- test_a_dancer_refreshes_an_ally_that_has_acted (army-growth, the Dance act): A strikes E
+-- for 20 of its 40 HP, so one blow never kills; the dancer D, whose class refreshes
+-- (o.dancers), ends beside A and A strikes again for the kill. The game offers the Dance only on
+-- an adjacent ally that has acted (MakeTargetListForRefresh), so every plan with one holds A's
+-- first act, or A acted on the board already, before it.
+do
+    local function case(o)
+        o = o or {}
+        local A = blue(0x01, 0, 5, 5, { hp = 20, maxhp = 20, acted = o.acted,
+                                         weapons = { { slot = 0, min = 1, max = 1 } } })
+        local D = blue(0x02, 1, 5, 7, { hp = 15, maxhp = 15, minRange = false })
+        local E = red(0x81, 6, 5, { hp = 40, minRange = false })
+        local units = { A, D, E }
+        if o.held then units[4] = blue(0x03, 2, 9, 9, { held = true, minRange = false }) end
+        local sight = sightOf {
+            dancers = o.dancers ~= false and { [0x02] = true } or nil,
+            reach = { [0x01] = tiles({ 5, 5 }), [0x02] = tiles({ 5, 7 }, { 5, 6 }),
+                      [0x03] = tiles({ 9, 9 }) },
+            fc = { [0x01] = { [0x81] = { ["5,5"] = fc { hit = 100, dmg = 20, hits = 1 } } } },
+        }
+        local _, rec = Planner.plan(B, boardOf(table.unpack(units)), sight, style("bold"))
+        local acts = {}
+        for i, a in ipairs(rec and rec.acts or {}) do
+            acts[i] = a.unitId .. ":" .. a.act .. (a.again and "^" or "")
+                .. (a.act == "dance" and (">" .. a.targetId .. "@" .. a.move.x .. "," .. a.move.y) or "")
+        end
+        return table.concat(acts, " "), rec
+    end
+    local plan, rec = case()
+    check(plan, "1:attack 2:dance>1@5,6 1:attack^",
+          "dance: the strike, the dancer beside it, the refreshed strike that kills")
+    check(rec and rec.kind ~= nil, true, "dance: the plan is a judged one")
+    check(case({ dancers = false }), "1:attack 2:wait",
+          "dance: with no dancer, one blow and the rest holds") 
+    -- A acted already on the board: the dance is the plan's first act, the strike its second
+    check((case({ acted = true })), "2:dance>1@5,6 1:attack^",
+          "dance: an ally that acted on the board is refreshed first, then strikes")
+    -- a unit that cannot act and has not acted is never danced on
+    local p = case({ held = true })
+    check(p:find("dance>3", 1, true), nil, "dance: a unit that has not acted is never refreshed")
 end
 
 if fails > 0 then

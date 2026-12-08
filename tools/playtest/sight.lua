@@ -382,6 +382,9 @@ M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
 -- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
 -- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
 M.CA_CANTO = 1 << 1
+-- include/bmunit.h CA_DANCE / CA_PLAY (CA_REFRESHER): the class commands that refresh an adjacent
+-- ally who has acted (bmmenu.c DanceCommandUsability, PlayCommandUsability)
+M.CA_DANCE, M.CA_REFRESHER = 1 << 4, (1 << 4) | (1 << 5)
 -- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
 -- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
 -- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
@@ -5979,6 +5982,10 @@ function M.new(outer)
         return #(taker.items or {}) < Board.ITEM_COUNT
     end
 
+    -- Whether `u` can refresh an ally: its class or character carries Dance or Play
+    -- (CA_REFRESHER), read from the game's own attributes and never from a class name
+    function s.refresher(u) return (attrsOf(u.addr) & M.CA_REFRESHER) ~= 0 end
+
     function s.legal(a, u)
         local x, y = a.move.x, a.move.y
         local reached = false
@@ -6022,6 +6029,12 @@ function M.new(outer)
             elseif a.act == "drop" then
                 return call(S[MENU_CHECK.drop], { 0, 0 }) == M.MENU_ENABLED
                     and listed(call, nil, a.dropAt)   -- a drop tile's uid is 0 (TryAddToDropTargetList)
+            elseif a.act == "dance" then
+                -- the command Dance or Play, whichever the class has: its list is the adjacent
+                -- allies that have acted (MakeTargetListForRefresh), and holds the target
+                local check = (attrsOf(u.addr) & M.CA_DANCE) ~= 0 and "DanceCommandUsability"
+                    or "PlayCommandUsability"
+                return call(S[check], { 0, 0 }) == M.MENU_ENABLED and listed(call, a.targetId)
             elseif MENU_CHECK[a.act] then
                 local target = (a.act == "talk" or a.act == "rescue") and { id = a.targetId } or nil
                 return menuOffers(call, a.act, target)

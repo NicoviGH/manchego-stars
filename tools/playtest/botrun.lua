@@ -171,6 +171,43 @@ local Goals = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. 
 -- board.lua: the one tile key (exploreLog's sets)
 local Board = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
 
+-- The Dance record (army-growth): every Dance an attempt made, with what the refreshed unit did
+-- with its second act, so the effect is read from the BOTRUN record without a rerun.
+-- dances = { { turn, dancer = charId, refreshed = charId, second_act = "strike"|"visit"|"chest"|
+-- "talk"|"seize"|"staff"|"wait"|... (the act's own name; nil: it never acted again), killed =
+-- the second act felled an enemy, boss = its target is the boss } }. `pending` ([refreshed charId]
+-- = its entry) is the caller's, kept between acts; `fell` the units the act removed from the
+-- field; `before` the board's units by id as the act found them. -> the entry the act wrote, or nil.
+function M.noteDance(dances, pending, turn, action, fell, before)
+    if action.act == "dance" then
+        local e = { turn = turn, dancer = action.unit, refreshed = action.target }
+        dances[#dances + 1] = e
+        pending[action.target] = e
+        return e
+    end
+    local e = pending[action.unit]
+    if not e then return nil end
+    pending[action.unit] = nil
+    e.second_act = action.act == "attack" and "strike" or action.act
+    e.killed = false
+    for _, d in ipairs(fell or {}) do
+        if d.faction == "red" then e.killed = true end
+    end
+    local target = action.targetId and before and before[action.targetId]
+    e.boss = target ~= nil and target.isBoss == true
+    return e
+end
+
+-- Whether the team pick fielded a unit that refreshes an ally (a pick unit's `refresher`, read
+-- off the game's class attributes by the roster): its charId, else false. nil pick (no prep
+-- screen): false.
+function M.dancerFielded(pick)
+    for _, p in ipairs(pick and pick.units or {}) do
+        if p.refresher and p.why ~= "benched" then return p.charId end
+    end
+    return false
+end
+
 -- The spoiling thefts (t.spoils, ADR 0379) whose item the army has not got back: a drop the game
 -- gave a player unit later (`drops`: { from = the dropper's charId, fromId = its unit id, item,
 -- turn }; only a player unit gets one, INSPECT.watchDrops) of the same item from the same thief
@@ -899,6 +936,7 @@ function M.run(api)
                   bench = api.bench,
                   claims_played = played, claims_unplayed = unplayed, deaths = {}, kills = {},
                   deployed = {}, bot_faults = {}, watch_faults = {}, thefts = {}, drops = {},
+                  dances = {}, dancer_fielded = M.dancerFielded(api.info.team),
                   -- unsplit: the counter kills the judged phases left unsplit (sight's
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
                   -- (the planner's, ADR 0415); unjoined: per decision, the most Talked
@@ -1664,6 +1702,7 @@ function M.run(api)
         -- the plan that last moved each blue unit this turn (unit slot -> plan): kept beside an
         -- enemy-phase death's grade (record's `mover_predicted`)
         local movers = {}
+        local pendingDance = {}   -- [refreshed charId] = its entry in rec.dances (M.noteDance)
         -- each red unit's tile at every phase start, for a bait loop; the turn of the last
         -- seize skip recorded (one a turn)
         local tiles, baited, skipTurn = {}, {}, nil
@@ -2264,6 +2303,9 @@ function M.run(api)
                 end
                 actNow = action   -- what stamp() reads on this board, in record() or changes()
                 record(fell, "player", playing, action, nil, after)
+                if not trapped then
+                    M.noteDance(rec.dances, pendingDance, turn, action, fell, byId(board))
+                end
                 trace({ t = "act", phase = "player", unit = action.unit, id = action.unitId,
                         from = from and { x = from.x, y = from.y },
                         to = trapped and actor and { x = actor.x, y = actor.y } or action.move,

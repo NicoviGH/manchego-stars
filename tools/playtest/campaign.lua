@@ -275,6 +275,7 @@ local function between(api, style, followed, need, carried)
                 end
             end
             local p = { charId = u.charId, group = u.group, forced = u.forced or nil,
+                        refresher = u.refresher or nil,
                         carried = carried[u.charId] or nil, answers = answers,
                         why = r and r.why or "benched", covers = r and r.demands }
             team.pick.units[#team.pick.units + 1] = p

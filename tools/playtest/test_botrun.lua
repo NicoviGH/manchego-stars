@@ -3751,5 +3751,37 @@ do
           "unrecovered: the thief's own drop gives the item back")
 end
 
+-- The Dance record (army-growth): a Dance is kept with the refreshed unit's next act, so the
+-- BOTRUN record shows who danced for whom and what the second act did.
+do
+    local dances, pending = {}, {}
+    local d = Botrun.noteDance(dances, pending, 4, { act = "dance", unit = 0x15, target = 0x01 },
+                               {}, {})
+    check(#dances, 1, "dance record: the Dance is written")
+    check(d.dancer .. ">" .. d.refreshed .. "@" .. d.turn, "21>1@4", "dance record: who, for whom, when")
+    check(d.second_act, nil, "dance record: no second act yet")
+    -- another unit's act is no second act of the refreshed one
+    check(Botrun.noteDance(dances, pending, 4, { act = "wait", unit = 0x02 }, {}, {}), nil,
+          "dance record: another unit's act is not recorded")
+    local boss = { id = 0x81, isBoss = true }
+    local e = Botrun.noteDance(dances, pending, 4,
+        { act = "attack", unit = 0x01, targetId = 0x81 }, { { faction = "red", id = 0x81 } },
+        { [0x81] = boss })
+    check(e == d and e.second_act .. tostring(e.killed) .. tostring(e.boss), "striketruetrue",
+          "dance record: the refreshed strike that killed the boss")
+    check(Botrun.noteDance(dances, pending, 4, { act = "wait", unit = 0x01 }, {}, {}), nil,
+          "dance record: only the first act after the Dance is its second")
+    -- a refreshed unit that waits
+    Botrun.noteDance(dances, pending, 5, { act = "dance", unit = 0x15, target = 0x02 }, {}, {})
+    e = Botrun.noteDance(dances, pending, 5, { act = "wait", unit = 0x02 }, {}, {})
+    check(e.second_act .. tostring(e.killed) .. tostring(e.boss), "waitfalsefalse",
+          "dance record: a refreshed wait")
+    check(Botrun.dancerFielded({ units = { { charId = 0x15, refresher = true, why = "dance" } } }),
+          0x15, "dancer fielded: the pick fielded one")
+    check(Botrun.dancerFielded({ units = { { charId = 0x15, refresher = true, why = "benched" } } }),
+          false, "dancer fielded: benched is not fielded")
+    check(Botrun.dancerFielded(nil), false, "dancer fielded: no pick, none")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

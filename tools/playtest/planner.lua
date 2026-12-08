@@ -565,6 +565,11 @@ local function score(act, st, W, style, reads)
         -- judged phase, as a kill is; its goal is taken (the goals' term)
         fx.gone = act.targetId
         fx.took = takes(act)
+    elseif act.act == "dance" then
+        -- the ally is refreshed (bmmind.c ActionDance clears its US_UNSELECTABLE and HAS_MOVED):
+        -- it may act again, which its second act's own score pays. The Dance is worth nothing
+        -- on its own, and the game offers it only on an ally that has acted (extend)
+        fx.refresh = act.targetId
     elseif act.act == "rescue" then
         -- the target is carried (bmunit.c UnitRescue): off the map, never the AI's target, and
         -- dropped alive if its carrier dies (DropRescueOnDeath). What that saves it is the
@@ -675,6 +680,8 @@ local function key(act)
     if act.canto then k = k .. "~" .. act.canto.x .. "," .. act.canto.y end
     -- the same strike with another of the unit's weapons (#642): its slot
     if act.slotKey then k = k .. "#" .. tostring(act.slot) end
+    -- a refreshed unit's second act (a Dance): told apart from the first it made the same way
+    if act.again then k = k .. "^" end
     return k
 end
 
@@ -703,6 +710,8 @@ local function unkey(k)
     if not id then error("planner.lua: not an act key: " .. k) end
     local a = { unitId = tonumber(id), act = act, move = { x = tonumber(x), y = tonumber(y) } }
     -- a strike with another of the unit's weapons (#642): key's last suffix, so read first
+    local again = tgt:match("^(.-)%^$")
+    if again then tgt, a.again = again, true end
     local rest, slot = tgt:match("^(.-)#(%d+)$")
     if rest then tgt, a.slot, a.slotKey = rest, tonumber(slot), true end
     local dx, dy
@@ -1138,7 +1147,8 @@ function M.plan(Bot, board, sight, style, opts)
                     fought = {}, healed = {}, healOf = healOf,
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
-                    gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {} }
+                    gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
+                    refreshed = {} }
     -- who carries whom as the plan leaves it: [carried id] = { by = carrier id } while carried,
     -- { x, y } once dropped (score's fx.carry, fx.drop); the board's carries to start
     for _, u in ipairs(board.units) do
@@ -1845,11 +1855,33 @@ function M.plan(Bot, board, sight, style, opts)
         return nil
     end
 
+    -- Dance (Nicolas, 2026-12-08, army-growth): a unit whose class refreshes (ctx.dancers, the
+    -- game's CA_DANCE | CA_PLAY) may, as its act, refresh an adjacent ally that has acted, which
+    -- then acts again from where it stands. Where `id` stands as plan `st` leaves it: the end
+    -- tile of its last act, else its board tile when it has acted already, else nil (it can
+    -- still act: nothing to refresh)
+    local AGAIN = 0x400   -- a second act's place in st.used, apart from the unit's first
+    local function finalTile(st, id)
+        local at
+        for _, x in ipairs(st.acts) do
+            if x.unitId == id then at = endTile(x) end
+        end
+        local u = byId[id]
+        return at or (u and u.acted and { x = u.x, y = u.y }) or nil
+    end
+    local function dancesOn(st, a)
+        local at = not st.refreshed[a.targetId] and finalTile(st, a.targetId)
+        return at and Board.distance(a.move.x, a.move.y, at.x, at.y) == 1 or false
+    end
     -- `exact`: the act alone, never the ally's step aside: a replay of acts a plan already
     -- holds (complete, rebuild, the mends, the kept rest, the fog reorder) puts back the moves it
     -- had, and an aside there would silently swap an ally's own act for another
     local extend
     extend = function(st, a, uid, exact)
+        -- a refreshed unit's second act holds its own place in `used` (the unit's first holds its
+        -- own); `who` is the unit whose HP, wear and counter it is
+        local who = uid
+        if a.again then uid = uid + AGAIN end
         if a.vacate and not st.used[a.vacate] and not exact and not st.used[uid] then
             st = stepAside(st, a, extend) or st
         end
@@ -1860,6 +1892,10 @@ function M.plan(Bot, board, sight, style, opts)
         if st.used[uid] or st.tiles[tile] or st.tiles[a.move.x .. "," .. a.move.y]
                 or (a.targetId and st.gone[a.targetId])
                 or (a.needs and not holds(st, a.needs))
+                -- a Dance on an ally that has acted and stands beside the dancer; the second act
+                -- of a unit no Dance has refreshed is no act
+                or (a.act == "dance" and not dancesOn(st, a))
+                or (a.again and not st.refreshed[who])
                 or (a.act == "staff" and moved(st, a.targetId))
                 -- an ally's tile, until the plan has moved that ally off it
                 or (a.vacate and not st.used[a.vacate])
@@ -1878,7 +1914,8 @@ function M.plan(Bot, board, sight, style, opts)
                     enemyHp = copy(st.enemyHp), hp = copy(st.hp), took = copy(st.took),
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
                     fought = copy(st.fought), healed = copy(st.healed), walls = copy(st.walls),
-                    opened = copy(st.opened), objective = objective, winBoss = winBoss,
+                    opened = copy(st.opened), refreshed = copy(st.refreshed),
+                    objective = objective, winBoss = winBoss,
                     recruits = st.recruits, loose = st.loose, loots = st.loots,
                     gameOver = st.gameOver,
                     kill = copy(st.kill), carry = copy(st.carry), wear = copy(st.wear),
@@ -1889,7 +1926,14 @@ function M.plan(Bot, board, sight, style, opts)
         n.expect[#n.acts] = { hp = fx.hp, gone = fx.gone,
                               targetHp = fx.enemyHp and fx.enemyHp.hp, heals = fx.heals }
         n.used[uid], n.tiles[tile] = true, true
-        n.hp[uid] = fx.hp
+        n.hp[who] = fx.hp
+        -- the refreshed ally leaves the tile its act ended on to act again from it: free for its
+        -- second act, which holds the tile it ends on
+        if fx.refresh then
+            n.refreshed[fx.refresh] = true
+            local at0 = finalTile(st, fx.refresh)
+            if at0 then n.tiles[at0.x .. "," .. at0.y] = nil end
+        end
         if fx.gone then n.gone[fx.gone] = true end
         if fx.enemyHp then n.enemyHp[fx.enemyHp.id] = fx.enemyHp.hp end
         if fx.kill then
@@ -1905,7 +1949,7 @@ function M.plan(Bot, board, sight, style, opts)
         -- the counter it drew, as one record: its blows (a chain), the chance it kills, and
         -- the exchange's pairs when the game gave them
         if fx.counter then
-            n.fought[uid] = { back = fx.counter, die = fx.die, exchange = fx.exchange }
+            n.fought[who] = { back = fx.counter, die = fx.die, exchange = fx.exchange }
         end
         if fx.took then n.took[fx.took] = true end
         if fx.tookBack then n.took[fx.tookBack] = true end
@@ -1915,7 +1959,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         if fx.win then n.win = math.max(n.win, fx.win) end
         if fx.wall then n.walls[fx.wall.at] = fx.wall.hp end
-        if fx.wear then n.wear[uid] = fx.wear end
+        if fx.wear then n.wear[who] = fx.wear end
         if fx.redWear and fx.redWear.uses > 0 then
             local slots = copy(n.redWear[fx.redWear.id] or {})
             slots[fx.redWear.slot] = (slots[fx.redWear.slot] or 0) + fx.redWear.uses
@@ -1932,10 +1976,80 @@ function M.plan(Bot, board, sight, style, opts)
         -- every moved unit's exposure, again: a later kill or heal in the plan changes an
         -- earlier unit's
         n.score = n.base + goalTerm(n)
+        -- a refreshed unit ends where its second act leaves it: the tile its first act ended on
+        -- holds no risk of its own
+        local again = {}
         for _, x in ipairs(n.acts) do
-            n.score = n.score - risk(x, n.hp[x.unitId] or x.unitHp, n.gone)
+            if x.again then again[x.unitId] = true end
+        end
+        for _, x in ipairs(n.acts) do
+            if x.again or not again[x.unitId] then
+                n.score = n.score - risk(x, n.hp[x.unitId] or x.unitHp, n.gone)
+            end
         end
         return n
+    end
+
+    -- The second acts of unit `x` refreshed where it stands on `tile`: the acts Bot.candidates
+    -- lists for it on a board with it there, unacted (a re-listing, as menusFor's), cut as every
+    -- menu is. Its trade and supply are left out: they read the board's bags and convoy, which
+    -- the plan's earlier acts have changed. One read per unit and tile, this decision.
+    local secondMemo = {}
+    local function secondActs(x, tile)
+        local k = x.id .. "@" .. tile.x .. "," .. tile.y
+        if secondMemo[k] then return secondMemo[k] end
+        local out = {}
+        secondMemo[k] = out
+        local b = {}
+        for kk, v in pairs(board) do b[kk] = v end
+        b.units = {}
+        for _, u in ipairs(board.units) do
+            if u.id == x.id then
+                u = copy(u)
+                u.x, u.y, u.acted = tile.x, tile.y, false
+            end
+            b.units[#b.units + 1] = u
+        end
+        local o = copy(opts or {})
+        o.only, o.tiles, o.talks = { [x.id] = true }, nil, ctx.talks
+        for _, m in ipairs(menusOf(Bot.candidates(b, sight, style, o), {})) do
+            for _, a in ipairs(m.acts) do
+                if a.act ~= "trade" and a.act ~= "supply" and a.act ~= "dance" then
+                    a.again, a.map = true, "dance:" .. k
+                    for _, sp in ipairs(a.spares or {}) do sp.again, sp.map = true, a.map end
+                    out[#out + 1] = a
+                end
+            end
+        end
+        return out
+    end
+    -- The Dances of dancer `dm` on plan `st`: each ally that has acted (in the plan, or on the
+    -- board) and each tile beside it the dancer may end on, joined to a second act of that ally.
+    -- The pair is one step of the beam: a Dance with no act after it buys nothing.
+    local danceMemo = {}
+    local function dancePairs(st, dm)
+        local out = {}
+        for _, x in ipairs(ctx.blues) do
+            local at = x.id ~= dm.id and x.onField and not x.dead and not x.carriedBy
+                and not st.refreshed[x.id] and finalTile(st, x.id)
+            if at then
+                local k = dm.id .. ">" .. x.id .. "@" .. at.x .. "," .. at.y
+                local dances = danceMemo[k]
+                if not dances then
+                    dances = Bot.danceActs(ctx, dm, x, at)
+                    for _, d in ipairs(dances) do annotate(d, dm) end
+                    danceMemo[k] = dances
+                end
+                for _, d in ipairs(dances) do
+                    local n1 = extend(st, d, dm.id)
+                    for _, b in ipairs(n1 and secondActs(x, at) or {}) do
+                        local n2 = extend(n1, b, x.id)
+                        if n2 then out[#out + 1] = n2 end
+                    end
+                end
+            end
+        end
+        return out
     end
 
     -- the beam: every depth, each plan extended by one more unit's act
@@ -1955,17 +2069,20 @@ function M.plan(Bot, board, sight, style, opts)
                 if not seenSig[sig] then seenSig[sig] = true; nxt[#nxt + 1] = st end
             end
             for _, m in ipairs(placed and {} or menusNow) do
-                for _, a in ipairs(m.acts) do
-                    local n = extend(st, a, m.unit.id)
-                    if n then
-                        -- in order: a heal after a blow is not the heal before it
-                        local sig = {}
-                        for _, x in ipairs(n.acts) do sig[#sig + 1] = key(x) end
-                        sig = table.concat(sig, "|")
-                        if not seenSig[sig] then
-                            seenSig[sig] = true
-                            nxt[#nxt + 1] = n
-                        end
+                local grown = {}
+                for _, a in ipairs(m.acts) do grown[#grown + 1] = extend(st, a, m.unit.id) or nil end
+                -- a dancer's act may be a Dance, joined to the refreshed ally's second act
+                if ctx.dancers and ctx.dancers[m.unit.id] and not st.used[m.unit.id] and not offer then
+                    for _, n in ipairs(dancePairs(st, m.unit)) do grown[#grown + 1] = n end
+                end
+                for _, n in ipairs(grown) do
+                    -- in order: a heal after a blow is not the heal before it
+                    local sig = {}
+                    for _, x in ipairs(n.acts) do sig[#sig + 1] = key(x) end
+                    sig = table.concat(sig, "|")
+                    if not seenSig[sig] then
+                        seenSig[sig] = true
+                        nxt[#nxt + 1] = n
                     end
                 end
             end

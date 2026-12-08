@@ -238,6 +238,12 @@ function M.team(t)
         take(u, { why = "covers", demands = covered })
         settle(u)
     end
+    -- the unit that refreshes an ally (the game's Dance or Play, `refresher` read off its class
+    -- attributes): the guides always field her (docs/research 0008, 0011, 0013-0017), and the
+    -- planner's Dance gives an acted ally a second act. Taken once the map's demands are met,
+    -- ahead of the fill, while a slot is left
+    local dancer = best(function(c) return c.refresher and 1 or 0 end)
+    if dancer then take(dancer, { why = "dance" }) end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end

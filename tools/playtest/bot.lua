@@ -174,10 +174,11 @@
 --   another kind before an enemy class, which the rest of the party still fights; then the
 --   first listed) gets, of those units, the one answering the most open demands (ties: a
 --   carried unit, then the earlier joiner = slot order). A demand nobody fitting answers is
---   passed over. Then fill: the highest strength on the biggest demand (largest need, first
+--   passed over. Then the unit that refreshes an ally (a roster entry's `refresher`, the
+--   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then fill: the highest strength on the biggest demand (largest need, first
 --   listed), same ties. Everything after the forced units obeys `maxima`: a full group benches
 --   the later joiner, even if a slot stays empty.
---   reason = { why = "forced"|"claim"|"covers"|"fill", demands = {ids} (covers),
+--   reason = { why = "forced"|"claim"|"covers"|"dance"|"fill", demands = {ids} (covers),
 --   carried = bool }. No transfer rule is decided yet, so `give` is always empty.
 -- Bot.shop(gold, stock, party, short) -> {{ unit = charId, item }...}, one entry per purchase in the
 --   order made, each naming the unit it is for (FE8's shop screen buys into the inventory of
@@ -4497,6 +4498,22 @@ local function proposeOne(ctx, u)
     return { unit = u, acts = withExposure(ctx, u, acts) }
 end
 
+-- The Dances unit `d` can make on ally `x` standing on `tile` (where its act left it, or where it
+-- stands having acted): one per tile `d` may end on beside it (the command lists only the
+-- adjacent allies, bmtarget.c MakeTargetListForRefresh), each with its exposure. Whether `x` has
+-- acted, and that it is not refreshed twice, is the planner's (its plan holds the acts).
+function M.danceActs(ctx, d, x, tile)
+    local out = {}
+    for _, t in ipairs(endTiles(ctx, d)) do
+        if manhattan(t.x, t.y, tile.x, tile.y) == 1 then
+            local a = action(d, t, "dance", x)
+            a.why = "dance"
+            out[#out + 1] = a
+        end
+    end
+    return withExposure(ctx, d, out)
+end
+
 -- `c` (a unit's proposal, propose's) with the step aside offered to `c.unit`: of the tiles
 -- it may wait on that no unit stands on, less its own, the safest, the most ground toward its
 -- march goal on a tie, then board order (bySafety). `c` itself when an act of its already
@@ -4684,6 +4701,12 @@ end
 function M.candidates(board, sight, style, opts)
     local ctx = context(board, sight)
     ctx.style, ctx.turn = style, board.turn
+    -- the units whose class or character refreshes an ally (the game's CA_DANCE | CA_PLAY): the
+    -- planner offers each a Dance on an ally that has acted (M.danceActs)
+    ctx.dancers = {}
+    for _, u in ipairs(sight.refresher and ctx.actors or {}) do
+        if sight.refresher(u) then ctx.dancers[u.id] = true end
+    end
     ctx.board = board   -- exploring's Talk jobs read the recruits' goals off it (Goals.recruits)
     -- the board's Talk memo (#671): a re-list's read asks the same pairs again (recruitsOf, 224
     -- CheckForCharacterEvents per change key), and a pair's answer is keyed by its two units (ids

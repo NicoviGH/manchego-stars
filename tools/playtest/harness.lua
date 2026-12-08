@@ -693,6 +693,7 @@ local function observeTarget(observation)
     elseif routines == SYM.gSelectInfo_Rescue then kind = "rescue"
     elseif routines == SYM.gSelectInfo_Drop then kind = "drop"
     elseif routines == SYM.gSelectInfo_Heal then kind = "heal"
+    elseif routines == SYM.gSelectInfo_Dance then kind = "dance"
     elseif routines == SYM.gSelectInfo_Trade then kind = "trade"
     else kind = string.format("0x%08X", routines) end
     observation.target = {
@@ -4283,6 +4284,17 @@ INSPECT.botApi = function(game)
             if not selectSemantic(cmd, "the " .. a.act .. " command starts the tile's event",
                 function(after) return after.menu == nil end, 120) then return false end
             return INSPECT.awaitActed(u.addr, function() return won() or lost() end, a.canto)
+        elseif a.act == "dance" then
+            -- Dance (or Play) opens the refresh selector over the adjacent allies that have
+            -- acted (bmtarget.c MakeTargetListForRefresh); a Dance Ring in the bag would open
+            -- the item list first, which is not driven
+            if not selectSemantic("dance", "Dance opens the refresh selector", function(after)
+                return controllerState(after) == "target_selection"
+                    and after.target and after.target.kind == "dance"
+            end, 300) then return false end
+            return INSPECT.stepThen(a.targetId, nil, function()
+                return INSPECT.commitTarget(u.addr, function() return won() or lost() end, "dance")
+            end)
         elseif a.act == "staff" then
             return INSPECT.chooseStaff(u.addr, a.slot, a.targetId, function() return won() or lost() end)
         elseif a.act == "item" then
@@ -4752,8 +4764,14 @@ INSPECT.campaignApi = function(game)
         return INSPECT.gameCalls(function(call)
             local out = {}
             for _, u in ipairs(us) do
+                -- whether the class or character refreshes an ally (CA_DANCE | CA_PLAY, the
+                -- game's attributes: UNIT_CATTRIBUTES), for the team pick
+                local character, class = ru32(u.addr), ru32(u.addr + 4)
+                local attrs = (character ~= 0 and ru32(character + 0x28) or 0)
+                    | (class ~= 0 and ru32(class + 0x28) or 0)
                 local e = { id = u.id, charId = u.charId, classId = u.classId, level = u.level,
                             canUse = {}, items = {},
+                            refresher = (attrs & INSPECT.Sight.CA_REFRESHER) ~= 0,
                             forced = call(SYM.IsCharacterForceDeployed, { u.charId }) ~= 0 }
                 -- the stock's items at their new uses, as the shop would hand them: the game's
                 -- own can-use for a weapon or a staff

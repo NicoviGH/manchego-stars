@@ -666,10 +666,10 @@ class TestUnitStateBits(unittest.TestCase):
 class TestStepTargetSaysWhy(unittest.TestCase):
     def test_every_act_that_steps_a_target_hands_the_reason_up(self):
         # The wording is unit-tested in test_controller.lua (Controller.targetNotOffered); only
-        # the emulator runs stepTarget, so this is the wiring: the five callers (talk, attack,
-        # staff, rescue/drop, trade) go through stepThen, none calls stepTarget bare (#654).
+        # the emulator runs stepTarget, so this is the wiring: the six callers (talk, attack,
+        # staff, dance, rescue/drop, trade) go through stepThen, none calls stepTarget bare (#654).
         text = open(os.path.join(REPO, 'tools', 'playtest', 'harness.lua')).read()
-        self.assertEqual(text.count('INSPECT.stepThen('), 5)
+        self.assertEqual(text.count('INSPECT.stepThen('), 6)
         self.assertEqual(text.count('INSPECT.stepTarget('), 1, 'only stepThen calls it')
 
 
