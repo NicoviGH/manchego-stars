@@ -120,6 +120,15 @@ do
     check(p.promoted, true, "the class's CA_PROMOTED: promoted")
     check(p.expLevel, 22, "a promoted unit's exp level is its level + 20 (GetUnitExpLevel)")
     check(p.exp, Board.EXP_NONE, "a capped unit reads 0xFF")
+    -- growths: the character's HP, Pow, Skl, Spd, Def (+1C..+20) summed; Res and Lck left out
+    local ch = CHAR_BASE + 2 * 0x34
+    for k, v in ipairs({ 80, 40, 50, 60, 20, 99, 99 }) do m.w8(ch + 0x1C + k - 1, v) end
+    m.w8(SYM.gUnitArrayBlue + 0x28 + 0, 31)   -- a sword rank
+    m.w8(SYM.gUnitArrayBlue + 0x48 + 0x28 + 4, 1)   -- the second unit: a staff rank only
+    g, p = Board.growth(mem, SYM.gUnitArrayBlue), Board.growth(mem, SYM.gUnitArrayBlue + 0x48)
+    check(g.combatGrowth, 250, "growth: the combat growths summed")
+    check(g.fights and not g.heals, true, "a sword rank fights")
+    check(p.heals and not p.fights, true, "a staff rank alone heals and does not fight")
 end
 
 -- Board.itemRange: a staff has no attack reach; a bow reads 2-2; a sword 1-1. Which item a unit

@@ -287,16 +287,35 @@ end
 Board.CA_PROMOTED = 1 << 8
 Board.EXP_NONE = 0xFF   -- struct Unit +09 exp at a level cap: the unit gains no more (UNIT_EXP_DISABLED)
 
--- How far the unit at `addr` has grown: { exp (+09, 0xFF when it gains no more), promoted
--- (CA_PROMOTED on its character or class, UNIT_CATTRIBUTES), expLevel }. expLevel is the game's
--- own GetUnitExpLevel (bmbattle.c): the level, plus 20 for a promoted unit, the level the game
--- weighs experience by. The trainee rule (prep.lua M.trainees) and the records read it.
+-- struct CharacterData +1C growthHP, +1D Pow, +1E Skl, +1F Spd, +20 Def (bmunit.h); struct Unit
+-- +28 ranks[8], one per weapon type (sword, lance, axe, bow, staff, anima, light, dark)
+Board.CHAR_GROWTHS, Board.COMBAT_GROWTHS = 0x1C, 5
+Board.UNIT_RANKS, Board.RANK_TYPES, Board.STAFF_RANK = 0x28, 8, 4
+
+-- How far the unit at `addr` has grown and can grow: { exp (+09, 0xFF when it gains no more),
+-- promoted (CA_PROMOTED on its character or class, UNIT_CATTRIBUTES), expLevel, combatGrowth,
+-- fights, heals }. expLevel is the game's own GetUnitExpLevel (bmbattle.c): the level, plus 20
+-- for a promoted unit, the level the game weighs experience by. combatGrowth is the sum of its
+-- character's HP, Pow, Skl, Spd and Def growths: a player unit levels by its character's
+-- growths alone (bmbattle.c CheckBattleUnitLevelUp reads pCharacterData->growth*; a class's
+-- growths only autolevel). fights: a rank in some weapon type other than the staff; heals: a
+-- staff rank. The trainee rule (prep.lua M.trainees) and the records read it.
 function Board.growth(mem, addr)
     local level = mem.u8(addr + 0x08)
-    local attrs = mem.u32(mem.u32(addr) + 0x28) | mem.u32(mem.u32(addr + 0x04) + 0x28)
+    local ch = mem.u32(addr)
+    local attrs = mem.u32(ch + 0x28) | mem.u32(mem.u32(addr + 0x04) + 0x28)
     local promoted = (attrs & Board.CA_PROMOTED) ~= 0
+    local combat = 0
+    for k = 0, Board.COMBAT_GROWTHS - 1 do combat = combat + mem.u8(ch + Board.CHAR_GROWTHS + k) end
+    local fights, heals = false, false
+    for k = 0, Board.RANK_TYPES - 1 do
+        if mem.u8(addr + Board.UNIT_RANKS + k) > 0 then
+            if k == Board.STAFF_RANK then heals = true else fights = true end
+        end
+    end
     return { level = level, exp = mem.u8(addr + 0x09), promoted = promoted,
-             expLevel = level + (promoted and 20 or 0) }
+             expLevel = level + (promoted and 20 or 0), combatGrowth = combat,
+             fights = fights, heals = heals }
 end
 
 -- The bag of the unit at `addr`: { { id, uses }... }, empty slots left out.

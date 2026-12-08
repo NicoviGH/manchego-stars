@@ -5885,6 +5885,27 @@ do
     end
 end
 
+-- test_a_skirmish_feeds_the_trainee_ahead_of_value (army growth): A's kill teaches A 40, C's
+-- teaches the trainee C 15. In a chapter the credit stays in value (A's 12 against C's 4.5 + 4.5):
+-- A kills. In a skirmish the trainee's experience is progress, ranked before value: C kills.
+do
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b1, s1 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, story = Planner.plan(B, b1, s1, st)
+    check(attacker(story), 1, "skirmish credit: in a chapter, value decides (A)")
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, rec, cost = Planner.plan(B, b2, s2, sk)
+    check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
+    check(cost and cost.steered, true, "skirmish credit: and it says so")
+    local W = Planner.WEIGHTS.careful
+    check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
+          "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
+    check(Planner.skirmishProgress(W, st, W.exp * 100), 0, "skirmish credit: none in a chapter")
+end
+
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;
 -- A's and C's blows take 5 each, for sure, so neither kills alone. A learns 40 from the kill, C
 -- 10: C chips first and A finishes, the kill read at the HP C's blow leaves E. (Without the
@@ -13880,6 +13901,29 @@ do
     check(#B.trainees(many, all).ids, 5, "at most five trainees")
     check(B.TRAINEES_MAX, 5, "the cap is the guides' upper bound")
     check(B.trainees({}, {}).target, nil, "no team: no curve")
+    -- the most combat growth trains first, not the furthest behind
+    local function g(charId, level, growth, o)
+        local x = u(charId, level, o)
+        x.combatGrowth, x.fights, x.heals = growth, not (o and o.healer), (o and o.healer) or false
+        return x
+    end
+    local team2 = {}
+    for i = 1, 9 do team2[i] = true end
+    local army = { g(1, 15, 200), g(2, 14, 200), g(3, 13, 200), g(4, 2, 120), g(5, 6, 260),
+                   g(6, 4, 230), g(7, 1, 150, { healer = true }), g(8, 3, 100) }
+    -- curve: 1,2,3,4,6,13,14,15 -> 4; below: 4 (L2), 7 (L1 healer), 8 (L3)... and 6? L4 is not below
+    local t2 = B.trainees(army, team2)
+    check(t2.target, 4, "growth: the curve")
+    check(table.concat(t2.ids, ","), "7,4,8", "growth: most combat growth first (no healer keeps up: one healer trains)")
+    army[#army + 1] = g(9, 20, 90, { healer = true })   -- a healer above the curve
+    -- (the curve is now 6: unit 6 at L4 is behind too)
+    check(table.concat(B.trainees(army, team2).ids, ","), "6,4,8",
+          "growth: a healer keeps up, so no healer trains")
+    local wide = { g(1, 20, 0), g(2, 20, 0), g(3, 20, 0), g(7, 20, 0), g(4, 2, 120), g(5, 3, 260),
+                   g(6, 1, 230) }
+    check(table.concat(B.trainees(wide, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true,
+                                          [6] = true, [7] = true }).ids, ","), "5,6,4",
+          "growth: the highest combat growth trains first, whatever its level")
 end
 
 -- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;

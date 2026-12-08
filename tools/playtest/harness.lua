@@ -4797,6 +4797,7 @@ INSPECT.campaignApi = function(game)
                             canUse = {}, items = {},
                             -- how far it has grown (prep.lua M.trainees)
                             exp = g.exp, promoted = g.promoted, expLevel = g.expLevel,
+                            combatGrowth = g.combatGrowth, fights = g.fights, heals = g.heals,
                             forced = call(SYM.IsCharacterForceDeployed, { u.charId }) ~= 0 }
                 -- the stock's items at their new uses, as the shop would hand them: the game's
                 -- own can-use for a weapon or a staff

@@ -243,6 +243,19 @@ M.WEIGHTS = {
 -- forfeits and the progress (ADMITTED): it never buys a goal, a turn or a risk over the cap.
 M.TRAINEE_EXP = 1
 
+-- A skirmish has no goal but the rout, which every plan nears alike, so its whole point is the
+-- trainees' experience: in a skirmish style (style.skirmish, campaign.lua's skirmish) the
+-- credit also counts as progress, SKIRMISH_TRAINEE_TURNS turns per level (100) the plan
+-- teaches its trainees, so a trainee's kill outranks a strong unit's of about equal progress
+-- (a 40-point kill is 1.2 turns). Progress ranks after the cap, the forfeits and the win, so it
+-- never buys a risk over the cap nor delays a rout the plan completes. In a story chapter it is
+-- 0: there the credit stays in `value`, after the progress. Pure.
+M.SKIRMISH_TRAINEE_TURNS = 3
+function M.skirmishProgress(W, style, trained)
+    if not (style and style.skirmish) or not trained or trained <= 0 then return 0 end
+    return M.SKIRMISH_TRAINEE_TURNS * trained / (W.exp * M.TRAINEE_EXP * 100)
+end
+
 -- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
 function M.traineeCredit(W, style, charId, exp)
@@ -394,6 +407,7 @@ function M.steered(best, pool)
         local r = {}
         for k, v in pairs(st.rank) do r[k] = v end
         r.value = r.value - (st.trained or 0)
+        r.progress = r.progress - (st.trainedProgress or 0)
         return r
     end
     local mine = bare(best)
@@ -3024,6 +3038,10 @@ function M.plan(Bot, board, sight, style, opts)
                                                        stolen = spoiled, reach = reached(st),
                                                        gone = M.GONE, released = released })
         local gain = progress(st)
+        -- a skirmish (style.skirmish): the trainees' experience counts as progress
+        -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
+        st.trainedProgress = M.skirmishProgress(W, style, st.trained)
+        gain = gain + st.trainedProgress
         local greenDie = 0
         for _, g in ipairs(greens) do
             -- a game-over green is admission's, not here. A recruit's death is a forfeit too, and

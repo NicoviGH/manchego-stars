@@ -255,17 +255,22 @@ end
 
 -- ── Who trains (the army's growth) ──────────────────────────────────────────────────────
 -- The guides' habit (docs/research 0010, 0006): concentrate experience on the 3 to 5 growing
--- units the army has committed to, let the strong ones (the lords, the promoted) soften
--- enemies, and catch a unit that fell behind up on the side (a skirmish). In plain words, a
--- unit trains when:
+-- units that will be in the late core team, let the strong ones (the lords, the promoted)
+-- soften enemies, and catch a unit that fell behind up on the side (a skirmish). In plain
+-- words, a unit may train when:
 --   1. it can still grow: not promoted, and the game still gives it experience (exp is not
 --      0xFF, the level cap);
 --   2. the army needs it: it is in the team (fielded this chapter, or carried from the last
 --      one), and the game does not force it (a lord is fielded every map and fights anyway);
 --   3. it is behind: its experience level (the game's GetUnitExpLevel: the level, plus 20 once
---      promoted) is below the army's level curve, the median experience level of the team.
--- The furthest behind train first, at most TRAINEES_MAX (the guides' upper bound). Nothing
--- here names a unit or a chapter: every fact is the game's.
+--      promoted) is below the army's level curve, the median experience level of the team;
+--   4. it fights: it has a rank in a weapon (the staff aside). A unit with only a staff trains
+--      by its heals, and one healer may train so only when no healer of the team is at or
+--      above the curve (the army needs one that keeps up).
+-- Of those, the ones that will grow most train: the highest combat growth (its character's HP,
+-- Pow, Skl, Spd and Def growths summed: what a level gives it, the game's own rates), then the
+-- furthest behind; at most TRAINEES_MAX (the guides' upper bound). Nothing here names a unit or
+-- a chapter: every fact is the game's.
 M.TRAINEES_MAX = 5
 
 -- The team's level curve: the lower median of its units' experience levels (nil: no team).
@@ -277,28 +282,41 @@ function M.levelCurve(team)
     return levels[(#levels + 1) // 2]
 end
 
--- units: roster entries ({ charId, level, exp, promoted, expLevel, forced }); team: a set of
--- the charIds the army fields or carried. -> { ids = { charId... } (furthest behind first),
--- target = the level curve (nil: no team) }. Pure.
+-- units: roster entries ({ charId, level, exp, promoted, expLevel, forced, combatGrowth, fights,
+-- heals }); team: a set of the charIds the army fields or carried. -> { ids = { charId... }
+-- (the most growth first), target = the level curve (nil: no team) }. Pure.
 function M.trainees(units, team)
     local inTeam = {}
     for _, u in ipairs(units) do
         if team[u.charId] then inTeam[#inTeam + 1] = u end
     end
     local target = M.levelCurve(inTeam)
-    local behind = {}
+    local function levelOf(u) return u.expLevel or u.level end
+    -- a healer that keeps up: one of the team at or above the curve
+    local healerUp = false
+    for _, u in ipairs(inTeam) do
+        if u.heals and target and levelOf(u) >= target then healerUp = true end
+    end
+    local fighters, healers = {}, {}
     for i, u in ipairs(inTeam) do
-        local level = u.expLevel or u.level
+        local level = levelOf(u)
         if not u.promoted and u.exp ~= 0xFF and not u.forced and target and level < target then
-            behind[#behind + 1] = { u = u, level = level, i = i }
+            local c = { u = u, level = level, growth = u.combatGrowth or 0, i = i }
+            if u.fights ~= false then fighters[#fighters + 1] = c
+            elseif u.heals and not healerUp then healers[#healers + 1] = c end
         end
     end
-    table.sort(behind, function(a, b)
+    local function better(a, b)
+        if a.growth ~= b.growth then return a.growth > b.growth end
         if a.level ~= b.level then return a.level < b.level end
         return a.i < b.i
-    end)
+    end
+    table.sort(fighters, better)
+    table.sort(healers, better)
+    if healers[1] then fighters[#fighters + 1] = healers[1] end
+    table.sort(fighters, better)
     local ids = {}
-    for k = 1, math.min(M.TRAINEES_MAX, #behind) do ids[k] = behind[k].u.charId end
+    for k = 1, math.min(M.TRAINEES_MAX, #fighters) do ids[k] = fighters[k].u.charId end
     return { ids = ids, target = target }
 end
 
