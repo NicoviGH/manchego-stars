@@ -382,18 +382,153 @@ local function roomiest(party, roomOf)
     return order
 end
 
+-- ── the upgrades the hoard buys (the army-growth shop; #693) ────────────────────────────────
+-- Every number is the game's own ItemData or its heal formula (the harness reads them: might,
+-- hit, crit; GetUnitItemHealAmount per buyer), never an item name.
+
+-- What a weapon is worth per swing from its own stats: might, times the chance to land it, times
+-- what its crit chance adds (a crit triples the damage: +2 might-equivalents per crit point).
+-- Weight, range and effectiveness are left out: an effective weapon counts only through these.
+local function weaponValue(x)
+    return (x.might or 0) * (x.hit or 0) / 100 * (1 + 2 * (x.crit or 0) / 100)
+end
+M.weaponValue = weaponValue
+
+-- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
+local function healOf(x, charId)
+    local h = x.heal
+    if type(h) == "table" then h = h[charId] end
+    return h or 0
+end
+
+-- What the next chapter's essentials will want again: this stop's own (what its essentials and
+-- keys cost, `spent`: the Vulneraries and weapons it had to replace) bought once more. Gold above
+-- it is the hoard. Read off the spend, not a count of units: a fielded unit that still holds its
+-- Vulnerary adds nothing (the first replay's "one per fielded unit" reserved 12180 of 10060).
+function M.reserve(spent)
+    return spent * 2
+end
+
+-- The items a unit holds or was just bought, as one list (held bags + this stop's purchases).
+local function holdings(u, stock, out)
+    local list = {}
+    for _, it in ipairs(u.items) do list[#list + 1] = it end
+    for _, p in ipairs(out) do
+        if p.unit == u.charId then
+            for _, s in ipairs(stock) do
+                if s.item == p.item then list[#list + 1] = s end
+            end
+        end
+    end
+    return list
+end
+
+-- After the essentials, while the gold stays above `reserve`: for each fielded unit (party
+-- order breaking ties) the purchases that make it better. In this order, each the best by the
+-- game's own numbers that the unit can use (canUse) and beats what it holds:
+--   1. a healing staff that heals more for it than the staff it holds (a healer's stronger staff),
+--   2. a weapon of a type it uses with more value (weaponValue) than its best of that type, the
+--      largest gain first,
+--   3. a healing item that is not a staff (a potion that heals more than the unit's own) for a unit that fights with a weapon and
+--      holds no healer's staff, when it heals more than any item of that kind it holds.
+-- A bag with no free slot buys nothing (the shop's own rule).
+local function planUpgrades(party, stock, reserve, gold, room, out)
+    local function candidates()
+        local list, budget = {}, gold - reserve
+        if budget <= 0 then return list end
+        for i, u in ipairs(party) do
+            if room[u.charId] > 0 then
+                local mine = holdings(u, stock, out)
+                local usable = function(s) return (u.canUse or {})[s.item] end
+                local afford = function(s) return (s.price[u.charId] or math.huge) <= budget end
+                local ownStaff, ownBlow, ownItem, fights, heals = 0, {}, 0, false, false
+                for _, it in ipairs(mine) do
+                    local h = healOf(it, u.charId)
+                    if it.staff and h > 0 and (it.usable ~= false) then
+                        ownStaff, heals = math.max(ownStaff, h), true
+                    elseif not it.staff and it.kind ~= "weapon" and h > 0 then
+                        ownItem = math.max(ownItem, h)
+                    elseif it.kind == "weapon" and not it.staff and it.usable ~= false then
+                        fights = true
+                        -- a weapon with no shop type (a Dragonstone, a Ballista) is held, not compared
+                        if it.type then
+                            ownBlow[it.type] = math.max(ownBlow[it.type] or 0, weaponValue(it))
+                        end
+                    end
+                end
+                local best = {}   -- the best candidate of each category for this unit
+                for _, s in ipairs(stock) do
+                    if s.kind == "weapon" and usable(s) and afford(s) then
+                        if s.staff then
+                            local gain = healOf(s, u.charId) - ownStaff
+                            if healOf(s, u.charId) > 0 and gain > 0 and
+                                (not best.staff or gain > best.staff.gain) then
+                                best.staff = { u = u, s = s, rank = 1, gain = gain, i = i, why = "heal" }
+                            end
+                        elseif s.type then
+                            local gain = weaponValue(s) - (ownBlow[s.type] or 0)
+                            local cur = best[s.type]
+                            if gain > 0 and (not cur or gain > cur.gain) and
+                                (ownBlow[s.type] == nil or gain >= 0.1 * ownBlow[s.type]) then
+                                best[s.type] = { u = u, s = s, rank = 2, gain = gain, i = i, why = "upgrade" }
+                            end
+                        end
+                    elseif s.kind ~= "weapon" and not s.vulnerary and fights and not heals and afford(s)
+                        and healOf(s, u.charId) > ownItem then
+                        local gain = healOf(s, u.charId) - ownItem
+                        if not best.item or gain > best.item.gain then
+                            best.item = { u = u, s = s, rank = 3, gain = gain, i = i, why = "heal" }
+                        end
+                    end
+                end
+                for _, c in pairs(best) do list[#list + 1] = c end
+            end
+        end
+        table.sort(list, function(a, b)
+            if a.rank ~= b.rank then return a.rank < b.rank end
+            if a.gain ~= b.gain then return a.gain > b.gain end
+            if a.i ~= b.i then return a.i < b.i end
+            return a.s.item < b.s.item
+        end)
+        return list
+    end
+    while true do
+        local c = candidates()[1]
+        if not c then return end
+        local price = c.s.price[c.u.charId]
+        gold = gold - price
+        room[c.u.charId] = room[c.u.charId] - 1
+        out[#out + 1] = { unit = c.u.charId, item = c.s.item, price = price, why = c.why }
+    end
+end
+
+-- M.upgrade(gold, spent, stock, party) -> plan, { reserve }: what the hoard buys once the
+-- essentials are bought. `party` is the fielded units re-read after them (their bags hold what
+-- the shop and the convoy gave), `gold` the purse read back, `spent` what the essentials took
+-- from it (the purse's own change, not the list prices). The plan is purchases in the shape
+-- M.shop's are, each with its listed price and why ("upgrade" or "heal").
+function M.upgrade(gold, spent, stock, party)
+    local room, out = {}, {}
+    for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #u.items end
+    local reserve = M.reserve(spent)
+    planUpgrades(party, stock, reserve, gold, room, out)
+    return out, { reserve = reserve }
+end
+
 -- The shop's spend order, the one owner (Bot.arms asks it too, so the two cannot drift): bag
 -- room is FE8's five slots (Board.ITEM_COUNT), spent by every purchase in order; a unit with no
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
 -- second value; nil: no keys bought) is bought last.
 function M.shop(gold, stock, party, short)
     local out, room = {}, {}
+    local why = "essential"
     for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #u.items end
     local function buy(u, s)
         if room[u.charId] <= 0 or s.price[u.charId] > gold then return end
         gold = gold - s.price[u.charId]
         room[u.charId] = room[u.charId] - 1
-        out[#out + 1] = { unit = u.charId, item = s.item, vulnerary = s.vulnerary }
+        out[#out + 1] = { unit = u.charId, item = s.item, vulnerary = s.vulnerary,
+                          price = s.price[u.charId], why = why }
     end
     -- Vulneraries first, then weapons, within one group of units.
     local function spend(group)
@@ -430,6 +565,7 @@ function M.shop(gold, stock, party, short)
         if n > 0 then kinds[#kinds + 1] = kind end
     end
     table.sort(kinds)
+    why = "key"
     for _, kind in ipairs(kinds) do
         local want = short[kind]
         while want > 0 do

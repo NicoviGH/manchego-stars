@@ -2257,6 +2257,70 @@ test_team_ungrouped_class_raises_and_absent_carried_is_ignored()
 -- A stock price every buyer pays (the game prices per buyer: GetItemPurchasePrice).
 local function anyone(n) return setmetatable({}, { __index = function() return n end }) end
 
+-- The hoard's upgrades (army-growth shop): after the essentials, gold above the reserve buys the
+-- better weapon, the stronger staff and an Elixir, by the items' own numbers. Each check fails
+-- on the shop with no upgrade pass (it buys nothing here: every unit already holds a Vulnerary
+-- and its types).
+local function test_shop_upgrades_from_the_hoard()
+    local function sword(id, might, hit, crit, price, uses)
+        return { item = id, price = anyone(price), type = "sword", kind = "weapon", maxUses = uses or 40,
+                 might = might, hit = hit, crit = crit }
+    end
+    local stock = {
+        { item = 0x6C, price = anyone(300), vulnerary = true, heal = anyone(10) },
+        sword(0x10, 5, 90, 0, 500),
+        sword(0x11, 8, 75, 0, 1500),    -- Steel: 6.0 per swing
+        sword(0x12, 9, 80, 30, 3000),   -- a Killer-like: 7.2 * 1.6 = 11.5 per swing, by its own stats
+        { item = 0x40, price = anyone(1000), kind = "weapon", staff = true, type = "staff", maxUses = 20,
+          heal = anyone(20) },          -- Mend
+        { item = 0x41, price = anyone(2000), kind = "weapon", staff = true, type = "staff", maxUses = 10,
+          heal = anyone(60) },          -- Recover
+        { item = 0x5A, price = anyone(1500), heal = anyone(80) },   -- Elixir
+    }
+    local iron = { kind = "weapon", id = 0x10, type = "sword", usable = true, uses = 40,
+                   might = 5, hit = 90, crit = 0 }
+    local vul = { kind = "heal", id = 0x6C, vulnerary = true, uses = 3, heal = 10 }
+    local heal = { kind = "weapon", staff = true, id = 0x3F, type = "staff", usable = true, uses = 20,
+                   heal = 10 }
+    local use = {}
+    for _, s in ipairs(stock) do use[s.item] = s.type == "sword" or nil end
+    local fighter = unitOf(1, 0x01, 1, { canUse = use, items = { iron } })   -- no Vulnerary
+    local healer = unitOf(2, 0x02, 1, { canUse = { [0x40] = true, [0x41] = true },
+                                         items = { heal, vul } })
+    local function names(r)
+        local t = {}
+        for _, e in ipairs(r) do t[#t + 1] = e.unit .. ":" .. e.item .. ":" .. e.why end
+        return csv(t)
+    end
+    -- the essentials come first (M.shop: a Vulnerary for the fighter), the hoard after, from the
+    -- bags read back and the purse after them; the reserve is twice what the essentials took
+    local ess = B.shop(10000, stock, { fighter, healer })
+    check(#ess, 1, "the essentials: the fighter's missing Vulnerary")
+    check(ess[1].why .. ":" .. ess[1].price, "essential:300", "each purchase says its why and price")
+    local plan, info = B.upgrade(9700, 300, stock, { fighter, healer })
+    check(info.reserve, 600, "the reserve is twice what the essentials cost")
+    check(names(plan), "2:65:heal,1:18:upgrade,1:90:heal",
+        "a healer's Recover first, the fighter's best weapon by its own stats, then an Elixir")
+    local spent = 0
+    for _, e in ipairs(plan) do spent = spent + e.price end
+    check(9700 - spent >= info.reserve, true, "the hoard never goes under the reserve")
+    check(names(B.upgrade(1000, 300, stock, { fighter, healer })), "",
+        "100 above the reserve: nothing on offer fits")
+    check(names(B.upgrade(2000, 300, stock, { fighter })), "",
+        "1400 above the reserve: the Steel (1500) is too dear")
+    check(names(B.upgrade(2400, 300, stock, { fighter })), "1:17:upgrade",
+        "1800 above: the Steel (1500) fits, the Killer-like (3000) does not")
+    local full = unitOf(3, 0x03, 1, { canUse = use,
+        items = { iron, iron, iron, iron, iron } })
+    check(names(B.upgrade(9700, 300, stock, { full })), "", "a full bag buys nothing")
+    -- a held weapon with no shop type (a Dragonstone: the harness reads no type name for it) is
+    -- carried, not compared; it raised "table index is nil" in the first Ch20 replay
+    local stone = { kind = "weapon", id = 0xB0, usable = true, uses = 20, might = 10, hit = 80, crit = 0 }
+    local drake = unitOf(4, 0x04, 1, { canUse = use, items = { stone } })
+    check(names(B.upgrade(2400, 300, stock, { drake })), "4:17:upgrade", "a typeless weapon is skipped")
+end
+test_shop_upgrades_from_the_hoard()
+
 local function test_shop_stops_at_gold()
     local stock = {
         { item = 0x6C, price = anyone(300), vulnerary = true },

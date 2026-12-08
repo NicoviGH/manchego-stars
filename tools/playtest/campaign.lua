@@ -347,11 +347,36 @@ local function between(api, style, followed, need, carried)
         fielded = fieldedNow(false)   -- the shop weighs the bags only
     end
     team.buys, team.short = {}, short
-    for _, p in ipairs(Bot.shop(api.gold(), api.stock(), fielded, short)) do
-        local ok, why = api.buy(p)
-        if not ok then return nil, "buy: " .. tostring(why), team end
-        team.buys[#team.buys + 1] = p
+    -- The shop's record (what reaches the chapter line, prep[n].shop): the gold before and after,
+    -- the reserve the upgrades stopped at, each purchase with its price and why, and the sales
+    -- (none: nothing is sold). Gold is the purse read back, never the plan's arithmetic. The
+    -- essentials and keys first; then the hoard (Bot.upgrade) from the bags re-read after them.
+    local gold0 = api.gold()
+    team.shop = { gold_before = gold0, bought = {}, sold = {} }
+    local function purchase(plan)
+        for _, p in ipairs(plan) do
+            local ok, why = api.buy(p)
+            if not ok then
+                team.shop.gold_after = api.gold()
+                return nil, "buy: " .. tostring(why)
+            end
+            team.buys[#team.buys + 1] = p
+            team.shop.bought[#team.shop.bought + 1] = { item = p.item, price = p.price,
+                                                        for_charId = p.unit, why = p.why }
+        end
+        return true
     end
+    local ok, why = purchase(Bot.shop(gold0, api.stock(), fielded, short))
+    if not ok then return nil, why, team end
+    local after = fieldedNow(false)
+    local now = api.gold()
+    local plan, info = Bot.upgrade(now, gold0 - now, api.stock(), after)
+    team.shop.reserve = info.reserve
+    ok, why = purchase(plan)
+    if not ok then return nil, why, team end
+    team.shop.gold_after = api.gold()
+    api.log(string.format("campaign: shop gold %d -> %d, reserve %d, %d bought",
+        gold0, team.shop.gold_after, info.reserve, #team.shop.bought))
     -- Re-read after the shop: a seal bought changes what each unit holds. Without a convoy only
     -- what a unit carries can be used.
     fielded, convoy = fieldedNow(true)
@@ -513,7 +538,7 @@ function M.run(api)
                 if prepped then
                     entry.prep = entry.prep or {}
                     entry.prep[#entry.prep + 1] = { attempt = entry.attempts,
-                                                    supply = prepped.supply, buys = prepped.buys,
+                                                    supply = prepped.supply, buys = prepped.buys, shop = prepped.shop,
                                                     short = prepped.short }
                 end
                 if not team then

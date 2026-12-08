@@ -97,6 +97,7 @@ local function fakeGame(o)
         stock = function() return o.stock or {} end,
         buy = function(p)
             g.bought[#g.bought + 1] = p
+            o.gold = (o.gold or 0) - (p.price or 0)   -- the purse pays, as the game does
             g.calls[#g.calls + 1] = "buy"
             return true
         end,
@@ -496,6 +497,14 @@ local function test_between_deploys_shops_promotes()
     local buys = ls[1].prep[1].buys
     check(#buys, 2, "the chapter's record lists what the shop bought")
     check(buys[1].unit .. ":" .. buys[1].item, "1:108", "each buy names its unit and item")
+    local rec = ls[1].prep[1].shop
+    check(rec.gold_before, 10000, "the shop record keeps the gold before")
+    check(#rec.bought, 2, "the shop record lists each purchase")
+    check(rec.bought[1].item .. ":" .. rec.bought[1].for_charId .. ":" .. rec.bought[1].price
+        .. ":" .. rec.bought[1].why, "108:1:300:essential", "with its buyer, price and why")
+    check(rec.reserve, 1200, "and the reserve: twice the 600 the essentials took")
+    check(#rec.sold, 0, "nothing is sold")
+    check(rec.gold_after, 9400, "and the purse read back after")
     check(ls[1].team.reasons[2].why, "covers", "the record says why each unit was fielded")
     check(ls[1].demands[1].id, "sustain", "and what the map asked")
     -- the whole pick goes to the attempt's record (fwd1 A): the benched too, and what each

@@ -459,6 +459,16 @@ class Workers(unittest.TestCase):
         self.assertTrue(mc.end_line(dict(rec, bot_commit='abc123def456')).endswith('[bot abc123def456]'))
         self.assertTrue(mc.end_line(rec).endswith('[bot unrecorded]'))
 
+    def test_the_shops_record_reaches_the_attempts_botrun_record(self):
+        # the chapter line's prep[].shop (gold before/after, reserve, each purchase with its
+        # price and why) goes on that attempt's BOTRUN record, so a lap reads the shopping
+        shop = {'gold_before': 9000, 'gold_after': 4000, 'reserve': 2000, 'sold': [],
+                'bought': [{'item': 17, 'price': 1500, 'for_charId': 1, 'why': 'upgrade'}]}
+        line = {'chapter': 9, 'attempts': 1, 'prep': [{'attempt': 1, 'buys': [], 'shop': shop}]}
+        recs = mc.records_of({}, 'BOTRUN {"outcome": "won", "chapter": 9, "attempt": 1}\n'
+                             'CAMPAIGN ' + json.dumps(line), '/tmp/w', '/nonexistent.log')
+        self.assertEqual(recs[0]['shop'], shop)
+
     def test_a_campaign_run_sh_cut_short_ends_crashed_in_its_words(self):
         # #665: run.sh's wall net cut 19 of 20 laps mid-chapter; campaign.lua never wrote its
         # end, so resume printed and counted nothing and the lap looked finished

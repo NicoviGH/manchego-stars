@@ -4394,7 +4394,8 @@ INSPECT.CAMPAIGN = {
 -- the items the engine tests by id or attribute while carried -- the Member Card (eventinfo.c),
 -- the Silver Card (bmshop.c), the Delphi and Hoplon Shields (IA_NEGATE_FLYING / _CRIT).
 INSPECT.BAG = {
-    ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
+    ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_MIGHT = 0x15, ITEM_HIT = 0x16,
+    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
     ITEM_USE_EFFECT = 0x1E,
     IA_STAFF = 4, BMST_TMP_ITEM = 0x2C,
     CHAR_NUMBER = 0x04,                         -- CharacterData +04 number (bmunit.h)
@@ -4497,6 +4498,8 @@ INSPECT.itemFacts = function(id)
         facts.type = C.WEAPON_TYPES[ru8(data + C.ITEM_TYPE)]
         facts.rank = ru8(data + K.ITEM_RANK)
         facts.maxUses = ru8(data + K.ITEM_MAX_USES)
+        facts.might, facts.hit, facts.crit = ru8(data + K.ITEM_MIGHT), ru8(data + K.ITEM_HIT),
+            ru8(data + K.ITEM_CRIT)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
         local eff = ru32(data + K.ITEM_EFFECTIVE)
         facts.effective = eff ~= 0 and eff or nil
@@ -4533,6 +4536,8 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     local data = SYM.gItemData + item.id * BOARD.ITEMDATA_STRIDE
     local value = item.id | (item.uses << 8)
     f.uses = item.uses
+    local healed = call(SYM.GetUnitItemHealAmount, { unitAddr, value })
+    f.heal = healed > 0 and healed or nil
     if f.kind == "weapon" then
         local check = f.staff and SYM.CanUnitUseStaff or SYM.CanUnitUseWeapon
         f.usable = call(check, { unitAddr, value }) ~= 0
@@ -4555,7 +4560,7 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
         f.kind = "key"
     elseif K.PASSIVE[item.id] then
         f.kind = "passive"
-    elseif call(SYM.GetUnitItemHealAmount, { unitAddr, value }) > 0 then
+    elseif f.heal then
         f.kind = "heal"
     elseif ru8(data + K.ITEM_USE_EFFECT) == 0 then
         f.kind = "money"
@@ -4654,7 +4659,8 @@ INSPECT.campaignApi = function(game)
                     seen[it] = true
                     local e = INSPECT.itemFacts(it)
                     list[#list + 1] = { item = it, type = e.type, kind = e.kind, vulnerary = e.vulnerary,
-                                        maxUses = e.maxUses, shop = shop }
+                                        maxUses = e.maxUses, shop = shop, staff = e.staff,
+                                        might = e.might, hit = e.hit, crit = e.crit }
                 end
             end
         end
@@ -4737,8 +4743,11 @@ INSPECT.campaignApi = function(game)
             local opens = lockReads(call)
             for _, s in ipairs(list) do
                 local item = call(SYM.MakeNewItem, { s.item })
-                s.price, s.opens = {}, {}
+                s.price, s.opens, s.heal = {}, {}, {}
                 for _, u in ipairs(buyers) do
+                    -- the HP it heals this buyer (a staff's depends on the buyer's Pow)
+                    local h = call(SYM.GetUnitItemHealAmount, { u.addr, item })
+                    s.heal[u.charId] = h > 0 and h or nil
                     s.price[u.charId] = call(SYM.GetItemPurchasePrice, { u.addr, item })
                     s.opens[u.charId] = opens(u.addr, { id = s.item, uses = item >> 8 })
                 end
