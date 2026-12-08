@@ -13796,6 +13796,38 @@ do
     check(r, nil, "join: a loose recruit is no front, no release")
 end
 
+-- ── who trains (prep.lua M.trainees) ─────────────────────────────────────────────────────
+do
+    local function u(charId, level, o)
+        o = o or {}
+        return { charId = charId, level = level, exp = o.exp or 0, promoted = o.promoted or false,
+                 expLevel = level + (o.promoted and 20 or 0), forced = o.forced or false }
+    end
+    -- a lord (forced) L10, a promoted unit L3 (exp level 23), five growing units, one benched
+    local units = { u(1, 10, { forced = true }), u(2, 3, { promoted = true }), u(3, 9), u(4, 2),
+                    u(5, 7), u(6, 1), u(7, 4), u(8, 1) }
+    local team = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
+    local t = B.trainees(units, team)
+    -- curve: levels 1,2,4,7,9,10,23 -> lower median 7
+    check(t.target, 7, "the level curve is the team's median experience level")
+    check(table.concat(t.ids, ","), "6,4,7", "the growing units below the curve, furthest behind first")
+    -- the benched L1 (8) is not needed; the lord and the promoted never train
+    local seen = {}
+    for _, id in ipairs(t.ids) do seen[id] = true end
+    check(seen[8] or seen[1] or seen[2] or false, false, "no benched, forced or promoted trainee")
+    -- a unit at its level cap (exp 0xFF) grows no more
+    local capped = { u(1, 20), u(2, 20), u(5, 20), u(3, 2, { exp = 0xFF }), u(4, 3) }
+    check(table.concat(B.trainees(capped, { [1] = true, [2] = true, [3] = true, [4] = true,
+                                            [5] = true }).ids, ","),
+          "4", "a capped unit (exp 0xFF) is no trainee")
+    -- at most TRAINEES_MAX (the guides' 3-5)
+    local many, all = {}, {}
+    for i = 1, 12 do many[i] = u(i, i); all[i] = true end
+    check(#B.trainees(many, all).ids, 5, "at most five trainees")
+    check(B.TRAINEES_MAX, 5, "the cap is the guides' upper bound")
+    check(B.trainees({}, {}).target, nil, "no team: no curve")
+end
+
 if fails > 0 then
     print(string.format("\n%d/%d FAILED", fails, tests)); os.exit(1)
 else

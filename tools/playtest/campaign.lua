@@ -357,6 +357,11 @@ local function between(api, style, followed, need, carried)
     fielded, convoy = fieldedNow(true)
     local ok, why = apply(Bot.uses(fielded, convoy or {}, style))
     if not ok then return nil, "use: " .. why, team end
+    -- who trains this attempt (Bot.trainees): the fielded units behind the team's level curve,
+    -- read after the seals (a promotion changes who is behind)
+    local inTeam = {}
+    for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
+    team.trainees = Bot.trainees(api.roster(), inTeam)
     return team
 end
 
@@ -522,6 +527,9 @@ function M.run(api)
                     return "crashed", string.format("chapter %d attempt %d: %s", ch,
                         entry.attempts, bwhy)
                 end
+                -- the trainees ride on the style: the planner credits their experience, and
+                -- the attempt's record keeps them (botrun's rec.trainees)
+                style.trainees = team.trainees
                 -- what the failed attempts before it showed (#765); attempt 1, and any attempt
                 -- alone, has none. Its own list: no reader edits a timeline
                 if #memory.attempts > 0 then

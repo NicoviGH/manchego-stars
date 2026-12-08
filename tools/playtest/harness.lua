@@ -4042,6 +4042,18 @@ do
 end
 
 -- Botrun's api over this harness. `info.game` is "ours" or "vanilla".
+-- Every unit in the blue array, { charId, onField, level, exp, promoted, expLevel } (Board.growth):
+-- botrun's and a skirmish's growth record read it before and after.
+INSPECT.blueGrowth = function()
+    local out = {}
+    for _, u in BOARD.each("blue") do
+        local g = BOARD.growth(u.addr)
+        g.charId, g.onField = u.charId, u.onField and not u.dead
+        out[#out + 1] = g
+    end
+    return out
+end
+
 INSPECT.botApi = function(game)
     -- the entries `list` gained since the last look at it
     local function unread(list)
@@ -4064,6 +4076,8 @@ INSPECT.botApi = function(game)
     local style = decode(PLAYTEST_STYLE, { aggression = "careful", deploy = {}, claims = {} })
     local api = {
         Bot = BOT, Json = Json, Planner = INSPECT.Planner,
+        -- every blue unit's growth (botrun's M.growthRecord): charId, onField, and Board.growth
+        growth = INSPECT.blueGrowth,
         info = { game = game, rom_hash = PLAYTEST_ROMHASH, chapter = start,
                  mode = TUNE.difficultyName[TUNE.difficultyWant],
                  seed = tonumber(PLAYTEST_SEED) or 1,
@@ -4752,8 +4766,11 @@ INSPECT.campaignApi = function(game)
         return INSPECT.gameCalls(function(call)
             local out = {}
             for _, u in ipairs(us) do
+                local g = BOARD.growth(u.addr)
                 local e = { id = u.id, charId = u.charId, classId = u.classId, level = u.level,
                             canUse = {}, items = {},
+                            -- how far it has grown (prep.lua M.trainees)
+                            exp = g.exp, promoted = g.promoted, expLevel = g.expLevel,
                             forced = call(SYM.IsCharacterForceDeployed, { u.charId }) ~= 0 }
                 -- the stock's items at their new uses, as the shop would hand them: the game's
                 -- own can-use for a weapon or a staff

@@ -283,6 +283,22 @@ function Board.leanAt(mem, SYM, base, slot)
     }
 end
 
+-- include/bmunit.h: CA_PROMOTED, a class (or character) attribute
+Board.CA_PROMOTED = 1 << 8
+Board.EXP_NONE = 0xFF   -- struct Unit +09 exp at a level cap: the unit gains no more (UNIT_EXP_DISABLED)
+
+-- How far the unit at `addr` has grown: { exp (+09, 0xFF when it gains no more), promoted
+-- (CA_PROMOTED on its character or class, UNIT_CATTRIBUTES), expLevel }. expLevel is the game's
+-- own GetUnitExpLevel (bmbattle.c): the level, plus 20 for a promoted unit, the level the game
+-- weighs experience by. The trainee rule (prep.lua M.trainees) and the records read it.
+function Board.growth(mem, addr)
+    local level = mem.u8(addr + 0x08)
+    local attrs = mem.u32(mem.u32(addr) + 0x28) | mem.u32(mem.u32(addr + 0x04) + 0x28)
+    local promoted = (attrs & Board.CA_PROMOTED) ~= 0
+    return { level = level, exp = mem.u8(addr + 0x09), promoted = promoted,
+             expLevel = level + (promoted and 20 or 0) }
+end
+
 -- The bag of the unit at `addr`: { { id, uses }... }, empty slots left out.
 function Board.items(mem, addr)
     local items = {}
@@ -721,6 +737,7 @@ function Board.bind(mem, SYM)
         hits = function() return Board.hits(mem, SYM) end,
         isBoss = function(addr) return Board.isBoss(mem, addr) end,
         items = function(addr) return Board.items(mem, addr) end,
+        growth = function(addr) return Board.growth(mem, addr) end,
         convoyItems = function() return Board.convoyItems(mem, SYM) end,
         convoyFault = function() return Board.convoyFault(mem, SYM) end,
         occupied = function(x, y) return Board.occupied(mem, SYM, x, y) end,

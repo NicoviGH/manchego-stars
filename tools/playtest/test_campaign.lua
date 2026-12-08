@@ -847,7 +847,8 @@ local function test_a_retry_is_given_the_earlier_timelines()
     local keys = {}
     for k in pairs(g.plays[3].style) do keys[#keys + 1] = k end
     table.sort(keys)
-    check(table.concat(keys, ","), "aggression,claims,memory,sealAt",
+    -- (trainees rides on every attempt, the first too: who trains, Bot.trainees)
+    check(table.concat(keys, ","), "aggression,claims,memory,sealAt,trainees",
           "the memory is the one field a retry adds (the hold reads it too)")
     check(pcall(Json.encode, g.plays[3].style), true, "the memory encodes as JSON")
     -- each failure's record keeps its style without the memory (the line's earlier failures are
@@ -1007,6 +1008,22 @@ local function test_api_attempts_bounds_the_retries()
     check(Campaign.run(clear.api), true, "a clean clear inside the bound goes on")
 end
 test_api_attempts_bounds_the_retries()
+
+-- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
+-- team's level curve, never the forced lord
+local function test_style_carries_the_trainees()
+    local g = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
+    g.api.roster = function()
+        local r = roster()
+        for _, u in ipairs(r) do u.expLevel, u.exp, u.promoted = u.level, 0, false end
+        return r
+    end
+    Campaign.run(g.api)
+    local t = g.plays[1] and g.plays[1].style.trainees
+    check(t and t.target, 3, "the curve: the team's median experience level (1, 3, 5, 9)")
+    check(t and table.concat(t.ids, ","), "4", "the unit below the curve trains; the lord does not")
+end
+test_style_carries_the_trainees()
 
 print(string.format("%s -- %d assertions", fails == 0 and "ok" or (fails .. " FAILED"), tests))
 os.exit(fails == 0 and 0 or 1)

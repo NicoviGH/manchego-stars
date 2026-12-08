@@ -253,6 +253,55 @@ function M.team(t)
     return { deploy = deploy, reasons = reasons, give = {} }
 end
 
+-- ── Who trains (the army's growth) ──────────────────────────────────────────────────────
+-- The guides' habit (docs/research 0010, 0006): concentrate experience on the 3 to 5 growing
+-- units the army has committed to, let the strong ones (the lords, the promoted) soften
+-- enemies, and catch a unit that fell behind up on the side (a skirmish). In plain words, a
+-- unit trains when:
+--   1. it can still grow: not promoted, and the game still gives it experience (exp is not
+--      0xFF, the level cap);
+--   2. the army needs it: it is in the team (fielded this chapter, or carried from the last
+--      one), and the game does not force it (a lord is fielded every map and fights anyway);
+--   3. it is behind: its experience level (the game's GetUnitExpLevel: the level, plus 20 once
+--      promoted) is below the army's level curve, the median experience level of the team.
+-- The furthest behind train first, at most TRAINEES_MAX (the guides' upper bound). Nothing
+-- here names a unit or a chapter: every fact is the game's.
+M.TRAINEES_MAX = 5
+
+-- The team's level curve: the lower median of its units' experience levels (nil: no team).
+function M.levelCurve(team)
+    local levels = {}
+    for _, u in ipairs(team) do levels[#levels + 1] = u.expLevel or u.level end
+    if #levels == 0 then return nil end
+    table.sort(levels)
+    return levels[(#levels + 1) // 2]
+end
+
+-- units: roster entries ({ charId, level, exp, promoted, expLevel, forced }); team: a set of
+-- the charIds the army fields or carried. -> { ids = { charId... } (furthest behind first),
+-- target = the level curve (nil: no team) }. Pure.
+function M.trainees(units, team)
+    local inTeam = {}
+    for _, u in ipairs(units) do
+        if team[u.charId] then inTeam[#inTeam + 1] = u end
+    end
+    local target = M.levelCurve(inTeam)
+    local behind = {}
+    for i, u in ipairs(inTeam) do
+        local level = u.expLevel or u.level
+        if not u.promoted and u.exp ~= 0xFF and not u.forced and target and level < target then
+            behind[#behind + 1] = { u = u, level = level, i = i }
+        end
+    end
+    table.sort(behind, function(a, b)
+        if a.level ~= b.level then return a.level < b.level end
+        return a.i < b.i
+    end)
+    local ids = {}
+    for k = 1, math.min(M.TRAINEES_MAX, #behind) do ids[k] = behind[k].u.charId end
+    return { ids = ids, target = target }
+end
+
 -- the cheapest stock entry `want` accepts, at `u`'s prices
 local function cheapest(stock, u, want)
     local best
