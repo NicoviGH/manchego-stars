@@ -4954,6 +4954,12 @@ INSPECT.campaignApi = function(game)
                 if skirmish and not asked then
                     asked = true
                     local bands = INSPECT.monsters()
+                    local said = {}
+                    for _, b in ipairs(bands) do
+                        said[#said + 1] = string.format("node %d class 0x%X", b.node, b.classId)
+                    end
+                    log(string.format("campaign: the world map shows %d monster band(s)%s", #bands,
+                        #said > 0 and (": " .. table.concat(said, ", ")) or ""))
                     if #bands > 0 then walking, cycled = skirmish(bands), 0 end
                 end
                 local target = walking or INSPECT.gameCalls(function(call)
