@@ -233,6 +233,30 @@ M.WEIGHTS = {
              win = 100000, gold = 0.15, exp = 0.3 },
 }
 
+-- The trainees' experience (army growth; prep.lua Bot.trainees chooses them, campaign.lua puts
+-- them on style.trainees): a blow by a trainee earns W.exp again per point it teaches, on top
+-- of the W.exp every unit's blow earns, so of two blows equally safe and equally forward the
+-- trainee's ranks first and the strong units (a lord, a promoted unit: the game already teaches
+-- them less) soften for it (docs/research 0010: Seth softens, the growing units finish). Its
+-- bound: a blow teaches at most 100 (a level), so the credit is at most W.exp * 100 = 30, below
+-- every style's death (60 at the least), and it sits in `value`, which ranks after the cap, the
+-- forfeits and the progress (ADMITTED): it never buys a goal, a turn or a risk over the cap.
+M.TRAINEE_EXP = 1
+
+-- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). Pure.
+local traineeSets = setmetatable({}, { __mode = "k" })
+function M.traineeCredit(W, style, charId, exp)
+    local t = style and style.trainees
+    if not t or not t.ids or exp <= 0 then return 0 end
+    local set = traineeSets[t]
+    if not set then
+        set = {}
+        for _, id in ipairs(t.ids) do set[id] = true end
+        traineeSets[t] = set
+    end
+    return set[charId] and W.exp * M.TRAINEE_EXP * exp or 0
+end
+
 -- The most predicted death chance a style accepts for any protected unit in a plan (ADR 0384,
 -- FR-010): fixed, never drawn, so a pinned run reproduces exactly. A plan over it never
 -- outranks one under it, whatever it gains: a weight can be outbid, a cap cannot.
@@ -362,6 +386,23 @@ end
 -- Sets each rank's `behind` (M.outranks) from the most progress among the ranks `ok` allows
 -- (all when nil: a plan that may not be played is no measure), and returns the index of the
 -- best of those.
+-- Whether plan `best` (a plan state with its rank and `trained`, the trainees' credit in its
+-- value) is the pick of `pool` only thanks to the credit: some plan of the pool outranks it once
+-- every plan's credit is taken out of its value. Pure.
+function M.steered(best, pool)
+    local function bare(st)
+        local r = {}
+        for k, v in pairs(st.rank) do r[k] = v end
+        r.value = r.value - (st.trained or 0)
+        return r
+    end
+    local mine = bare(best)
+    for _, st in ipairs(pool) do
+        if st ~= best and M.outranks(bare(st), mine) then return true end
+    end
+    return false
+end
+
 function M.rebase(ranks, ok)
     local top
     for i, r in ipairs(ranks) do
@@ -508,10 +549,11 @@ local function score(act, st, W, style, reads)
             -- only the wound that outlasts the tile's heal: a fort heals it back at the start
             -- of the enemy's phase (#709, M.outlasting); the plan's own HP is the unhealed one
             local earned = M.outlasting(st.healOf(e), e, hp, dealt, kill)
-            v = v + W.dealt * earned * target + W.kill * kill * worth
-                -- at the HP the plan leaves the target: a kill an earlier blow of the plan
-                -- set up is this unit's, so the plan's chip and finish train the finisher
-                + W.exp * taught(f.exp, f.joint, hp, act.unitHp)
+            -- at the HP the plan leaves the target: a kill an earlier blow of the plan set up is
+            -- this unit's, so the plan's chip and finish train the finisher
+            local exp = taught(f.exp, f.joint, hp, act.unitHp)
+            fx.trained = M.traineeCredit(W, style, act.unit, exp)
+            v = v + W.dealt * earned * target + W.kill * kill * worth + W.exp * exp + fx.trained
         end
         if f.counters then
             -- the counter's risk is its chance to kill (a target dead before it answers takes
@@ -1138,7 +1180,8 @@ function M.plan(Bot, board, sight, style, opts)
                     fought = {}, healed = {}, healOf = healOf,
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
-                    gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {} }
+                    gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
+                    trained = 0 }
     -- who carries whom as the plan leaves it: [carried id] = { by = carrier id } while carried,
     -- { x, y } once dropped (score's fx.carry, fx.drop); the board's carries to start
     for _, u in ipairs(board.units) do
@@ -1873,7 +1916,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         local v, fx = score(a, st, W, style, reads)
         if fx.blocked then return nil end
-        local n = { base = st.base + v, acts = copy(st.acts), expect = copy(st.expect),
+        local n = { base = st.base + v, trained = (st.trained or 0) + (fx.trained or 0),
+                    acts = copy(st.acts), expect = copy(st.expect),
                     used = copy(st.used), tiles = copy(st.tiles), gone = copy(st.gone),
                     enemyHp = copy(st.enemyHp), hp = copy(st.hp), took = copy(st.took),
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
@@ -3827,6 +3871,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- original horizon, tagged `skipped`. A protected unit's death chance becomes that of dying
     -- in either phase, its branch-local first phase's kept, and the finalists are ranked again.
     local look = { calls = 0 }
+    local fin   -- the finalists the lookahead ranks again (the trainee credit's `steered` reads them)
     if now then now.stage, now.judged = "lookahead", #considered end
     if best and sight.nextPhase then
         local idx = {}
@@ -3836,7 +3881,7 @@ function M.plan(Bot, board, sight, style, opts)
         table.sort(idx, function(x, y)
             return M.outranks(judgedPlans[x].st.rank, judgedPlans[y].st.rank)
         end)
-        local fin = {}
+        fin = {}
         for i = 1, math.min(M.FINAL, #idx) do fin[i] = judgedPlans[idx[i]].st end
         look.trigger = M.triggers(fin, byId, ctx.threats, sight)
         -- the deep diagnostic (FR-019): this same second phase on every decision, whatever
@@ -3960,6 +4005,22 @@ function M.plan(Bot, board, sight, style, opts)
     look.wear = wearCalls > 0 and wearCalls or nil
     look.wear_skipped = wearSkipped > 0 and wearSkipped or nil
     cost.look.wear, cost.look.wear_cpu_s, cost.look.wear_skipped = wearCalls, wearCpu, wearSkipped
+    -- Whether the trainees' experience credit (M.traineeCredit) changed the rank's pick: the
+    -- plans the pick chose among (the finalists after a lookahead, else every playable one)
+    -- ranked again with each plan's credit taken out of its value. A plan the credit only let
+    -- the beam find is not counted: the beam's search is not replayed without it.
+    local rankPick = best
+    if best and (best.trained or 0) > 0 then
+        local pool = {}
+        if look.extended then
+            for _, st in ipairs(fin or {}) do pool[#pool + 1] = st end
+        else
+            for _, j in ipairs(judgedPlans) do
+                if j.ok then pool[#pool + 1] = j.st end
+            end
+        end
+        cost.steered = M.steered(best, pool) or nil
+    end
     -- The playout judge (PT_PLAYOUT, #764, ADR 0510): the finalists (the best M.FINAL plans
     -- judged, by rank, as the lookahead's) are each played through the game's own enemy phase
     -- (opts.playout: harness's INSPECT.playout), cut and rewound, M.PLAYOUT_DICE times. Dice k
@@ -4001,6 +4062,8 @@ function M.plan(Bot, board, sight, style, opts)
         local pick = not failed and M.playoutPick(rows) or nil
         local changed = pick and pick.st ~= best
         if pick then best = pick.st end
+        -- the playout played another plan: the credit's pick is not the one played
+        if best ~= rankPick then cost.steered = nil end
         cost.playout = { plans = #rows + #wide, failed = failed, changed = changed or nil,
                          cpu_s = os.clock() - clock }
         best.playout = { failed = failed, changed = changed or nil, rows = {} }

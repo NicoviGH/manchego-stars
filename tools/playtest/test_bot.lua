@@ -5860,6 +5860,31 @@ do
           "experience: a unit that cannot gain levels adds nothing")
 end
 
+-- test_planner_feeds_the_kill_to_a_trainee (army growth): A and C each kill E for sure, and the
+-- kill teaches each 40. Without trainees the two tie and the key gives it to A; with C a trainee
+-- (style.trainees, Bot.trainees' pick) C takes it, and the plan says the credit steered it.
+do
+    local board, sight = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, plain, plainCost = Planner.plan(B, board, sight, style("careful"))
+    check(attacker(plain), 1, "trainee: without one, the tie goes to A")
+    check(plainCost and plainCost.steered, nil, "trainee: no credit, nothing steered")
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, rec, cost = Planner.plan(B, b2, s2, st)
+    check(attacker(rec), 2, "trainee: the kill goes to the trainee")
+    check(cost and cost.steered, true, "trainee: the credit changed the pick")
+    -- the credit is the trainee's taught experience at W.exp again; a non-trainee earns none
+    local W = Planner.WEIGHTS.careful
+    check(Planner.traineeCredit(W, st, 0x02, 40), W.exp * 40, "trainee: credit = W.exp per point")
+    check(Planner.traineeCredit(W, st, 0x01, 40), 0, "trainee: none for another unit")
+    -- its bound: a whole level's credit is below one death, for every style
+    for name, w in pairs(Planner.WEIGHTS) do
+        check(w.exp * Planner.TRAINEE_EXP * 100 < w.death, true,
+              "trainee: a level's credit is below a death (" .. name .. ")")
+    end
+end
+
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;
 -- A's and C's blows take 5 each, for sure, so neither kills alone. A learns 40 from the kill, C
 -- 10: C chips first and A finishes, the kill read at the HP C's blow leaves E. (Without the
@@ -5898,6 +5923,11 @@ do
     }
     local _, rec = Planner.plan(B, boardOf(A, C, E), sight, style("careful"))
     check(attacker(rec), 1, "experience: the cap holds")
+    -- and C a trainee: its credit never buys the risk over the cap either
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local _, trec = Planner.plan(B, boardOf(A, C, E), sight, st)
+    check(attacker(trec), 1, "trainee: the cap holds")
 end
 
 -- test_planner_stands_where_the_counter_teaches (#510 party plan, PR 3): at (1,0) E strikes A
