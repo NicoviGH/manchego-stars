@@ -4956,12 +4956,17 @@ INSPECT.campaignApi = function(game)
             if state == "world_map_idle" then
                 if skirmish and not bandsAsked then
                     bandsAsked = true
-                    local bands = INSPECT.monsters()
-                    local said = {}
-                    for _, b in ipairs(bands) do
-                        said[#said + 1] = string.format("node %d class 0x%X", b.node, b.classId)
+                    -- only a band on an open node (GM_NODE_STATE_VALID): the cursor's L cycle
+                    -- visits those alone (worldmap_main.c sub_80B955C), so no other can be
+                    -- walked to (run trs4: a band on node 6, never on the cycle)
+                    local open, bands, said = {}, {}, {}
+                    for _, n in ipairs(INSPECT.worldMap().open) do open[n] = true end
+                    for _, b in ipairs(INSPECT.monsters()) do
+                        said[#said + 1] = string.format("node %d class 0x%X%s", b.node, b.classId,
+                            open[b.node] and "" or " (not open)")
+                        if open[b.node] then bands[#bands + 1] = b end
                     end
-                    log(string.format("campaign: the world map shows %d monster band(s)%s", #bands,
+                    log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
                         #said > 0 and (": " .. table.concat(said, ", ")) or ""))
                     if #bands > 0 then walking, cycled = skirmish(bands), 0 end
                 end
