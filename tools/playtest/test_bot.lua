@@ -2298,7 +2298,7 @@ local function test_shop_upgrades_from_the_hoard()
     check(#ess, 1, "the essentials: the fighter's missing Vulnerary")
     check(ess[1].why .. ":" .. ess[1].price, "essential:300", "each purchase says its why and price")
     local plan, info = B.upgrade(9700, 300, stock, { fighter, healer })
-    check(info.reserve, 600, "the reserve is twice what the essentials cost")
+    check(info.reserve, 300, "the reserve is one chapter's essentials")
     check(names(plan), "2:65:heal,1:18:upgrade,1:90:heal",
         "a healer's Recover first, the fighter's best weapon by its own stats, then an Elixir")
     local spent = 0
@@ -2306,10 +2306,10 @@ local function test_shop_upgrades_from_the_hoard()
     check(9700 - spent >= info.reserve, true, "the hoard never goes under the reserve")
     check(names(B.upgrade(1000, 300, stock, { fighter, healer })), "",
         "100 above the reserve: nothing on offer fits")
-    check(names(B.upgrade(2000, 300, stock, { fighter })), "",
+    check(names(B.upgrade(1700, 300, stock, { fighter })), "",
         "1400 above the reserve: the Steel (1500) is too dear")
     check(names(B.upgrade(2400, 300, stock, { fighter })), "1:17:upgrade",
-        "1800 above: the Steel (1500) fits, the Killer-like (3000) does not")
+        "2100 above: the Steel (1500) fits, the Killer-like (3000) does not")
     local full = unitOf(3, 0x03, 1, { canUse = use,
         items = { iron, iron, iron, iron, iron } })
     -- a full bag sends the item the upgrade replaces to the convoy first (never a potion or key)

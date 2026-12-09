@@ -401,12 +401,12 @@ local function healOf(x, charId)
     return h or 0
 end
 
--- What the next chapter's essentials will want again: this stop's own (what its essentials and
--- keys cost, `spent`: the Vulneraries and weapons it had to replace) bought once more. Gold above
--- it is the hoard. Read off the spend, not a count of units: a fielded unit that still holds its
--- Vulnerary adds nothing (the first replay's "one per fielded unit" reserved 12180 of 10060).
+-- What the next chapter's essentials will want again: one chapter's worth, what this stop's
+-- own cost (`spent`, at the price the purse paid: the Vulneraries and weapons it had to
+-- replace), bought once more. Gold above it is the hoard. Read off the spend, not a count of
+-- units: a fielded unit that still holds its Vulnerary adds nothing.
 function M.reserve(spent)
-    return spent * 2
+    return spent
 end
 
 -- What an item is worth to its holder when two of one type compete: a healing staff by the HP it

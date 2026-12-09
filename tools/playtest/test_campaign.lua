@@ -502,7 +502,7 @@ local function test_between_deploys_shops_promotes()
     check(#rec.bought, 2, "the shop record lists each purchase")
     check(rec.bought[1].item .. ":" .. rec.bought[1].for_charId .. ":" .. rec.bought[1].price
         .. ":" .. rec.bought[1].why, "108:1:300:essential", "with its buyer, price and why")
-    check(rec.reserve, 1200, "and the reserve: twice the 600 the essentials took")
+    check(rec.reserve, 600, "and the reserve: the 600 the essentials took")
     check(#rec.sold, 0, "nothing is sold")
     check(rec.gold_after, 9400, "and the purse read back after")
     check(ls[1].team.reasons[2].why, "covers", "the record says why each unit was fielded")

@@ -4417,6 +4417,9 @@ INSPECT.BAG = {
             [0x88] = "seal", [0x8A] = "seal", [0x97] = "seal", [0x98] = "seal", [0x99] = "seal",
             [0xC1] = "seal" },
 }
+-- include/types.h BmSt +04 gameStateBits, BM_FLAG_PREPSCREEN: GetItemPurchasePrice (bmshop.c) adds
+-- half again while it is set; the world-map shop that sells is read without it.
+INSPECT.SHOP = { GAMESTATE_BITS = 0x04, PREPSCREEN_FLAG = 1 << 4 }
 INSPECT.bagLog = {}
 -- every Talk the bot made: { turn, unit, target (charIds), asked (a yes/no question was
 -- answered Yes), spent (the party's gold it took) }, for the run's record (#679)
@@ -4741,6 +4744,10 @@ INSPECT.campaignApi = function(game)
         INSPECT.gameCalls(function(call)
             -- which lock each stock item opens for each buyer (Bot.shop's keys, #711)
             local opens = lockReads(call)
+            -- the price the world-map shop charges (a Silver Card's half stays the game's): the
+            -- prep screen's flag is cleared for these reads, and the sandbox loads it back
+            local bits = SYM.gBmSt + INSPECT.SHOP.GAMESTATE_BITS
+            emu:write8(bits, ru8(bits) & ~INSPECT.SHOP.PREPSCREEN_FLAG)
             for _, s in ipairs(list) do
                 local item = call(SYM.MakeNewItem, { s.item })
                 s.price, s.opens, s.heal = {}, {}, {}
