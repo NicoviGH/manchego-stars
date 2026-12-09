@@ -112,6 +112,7 @@ local function fakeGame(o)
                 likeliestLeft = Sight.likeliestLeft,
                 nextTurnEvent = function(turn)
                     g.eventAsks = (g.eventAsks or 0) + 1
+                    if o.eventEveryTurn then return turn end
                     return o.eventTurn and o.eventTurn > turn and o.eventTurn or nil
                 end,
             }
@@ -690,6 +691,18 @@ do
     -- a turn event fires at the phase change, so turn 4's board already shows what it did
     check(r.turns, 4, "but only once turn 4's event has had its turn, not at the first repeat (2)")
     check(g.eventAsks, 2, "the game's turn-event check is asked at the repeat and after the event")
+end
+
+-- A skirmish fires no turn event (RunPhaseSwitchEvents returns at once), so the story map's list,
+-- which offers an event on every turn, must not hold the stuck rules off: the try ends `stuck`
+-- and the campaign stop reloads it. The same board in a chapter keeps waiting for the event.
+do
+    local g = fakeGame { move = 0, eventEveryTurn = true, units = standoff() }
+    g.api.info.skirmish = true
+    local _, _, r = Botrun.run(g.api)   -- a skirmish writes no BOTRUN line: campaign.lua's record
+    check(r.outcome, "stuck", "a skirmish whose board repeats ends stuck, whatever the map's events list")
+    check(r.turns, 2, "at the first repeat, not turn 999")
+    check(g.eventAsks, nil, "no turn event is asked for in a skirmish")
 end
 
 -- A remembered reinforcement arrival is part of what decide reads: the turns to it change the

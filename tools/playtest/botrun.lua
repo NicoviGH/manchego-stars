@@ -1094,13 +1094,21 @@ function M.run(api)
     -- half is read at the NEXT player phase's first fresh plan, so it also holds what the enemy
     -- phase did (on a Rout chapter the objective is the nearest enemy, and an enemy walking in is
     -- a new low); the trace's `near` names the ids, so a reader tells "objective" from the rest.
+    -- The next turn a turn event fires, for the two stuck rules. A skirmish fires none: the game
+    -- returns from its phase-switch events (RunPhaseSwitchEvents), though the story map's own
+    -- list is still in the ROM and offers an enemy-phase event every turn, so reading it would
+    -- hold a skirmish's stuck rules off forever (turn 999 and counting).
+    local function turnEventAhead(sight, turn)
+        if api.info.skirmish then return nil end
+        return sight.nextTurnEvent(turn)
+    end
     local lows, quiet, eventsQuiet = {}, 0, 0   -- goal id -> least turns read; the phases in a row
     -- whether waiting is the play, so no quiet count may end or hurry the run: a turn event still
     -- to fire may change the board, and a Survive or Defend chapter's wait IS the play (the
     -- objective counts turns down). The one reading the `stuck` abort and the planner's `idle`
     -- (ADR 0439) both take, so the two cannot drift.
     local function waitIsPlay(sight, turn)
-        return sight.nextTurnEvent(turn) or (sight.objective and sight.objective.turnsLeft)
+        return turnEventAhead(sight, turn) or (sight.objective and sight.objective.turnsLeft)
     end
     local curPhase, prevPhase                   -- { turn, events = set, read }; prev awaits its reading
     local goalQuiet = {}                        -- goal id -> readings in a row without a new low of its own
@@ -1888,7 +1896,7 @@ function M.run(api)
             local h = M.boardHash(Bot, board, sight.objective, style.memory)
             local stalled = false
             if seen[h] and not (waitUntil and turn < waitUntil) then
-                waitUntil = sight.nextTurnEvent(turn)
+                waitUntil = turnEventAhead(sight, turn)
                 if not waitUntil then
                     -- the first repeat is a stall: the planner must change the board (its
                     -- opts.stalled); a board that comes round again after that is stuck
