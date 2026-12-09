@@ -494,7 +494,7 @@ function M.run(api)
         -- nodes skipped; `cur`, the skirmish under way: its node, the state kept before the walk,
         -- its tries, reloads, the growth before it and the trainees still behind
         local function newStop(after)
-            return { after = after, done = false, count = 0, skipped = {} }
+            return { after = after, done = false, count = 0, skipped = {}, unreached = {} }
         end
         local stop, cur = newStop(nil), nil
         local function behind(growth)
@@ -514,7 +514,9 @@ function M.run(api)
         local function choose(monsters, refused)
             if refused and cur then
                 skirmishLine("unreached", refused, {}, nil)
-                stop.skipped[cur.node], cur = true, nil
+                -- unreached from where the lord stands: a skirmish fought moves it, so the band
+                -- is offered again after one (stop.unreached is cleared then)
+                stop.unreached[cur.node], cur = true, nil
             end
             if stop.done or api.only or not api.growth then return nil end
             if not cur then
@@ -527,7 +529,9 @@ function M.run(api)
                 local left = behind(growth)
                 local band
                 for _, m in ipairs(monsters) do
-                    if not stop.skipped[m.node] then band = band or m end
+                    if not stop.skipped[m.node] and not stop.unreached[m.node] then
+                        band = band or m
+                    end
                 end
                 if stop.count >= M.SKIRMISHES_PER_STOP or #left == 0 or not band then
                     api.log(string.format("campaign: the stop after chapter %s trains no more (%d "
@@ -616,7 +620,7 @@ function M.run(api)
                              trace = rec.trace, steered = rec.steered }
             if rec.outcome == "won" and #dead == 0 then
                 skirmishLine("won", nil, team.deploy, rec)
-                stop.count, cur = stop.count + 1, nil
+                stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true
             end
             -- a try that lost a unit or did not win: the world map before the walk is loaded back
