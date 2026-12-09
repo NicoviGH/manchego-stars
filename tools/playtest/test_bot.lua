@@ -12348,6 +12348,10 @@ do
           "rank: among the admitted, the admitted order before the death chance")
     check(before(r { forfeits = 0, complete = 0 }, r { forfeits = 1, complete = 1 }), true,
           "rank: fewer forfeits before the win (a village open outranks the Seize)")
+    check(before(r { fell_recruit = 0, value = 0 }, r { fell_recruit = 0.6, value = 500 }), true,
+          "rank: at equal forfeits, the plan that leaves a pending recruit alive outranks the kill")
+    check(before(r { fell_recruit = 0.6, value = 500 }, r { fell_recruit = 0, value = 0 }), false,
+          "rank: a recruit felled by our blows is no value to buy back")
     check(before(r { complete = 1, behind = 3 }, r { complete = 0 }), true,
           "rank: the win before progress")
     check(before(r { behind = 0, progress = 0.2, green_die = 1 },
