@@ -645,8 +645,10 @@ function M.run(api)
             for _, d in ipairs(rec.deaths or {}) do
                 if d.faction == "blue" then dead[#dead + 1] = d.charId end
             end
+            -- a try's own kills: a reloaded try's are in no other record (run trs10)
             cur.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
-                             trace = rec.trace, steered = rec.steered }
+                             trace = rec.trace, steered = rec.steered, kills = rec.kills,
+                             kills_enemy_phase = rec.kills_enemy_phase }
             if rec.outcome == "won" and #dead == 0 then
                 -- the wall's weapons go back at the next prep screen; a reload below loads the
                 -- world map from before this prep, so `unarmed` stays as it was then

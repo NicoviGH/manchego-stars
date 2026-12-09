@@ -1322,6 +1322,7 @@ local function test_a_skirmish_that_loses_a_unit_is_reloaded()
     local sf = after(s, 1)
     check(sf[1] and sf[1].outcome, "skipped", "skirmish: skipped after SKIRMISH_TRIES")
     check(#sf[1].tries, Campaign.SKIRMISH_TRIES, "skirmish: at most SKIRMISH_TRIES tries")
+    check(sf[1].tries[1].kills and sf[1].tries[1].kills["4"], 3, "skirmish: a reloaded try keeps its own kills")
     check(#sf, 1, "skirmish: its band skipped, no other band: the stop goes on")
 end
 test_a_skirmish_that_loses_a_unit_is_reloaded()
