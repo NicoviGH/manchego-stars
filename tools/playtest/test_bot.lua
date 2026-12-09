@@ -14002,6 +14002,44 @@ do
           "growth: the most points to gain trains first")
 end
 
+-- Bot.unarm / Bot.rearm (a skirmish's wall): the escorts put their weapons away but the
+-- strongest, a staff stays, the trainees keep theirs; and afterwards each goes back
+do
+    local function w(id, uses, o)
+        o = o or {}
+        return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true }
+    end
+    local party = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },                     -- trainee
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x14, 30), w(0x1F, 20) } },       -- strongest escort
+        { charId = 3, level = 12, expLevel = 12, items = { w(0x02, 35), w(0x6C, 3, { kind = "heal" }),
+                                                          w(0x15, 20) } },
+        { charId = 4, level = 10, expLevel = 10, items = { w(0x4B, 30, { staff = true }), w(0x38, 35) } },
+    }
+    local acts = B.unarm(party, {}, { 1 })
+    local said = {}
+    for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
+          "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
+    -- a full convoy stops the gives
+    local full = {}
+    for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
+    check(#B.unarm(party, full, { 1 }), 1, "wall: no give past a full convoy")
+    -- back: each item the convoy still holds, to its holder
+    local after = {
+        { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },
+        { charId = 3, items = { w(0x6C, 3, { kind = "heal" }) } }, { charId = 4, items = { w(0x4B, 30, { staff = true }) } },
+    }
+    local convoy = { w(0x15, 20), w(0x02, 35), w(0x38, 35), w(0x02, 10) }
+    local back = B.rearm(acts, after, convoy)
+    said = {}
+    for _, a in ipairs(back) do said[#said + 1] = string.format("%s %d 0x%X/%d", a.act, a.unit, a.item, a.uses) end
+    check(table.concat(said, ","), "take 3 0x15/20,take 3 0x2/35,take 4 0x38/35",
+          "rearm: each put-away weapon back to its holder, the same item at the same uses")
+    -- a weapon spent elsewhere (not in the convoy at its uses) is not taken
+    check(#B.rearm(acts, after, { w(0x02, 34) }), 0, "rearm: only the item at its uses")
+end
+
 -- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;
 -- a benched unit is left out, and a promotion in between is said
 do

@@ -898,6 +898,7 @@ function M.run(api)
                   dice_advanced = api.info.dice_advanced,
                   bench = api.bench,
                   claims_played = played, claims_unplayed = unplayed, deaths = {}, kills = {},
+                  kills_enemy_phase = {},
                   deployed = {}, bot_faults = {}, watch_faults = {}, thefts = {}, drops = {},
                   -- unsplit: the counter kills the judged phases left unsplit (sight's
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
@@ -1446,6 +1447,11 @@ function M.run(api)
             if d.faction == "red" and d.killer then
                 local k = tostring(d.killer)
                 rec.kills[k] = (rec.kills[k] or 0) + 1
+                -- those outside our phase too: a counter's kill, which a skirmish's wall
+                -- (Bot.unarm) is to leave to the trainees
+                if phase ~= "player" then
+                    rec.kills_enemy_phase[k] = (rec.kills_enemy_phase[k] or 0) + 1
+                end
                 if d.ours then explore.fell(d.charId) end
             end
         end

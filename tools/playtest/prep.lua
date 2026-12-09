@@ -743,6 +743,55 @@ local function unneededKey(it, charId, demands)
     return "a key no lock of this chapter needs"
 end
 
+-- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
+-- away block and never counter, and the trainees take every kill). The fielded units that are
+-- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
+-- but the strongest of them (the highest experience level holding a usable weapon: it stays
+-- armed to chip, and a chip is no kill). A staff stays: a heal is no kill. Stops where the
+-- convoy is full. -> the give acts, in order (each { act, unit, item, uses, why }). Pure.
+function M.unarm(party, convoy, trainees)
+    local isTrainee = {}
+    for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
+    local keeper, best
+    for _, u in ipairs(party) do
+        local level = u.expLevel or u.level or 0
+        if not isTrainee[u.charId] and M.armed(u) and (not best or level > best) then
+            keeper, best = u.charId, level
+        end
+    end
+    local L = ledger(party, convoy)
+    for _, u in ipairs(party) do
+        if not isTrainee[u.charId] and u.charId ~= keeper then
+            -- from the last slot down: a give packs the bag
+            for k = #L.bags[u.charId], 1, -1 do
+                local it = L.bags[u.charId][k]
+                if it.kind == "weapon" and not it.staff then
+                    if not L.give(u.charId, k, "the skirmish's wall: no counter") then return L.acts end
+                end
+            end
+        end
+    end
+    return L.acts
+end
+
+-- The weapons a skirmish's wall put away (`given`: M.unarm's acts), back to their holders: each
+-- one the convoy still holds (the same item at the same uses), into its holder's bag while it
+-- has room. `party`: the roster (benched too). -> the take acts. Pure.
+function M.rearm(given, party, convoy)
+    local L = ledger(party, convoy)
+    for _, g in ipairs(given or {}) do
+        if L.bags[g.unit] then
+            for i, it in ipairs(L.pool) do
+                if it.id == g.item and it.uses == g.uses then
+                    L.take(g.unit, i, "back after the skirmish")
+                    break
+                end
+            end
+        end
+    end
+    return L.acts
+end
+
 -- Bot.supply(party, convoy, benched) -> acts, before the shop: what the roster gives the convoy
 -- and what the fielded units take from it (the party plan's PR 2; comment 6872948037's rules,
 -- widened by comment 6896261936's rule A). party = the fielded units in roster order, benched =

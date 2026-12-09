@@ -249,7 +249,7 @@ end
 -- }, so a pick can be read without the worker's log) or nil, why when the harness could not do
 -- a step, and, once the supply has begun, the team so far (its supply and buys: the acts that
 -- ran before the failed one).
-local function between(api, style, followed, need, carried, first, limit)
+local function between(api, style, followed, need, carried, first, limit, unarm)
     local Bot = api.Bot
     local roster = api.roster()
     local cap, cwhy = api.cap()
@@ -359,6 +359,14 @@ local function between(api, style, followed, need, carried, first, limit)
     fielded, convoy = fieldedNow(true)
     local ok, why = apply(Bot.uses(fielded, convoy or {}, style))
     if not ok then return nil, "use: " .. why, team end
+    -- a skirmish's wall (Bot.unarm): the escorts (all fielded but `unarm`, the trainees) put
+    -- their weapons in the convoy, last, so the supply above does not hand them back
+    if unarm and convoy then
+        local now, stored = fieldedNow(true)
+        team.unarmed = Bot.unarm(now, stored or {}, unarm)
+        ok, why = apply(team.unarmed)
+        if not ok then return nil, "unarm: " .. why, team end
+    end
     -- who trains this attempt (Bot.trainees): the fielded units behind the team's level curve,
     -- read after the seals (a promotion changes who is behind). Only a fielded unit earns in a
     -- chapter, so a benched one takes no slot here (it trains in a skirmish).
@@ -580,6 +588,8 @@ function M.run(api)
                 chapter = cur.chapter, trainees = stop.trainees, behind = cur.behind,
                 units = deploy, outcome = outcome, why = why,
                 exp = Bot.growthRecord(start, growth, rec and rec.kills),
+                kills_enemy_phase = rec and rec.kills_enemy_phase,
+                escorts_unarmed = cur.unarmed, rearmed = cur.rearmed,
                 stop_trainees = standing,
                 tries = cur.tries, reloads = cur.reloads, deaths_reloaded = cur.deathsReloaded,
                 turns = last and last.turns, cpu_s = os.clock() - cur.clock }))
@@ -604,8 +614,9 @@ function M.run(api)
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #cur.behind + M.SKIRMISH_ESCORTS)
+                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind)
             if not team then return nil, bwhy end
+            cur.unarmed = team.unarmed or {}
             -- the trainees credited are the stop's still behind, whatever the curve of this
             -- small team says
             style.trainees = { ids = cur.behind, target = stop.trainees.target }
@@ -619,6 +630,17 @@ function M.run(api)
             cur.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
                              trace = rec.trace, steered = rec.steered }
             if rec.outcome == "won" and #dead == 0 then
+                -- the wall's weapons back to their holders (a reload below brings them back
+                -- with the world map it loads)
+                local roster = api.roster()
+                local back = Bot.rearm(cur.unarmed, roster, api.convoy(roster) or {})
+                cur.rearmed = 0
+                for _, a in ipairs(back) do
+                    local ok, why = api[a.act](a)
+                    if not ok then return nil, string.format("rearm 0x%02X item 0x%X: %s", a.unit,
+                        a.item, tostring(why)) end
+                    cur.rearmed = cur.rearmed + 1
+                end
                 skirmishLine("won", nil, team.deploy, rec)
                 stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true

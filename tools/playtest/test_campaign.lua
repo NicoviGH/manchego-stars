@@ -1125,44 +1125,6 @@ local function after(g, ch)
 end
 
 local function test_a_skirmish_trains_and_writes_its_own_line()
-
--- A band whose walk the game refuses (another band in the way) is written off as unreached, and
--- the stop asks again among the bands left: it trains on the next one
-local function test_a_refused_band_gives_way_to_the_next()
-    -- gain 0: the trainee stays behind, so the stop goes on after the first fight
-    local g = skirmishGame({ "won", "won" }, GROWING, 0)
-    local story, asked, calls = 0, {}, 0
-    g.api.arrive = function(route, skirmish)
-        if story == 1 and skirmish and not g.stopDone then
-            calls = calls + 1
-            local node
-            if calls == 1 then
-                asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
-                node = skirmish({ { node = 7, classId = 0x51 } }, "the lord does not move to node 9")
-            else
-                -- after a fight the lord stands elsewhere: the written-off band is offered again
-                node = skirmish({ { node = 9, classId = 0x50 } })
-                g.stopDone = true
-            end
-            asked[#asked + 1] = node
-            if node then return { chapter = 40, skirmish = { node = node } } end
-        end
-        story = story + 1
-        if story > 2 then return "end" end
-        g.at, g.attempt = story, 0
-        return { chapter = story }
-    end
-    Campaign.run(g.api)
-    check(table.concat(asked, ","), "9,7,9", "the refused band gives way to the next, and comes back after a fight")
-    local ls = after(g, 1)
-    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
-    check(ls[1] and ls[1].node, 9, "at its node")
-    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
-    check(ls[2] and ls[2].node, 7, "the next band is fought")
-    check(ls[2] and ls[2].outcome, "won", "and won")
-    check(ls[3] and ls[3].node, 9, "then the written-off band, from where the lord stands now")
-end
-test_a_refused_band_gives_way_to_the_next()
     -- the curve of 1, 3, 5, 9 is 3: only the level-1 unit is behind; one skirmish lifts it past
     local g = skirmishGame({ "won" }, GROWING, 3)
     Campaign.run(g.api)
@@ -1202,6 +1164,98 @@ test_a_refused_band_gives_way_to_the_next()
     check(ch1 and ch1.attempts, 1, "skirmish: not counted as an attempt")
 end
 test_a_skirmish_trains_and_writes_its_own_line()
+
+-- A band whose walk the game refuses (another band in the way) is written off as unreached, and
+-- the stop asks again among the bands left: it trains on the next one
+local function test_a_refused_band_gives_way_to_the_next()
+    -- gain 0: the trainee stays behind, so the stop goes on after the first fight
+    local g = skirmishGame({ "won", "won" }, GROWING, 0)
+    local story, asked, calls = 0, {}, 0
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            calls = calls + 1
+            local node
+            if calls == 1 then
+                asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
+                node = skirmish({ { node = 7, classId = 0x51 } }, "the lord does not move to node 9")
+            else
+                -- after a fight the lord stands elsewhere: the written-off band is offered again
+                node = skirmish({ { node = 9, classId = 0x50 } })
+                g.stopDone = true
+            end
+            asked[#asked + 1] = node
+            if node then return { chapter = 40, skirmish = { node = node } } end
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "9,7,9", "the refused band gives way to the next, and comes back after a fight")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
+    check(ls[1] and ls[1].node, 9, "at its node")
+    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
+    check(ls[2] and ls[2].node, 7, "the next band is fought")
+    check(ls[2] and ls[2].outcome, "won", "and won")
+    check(ls[3] and ls[3].node, 9, "then the written-off band, from where the lord stands now")
+end
+test_a_refused_band_gives_way_to_the_next()
+
+-- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
+-- the strongest; the trainee keeps its own. After a won skirmish each goes back (Bot.rearm), and
+-- the line says what was put away. Run against a convoy the fake keeps.
+local function test_a_skirmish_walls_its_escorts()
+    local g = skirmishGame({ "won" }, GROWING, 3)
+    local stored = {}
+    local function wpn(id) return { id = id, uses = 30, kind = "weapon", usable = true } end
+    local bags = { [0x01] = { wpn(0x01) }, [0x02] = { wpn(0x02) }, [0x03] = { wpn(0x03) },
+                   [0x04] = { wpn(0x04) } }
+    g.api.roster = function()
+        local r = roster()
+        for _, u in ipairs(r) do
+            u.items, u.expLevel, u.exp, u.promoted = {}, u.level, 0, false
+            for _, it in ipairs(bags[u.charId] or {}) do u.items[#u.items + 1] = it end
+        end
+        return r
+    end
+    g.api.convoy = function() return stored end
+    g.api.give = function(a)
+        local bag = bags[a.unit]
+        for i, it in ipairs(bag) do
+            if it.id == a.item then table.remove(bag, i); stored[#stored + 1] = it; break end
+        end
+        return true
+    end
+    g.api.take = function(a)
+        for i, it in ipairs(stored) do
+            if it.id == a.item then table.remove(stored, i); table.insert(bags[a.unit], it); break end
+        end
+        return true
+    end
+    Campaign.run(g.api)
+    local l = after(g, 1)[1]
+    local deploy = {}
+    for _, id in ipairs(l and l.units or {}) do deploy[id] = true end
+    local put = {}
+    for _, a in ipairs(l and l.escorts_unarmed or {}) do put[#put + 1] = a.unit end
+    table.sort(put)
+    -- fielded: the trainee 0x04 and escorts; the highest-level escort fielded keeps its arms
+    local level, keeper = {}, nil
+    for _, u in ipairs(roster()) do level[u.charId] = u.level end
+    for id in pairs(deploy) do
+        if id ~= 0x04 and (not keeper or level[id] > level[keeper]) then keeper = id end
+    end
+    local want = {}
+    for id in pairs(deploy) do if id ~= 0x04 and id ~= keeper then want[#want + 1] = id end end
+    table.sort(want)
+    check(#want > 0, true, "wall: the skirmish fields an escort besides the strongest")
+    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort but the strongest is unarmed")
+    check(l and l.rearmed, #put, "wall: and each weapon goes back after the won skirmish")
+    check(#stored, 0, "wall: the convoy holds none of them after")
+end
+test_a_skirmish_walls_its_escorts()
 
 local function test_a_stop_trains_until_its_bound()
     -- the trainee never catches up: SKIRMISHES_PER_STOP skirmishes, then the stop goes on

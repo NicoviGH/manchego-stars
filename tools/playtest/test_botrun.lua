@@ -334,6 +334,8 @@ do
     check(r.turns, 2, "on turn 2")
     check(r.clean, nil, "with no owed list the clear is not judged")
     check(r.kills["1"], 1, "A's kill is counted")
+    check(type(r.kills_enemy_phase), "table", "the enemy phase kills are tallied apart")
+    check(next(r.kills_enemy_phase or {}), nil, "a player phase kill is no enemy phase kill")
     check(r.deployed[1], 1, "A was deployed")
     check(r.seed, 7, "the seed is recorded")
     check(g.seeded, 7, "and handed to the game")
