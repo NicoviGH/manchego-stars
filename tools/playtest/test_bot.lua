@@ -5930,6 +5930,39 @@ do
     check(attacker(r4), 1, "skirmish credit: no trainee in reach, the strong unit kills")
 end
 
+-- A trainee's cap in a skirmish (Planner.unitCap): C, the trainee, kills E 97% of the time
+-- (88 shown, two RNs); its 3% miss takes E's counter, which kills it. Careful's 1% refuses that
+-- blow; in a skirmish C is admitted at SKIRMISH_TRAINEE_CAP (a death there is reloaded) and strikes. Not in a chapter,
+-- and never for a unit that is no trainee.
+do
+    local W = Planner.WEIGHTS.careful
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    check(Planner.unitCap(sk, 0.01, 0x02), Planner.SKIRMISH_TRAINEE_CAP, "trainee cap: a trainee's in a skirmish")
+    check(Planner.unitCap(sk, 0.01, 0x01), 0.01, "trainee cap: not another unit's")
+    check(Planner.unitCap(sk, 0.15, 0x02), 0.15, "trainee cap: never below the style's")
+    local ch = style("careful")
+    ch.trainees = { ids = { 0x02 }, target = 9 }
+    check(Planner.unitCap(ch, 0.01, 0x02), 0.01, "trainee cap: not in a chapter")
+    local function risky()
+        local C = blue(0x02, 1, 2, 0, { hp = 10 })
+        local E = red(0x81, 1, 0, { hp = 5 })
+        return boardOf(C, E), sightOf {
+            reach = { [0x02] = tiles({ 2, 0 }) },
+            fc = { [0x02] = { [0x81] = { ["2,0"] = fc { hit = 88, dmg = 9, hits = 1, killsTarget = true,
+                                                        counters = true, counterHit = 100,
+                                                        counterDmg = 99, counterHits = 1,
+                                                        exp = taught(1, 8, 30) } } } },
+        }
+    end
+    local b1, s1 = risky()
+    local _, inChapter = Planner.plan(B, b1, s1, ch)
+    check(attacker(inChapter), nil, "trainee cap: in a chapter careful refuses the 3% blow")
+    local b2, s2 = risky()
+    local _, inSkirmish = Planner.plan(B, b2, s2, sk)
+    check(attacker(inSkirmish), 2, "trainee cap: in a skirmish the trainee strikes")
+end
+
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;
 -- A's and C's blows take 5 each, for sure, so neither kills alone. A learns 40 from the kill, C
 -- 10: C chips first and A finishes, the kill read at the HP C's blow leaves E. (Without the

@@ -262,15 +262,21 @@ end
 -- gets (run trs6: two escorts took 16 of 21 kills, most on their own phase while trainees
 -- waited). Its chip is not charged: it softens for a trainee to finish. Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
-function M.traineeCredit(W, style, charId, exp, kill)
+-- style.trainees' ids as a set (nil: no trainees), built once per trainees table
+local function traineeSet(style)
     local t = style and style.trainees
-    if not t or not t.ids or exp <= 0 then return 0 end
+    if not t or not t.ids then return nil end
     local set = traineeSets[t]
     if not set then
         set = {}
         for _, id in ipairs(t.ids) do set[id] = true end
         traineeSets[t] = set
     end
+    return set
+end
+function M.traineeCredit(W, style, charId, exp, kill)
+    local set = traineeSet(style)
+    if not set or exp <= 0 then return 0 end
     if set[charId] then return W.exp * M.TRAINEE_EXP * exp end
     if style.skirmish and kill and kill > 0 then return -W.exp * M.TRAINEE_EXP * exp * kill end
     return 0
@@ -280,6 +286,22 @@ end
 -- FR-010): fixed, never drawn, so a pinned run reproduces exactly. A plan over it never
 -- outranks one under it, whatever it gains: a weight can be outbid, a cap cannot.
 M.CAPS = { careful = 0.01, even = 0.05, bold = 0.15 }
+
+-- A trainee's cap in a skirmish (style.skirmish): a death there is reloaded (campaign.lua's
+-- skirmish), so it costs a retry, not the unit. The cap is still a bound: each try is about a
+-- minute of CPU and a band gets SKIRMISH_TRIES of them, so it is the even style's 5%, not the
+-- bold 15%. Over ten risky phases 5% each still finishes a try clean 60% of the time, and two
+-- tries 84% (at 15%, 20% and 36%). Under the careful 1% an L1-2 trainee next to a monster is
+-- refused almost every attack (run trs7: trainees struck 6 times in a 10-turn skirmish).
+M.SKIRMISH_TRAINEE_CAP = 0.05
+-- The cap `charId` is admitted at: the style's, or a trainee's in a skirmish if higher. Pure.
+function M.unitCap(style, cap, charId)
+    if style and style.skirmish then
+        local set = traineeSet(style)
+        if set and set[charId] then return math.max(cap, M.SKIRMISH_TRAINEE_CAP) end
+    end
+    return cap
+end
 
 -- Whether death chance `d` is within `cap`: a sum of branch products can land a few ulps over a
 -- chance that is at the cap, and that is not an excess.
@@ -1149,6 +1171,8 @@ function M.plan(Bot, board, sight, style, opts)
     if not W then error("planner.lua: no weights for style " .. tostring(style.aggression)) end
     local cap = M.CAPS[style.aggression]
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
+    -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
+    local function capOf(charId) return M.unitCap(style, cap, charId) end
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
     local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
@@ -2221,7 +2245,7 @@ function M.plan(Bot, board, sight, style, opts)
             for _, a in ipairs(goal and c.acts or {}) do
                 local t = turnsTo(c.unit, goal.tile, endTile(a), goal.beside)
                 if t and goal.turns - t > M.DUST
-                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), cap)
+                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), capOf(c.unit.charId))
                     -- and a Drop's unit set down within it too
                     and M.admits((setDown(a, {})), cap) then
                     ranked[#ranked + 1] = { a = a, g = goal.turns - t }
@@ -2356,9 +2380,10 @@ function M.plan(Bot, board, sight, style, opts)
         local capExceed = 0
         for _, pr in ipairs(st.protected) do
             if firstCall then pr.first = pr.die end
-            local over = M.admits(pr.die, cap) and 0 or pr.die - cap
+            local pcap = capOf(pr.charId)
+            local over = M.admits(pr.die, pcap) and 0 or pr.die - pcap
             local capDie = capDieOf(pr)
-            local capOver = M.admits(capDie, cap) and 0 or capDie - cap
+            local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
             capExceed = math.max(capExceed, capOver)
             rank.admitted = rank.admitted and capOver == 0
             rank.max_exceed = math.max(rank.max_exceed, over)
@@ -3427,7 +3452,7 @@ function M.plan(Bot, board, sight, style, opts)
                 end
                 for _, pr in ipairs(st.protected) do
                     local d = capDieOf(pr)
-                    if seated[pr.id] and not M.admits(d, cap) and (not most or d > most) then
+                    if seated[pr.id] and not M.admits(d, capOf(pr.charId)) and (not most or d > most) then
                         worst, most = pr.id, d
                     end
                 end
