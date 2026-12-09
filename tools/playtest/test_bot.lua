@@ -14019,8 +14019,8 @@ do
     local acts = B.unarm(party, {}, { 1 })
     local said = {}
     for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
-    check(table.concat(said, ","), "give 2 0x1F,give 2 0x14,give 3 0x15,give 3 0x2,give 4 0x38",
-          "wall: every escort gives its weapons, the strongest too; a trainee's, a staff and a Vulnerary stay")
+    check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
+          "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
     -- a full convoy stops the gives
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end

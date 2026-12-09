@@ -1203,8 +1203,8 @@ local function test_a_refused_band_gives_way_to_the_next()
 end
 test_a_refused_band_gives_way_to_the_next()
 
--- A skirmish's wall (Bot.unarm): before it every escort puts its weapons in the convoy; the
--- trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
+-- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
+-- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
 -- and the line says what was put away. Run against a convoy the fake keeps.
 local function test_a_skirmish_walls_its_escorts()
     local g = skirmishGame({ "won" }, GROWING, 3)
@@ -1243,12 +1243,17 @@ local function test_a_skirmish_walls_its_escorts()
     local put = {}
     for _, a in ipairs(l and l.escorts_unarmed or {}) do put[#put + 1] = a.unit end
     table.sort(put)
-    -- fielded: the trainee 0x04 and escorts; every escort is unarmed, the strongest too
+    -- fielded: the trainee 0x04 and escorts; the highest-level escort fielded keeps its arms
+    local level, keeper = {}, nil
+    for _, u in ipairs(roster()) do level[u.charId] = u.level end
+    for id in pairs(deploy) do
+        if id ~= 0x04 and (not keeper or level[id] > level[keeper]) then keeper = id end
+    end
     local want = {}
-    for id in pairs(deploy) do if id ~= 0x04 then want[#want + 1] = id end end
+    for id in pairs(deploy) do if id ~= 0x04 and id ~= keeper then want[#want + 1] = id end end
     table.sort(want)
-    check(#want > 1, true, "wall: the skirmish fields escorts")
-    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort is unarmed")
+    check(#want > 0, true, "wall: the skirmish fields an escort besides the strongest")
+    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort but the strongest is unarmed")
     -- the world map gives no convoy: each wall's weapons go back at the next prep screen (the
     -- next skirmish's or chapter's), all but the last skirmish's, with no prep after it
     local given = 0
