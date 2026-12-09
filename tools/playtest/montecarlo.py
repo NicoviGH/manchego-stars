@@ -433,7 +433,7 @@ def records_of(task, text, where, log_path):
     names its run dir. A campaign the bot played that left no end line was cut by run.sh: its
     end is a `crashed` record in run.sh's words (#665). Each attempt's prep (a chapter line's
     `prep`: what the convoy gave and took and the shop bought) goes on that attempt's BOTRUN
-    record as `supply` and `buys`. Every record names the bot commit that played it
+    record as `supply`, `buys` and `shop`. Every record names the bot commit that played it
     (`bot_commit`, #764). A worker that left neither says why it has none, from its log."""
     recs = parse_lines(text, BOTRUN)
     lines = parse_lines(text, CAMPAIGN)
@@ -450,6 +450,8 @@ def records_of(task, text, where, log_path):
             # each seal's promotion: who, the class it left, the menu's classes, the one taken
             # and the rule's reason (Bot.pickBranch)
             r['promotions'] = p.get('promotions') or []
+            # the shop's record: gold before/after, reserve, each purchase with price and why
+            r['shop'] = p.get('shop')
         # every record says it: a chapter with no line (a Lua error cut it short) is unknown
         r['stale'] = stale_start(bots.get(r.get('chapter')), r.get('instrument'))
     ends = [c for c in lines if c.get('chapter') is None]

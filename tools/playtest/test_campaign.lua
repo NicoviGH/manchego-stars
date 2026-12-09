@@ -97,6 +97,7 @@ local function fakeGame(o)
         stock = function() return o.stock or {} end,
         buy = function(p)
             g.bought[#g.bought + 1] = p
+            o.gold = (o.gold or 0) - (p.price or 0)   -- the purse pays, as the game does
             g.calls[#g.calls + 1] = "buy"
             return true
         end,
@@ -528,6 +529,14 @@ local function test_between_deploys_shops_promotes()
     local buys = ls[1].prep[1].buys
     check(#buys, 2, "the chapter's record lists what the shop bought")
     check(buys[1].unit .. ":" .. buys[1].item, "1:108", "each buy names its unit and item")
+    local rec = ls[1].prep[1].shop
+    check(rec.gold_before, 10000, "the shop record keeps the gold before")
+    check(#rec.bought, 2, "the shop record lists each purchase")
+    check(rec.bought[1].item .. ":" .. rec.bought[1].for_charId .. ":" .. rec.bought[1].price
+        .. ":" .. rec.bought[1].why, "108:1:300:essential", "with its buyer, price and why")
+    check(rec.reserve, 600, "and the reserve: the 600 the essentials took")
+    check(#rec.sold, 0, "nothing is sold")
+    check(rec.gold_after, 9400, "and the purse read back after")
     check(ls[1].team.reasons[2].why, "covers", "the record says why each unit was fielded")
     check(ls[1].demands[1].id, "sustain", "and what the map asked")
     -- the whole pick goes to the attempt's record (fwd1 A): the benched too, and what each
@@ -545,6 +554,41 @@ local function test_between_deploys_shops_promotes()
     check(pick and #pick.uncovered, 0, "the pick: every demand with an answerer has one fielded")
 end
 test_between_deploys_shops_promotes()
+
+-- The hoard's upgrade into a full bag: the item it replaces goes to the convoy first (the shop
+-- record's `stored`), then the buy; the record's price is what the purse paid, not the listing.
+local function test_between_stores_to_make_room_and_records_the_paid_price()
+    local iron = { id = 0x10, kind = "weapon", type = "sword", usable = true, uses = 40,
+                   maxUses = 40, might = 5, hit = 90, crit = 0 }
+    local stock = { { item = 0x11, price = { 450, 450, 450, 450 }, kind = "weapon", type = "sword",
+                      maxUses = 40, might = 9, hit = 80, crit = 0 } }
+    local g = fakeGame({ cap = 1, gold = 10000, stock = stock, random = cycle({ 0.1 }),
+                         convoy = {}, chapters = { { id = 1 } } })
+    g.api.roster = function()
+        local r = roster()
+        r[1].canUse = { [0x11] = true }
+        r[1].items = { iron, iron, iron, iron, iron }
+        return r
+    end
+    g.api.convoy = function() return {} end
+    -- the game charges two thirds of the listing, as the world map's shop did in the replay
+    g.api.buy = function(p)
+        g.bought[#g.bought + 1] = p
+        g.calls[#g.calls + 1] = "buy"
+        g.gold = (g.gold or 10000) - p.price * 2 // 3
+        return true
+    end
+    g.api.gold = function() return g.gold or 10000 end
+    Campaign.run(g.api)
+    local rec = lines(g)[1].prep[1].shop
+    check(table.concat(g.calls, ","), "give,buy", "a full bag gives to the convoy, then buys")
+    check(#rec.stored, 1, "the record lists what went to the convoy")
+    check(rec.stored[1].item .. ":" .. rec.stored[1].from_charId, "16:1", "its item and holder")
+    check(rec.bought[1].price, 300, "the price is what the purse paid")
+    check(rec.bought[1].listed, 450, "the listing is kept beside it")
+    check(rec.gold_after, 9700, "and gold after is the purse")
+end
+test_between_stores_to_make_room_and_records_the_paid_price()
 
 -- The convoy (the party plan's PR 2): a fielded unit takes its weapon from the convoy before
 -- the shop, so the shop buys none of it; a seal comes out after the shop and is used; the
