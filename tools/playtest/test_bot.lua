@@ -5899,11 +5899,35 @@ do
     local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
     local _, rec, cost = Planner.plan(B, b2, s2, sk)
     check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
-    check(cost and cost.steered, true, "skirmish credit: and it says so")
+    -- (cost.steered stays a floor: the strong kill's charge screens its plan out before the
+    -- judge, and only judged plans are compared, so this pick is not counted as steered)
+    check(cost and cost.steered, nil, "skirmish credit: a plan screened out is not counted")
     local W = Planner.WEIGHTS.careful
     check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
           "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
     check(Planner.skirmishProgress(W, st, W.exp * 100), 0, "skirmish credit: none in a chapter")
+    -- a strong unit's kill in a skirmish is experience no trainee gets: charged, at its chance
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 1), -W.exp * 40, "skirmish credit: a strong kill is charged")
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 0.5), -W.exp * 20, "skirmish credit: at its chance")
+    check(Planner.traineeCredit(W, sk, 0x01, 10, 0), 0, "skirmish credit: a strong chip is not")
+    check(Planner.traineeCredit(W, st, 0x01, 40, 1), 0, "skirmish credit: nor a strong kill in a chapter")
+    -- the trainee's kill teaches 10, the strong unit's 40: without the charge both plans near
+    -- the rout alike and the trainee's 10 is all that splits them; with it the strong kill also
+    -- costs 40, so the trainee's ranks first by more than its own credit
+    local b3, s3 = sureKills(taught(1, 20, 40), taught(1, 8, 10))
+    local _, r3 = Planner.plan(B, b3, s3, sk)
+    check(attacker(r3), 2, "skirmish credit: the trainee kills, not the strong unit")
+    -- with no trainee in reach the strong unit still kills: the rout outranks the charge
+    local A = blue(0x01, 0, 0, 0)
+    local C = blue(0x02, 1, 2, 0)
+    local E = red(0x81, 1, 0, { hp = 5 })
+    local b4, s4 = boardOf(A, C, E), sightOf {
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 2, 0 }) },
+        fc = { [0x01] = { [0x81] = { ["0,0"] = fc { hit = 100, dmg = 9, hits = 1,
+                                                    killsTarget = true, exp = taught(1, 20, 40) } } } },
+    }
+    local _, r4 = Planner.plan(B, b4, s4, sk)
+    check(attacker(r4), 1, "skirmish credit: no trainee in reach, the strong unit kills")
 end
 
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;

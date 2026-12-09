@@ -246,19 +246,23 @@ M.TRAINEE_EXP = 1
 -- A skirmish has no goal but the rout, which every plan nears alike, so its whole point is the
 -- trainees' experience: in a skirmish style (style.skirmish, campaign.lua's skirmish) the
 -- credit also counts as progress, SKIRMISH_TRAINEE_TURNS turns per level (100) the plan
--- teaches its trainees, so a trainee's kill outranks a strong unit's of about equal progress
--- (a 40-point kill is 1.2 turns). Progress ranks after the cap, the forfeits and the win, so it
+-- teaches its trainees (less what a strong unit's kills take from them, M.traineeCredit), so a
+-- trainee's kill outranks a strong unit's of about equal progress (a 40-point kill is 1.2 turns). Progress ranks after the cap, the forfeits and the win, so it
 -- never buys a risk over the cap nor delays a rout the plan completes. In a story chapter it is
 -- 0: there the credit stays in `value`, after the progress. Pure.
 M.SKIRMISH_TRAINEE_TURNS = 3
 function M.skirmishProgress(W, style, trained)
-    if not (style and style.skirmish) or not trained or trained <= 0 then return 0 end
+    if not (style and style.skirmish) or not trained or trained == 0 then return 0 end
     return M.SKIRMISH_TRAINEE_TURNS * trained / (W.exp * M.TRAINEE_EXP * 100)
 end
 
--- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). Pure.
+-- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
+-- skirmish a non-trainee's kill (`kill`: its chance) is charged the same credit: the band's
+-- experience is all the skirmish is for, and a kill a strong unit takes is experience no trainee
+-- gets (run trs6: two escorts took 16 of 21 kills, most on their own phase while trainees
+-- waited). Its chip is not charged: it softens for a trainee to finish. Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
-function M.traineeCredit(W, style, charId, exp)
+function M.traineeCredit(W, style, charId, exp, kill)
     local t = style and style.trainees
     if not t or not t.ids or exp <= 0 then return 0 end
     local set = traineeSets[t]
@@ -267,7 +271,9 @@ function M.traineeCredit(W, style, charId, exp)
         for _, id in ipairs(t.ids) do set[id] = true end
         traineeSets[t] = set
     end
-    return set[charId] and W.exp * M.TRAINEE_EXP * exp or 0
+    if set[charId] then return W.exp * M.TRAINEE_EXP * exp end
+    if style.skirmish and kill and kill > 0 then return -W.exp * M.TRAINEE_EXP * exp * kill end
+    return 0
 end
 
 -- The most predicted death chance a style accepts for any protected unit in a plan (ADR 0384,
@@ -566,7 +572,7 @@ local function score(act, st, W, style, reads)
             -- at the HP the plan leaves the target: a kill an earlier blow of the plan set up is
             -- this unit's, so the plan's chip and finish train the finisher
             local exp = taught(f.exp, f.joint, hp, act.unitHp)
-            fx.trained = M.traineeCredit(W, style, act.unit, exp)
+            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill)
             v = v + W.dealt * earned * target + W.kill * kill * worth + W.exp * exp + fx.trained
         end
         if f.counters then
@@ -4030,7 +4036,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- Whether the trainees' experience credit (M.traineeCredit) changed the rank's pick: the
     -- plans the pick chose among (the finalists after a lookahead, else every playable one)
     -- ranked again with each plan's credit taken out of its value. A plan the credit only let
-    -- the beam find is not counted: the beam's search is not replayed without it.
+    -- the beam find is not counted: the beam's search is not replayed without it; nor one the
+    -- credit (a skirmish's charge on a strong kill) screened out before the judge. A floor.
     local rankPick = best
     if best and (best.trained or 0) > 0 then
         local pool = {}
