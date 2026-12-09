@@ -1203,8 +1203,8 @@ local function test_a_refused_band_gives_way_to_the_next()
 end
 test_a_refused_band_gives_way_to_the_next()
 
--- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
--- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
+-- A skirmish's wall (Bot.unarm): before it every escort puts its weapons in the convoy; the
+-- trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
 -- and the line says what was put away. Run against a convoy the fake keeps.
 local function test_a_skirmish_walls_its_escorts()
     local g = skirmishGame({ "won" }, GROWING, 3)
@@ -1243,28 +1243,59 @@ local function test_a_skirmish_walls_its_escorts()
     local put = {}
     for _, a in ipairs(l and l.escorts_unarmed or {}) do put[#put + 1] = a.unit end
     table.sort(put)
-    -- fielded: the trainee 0x04 and escorts; the highest-level escort fielded keeps its arms
-    local level, keeper = {}, nil
-    for _, u in ipairs(roster()) do level[u.charId] = u.level end
-    for id in pairs(deploy) do
-        if id ~= 0x04 and (not keeper or level[id] > level[keeper]) then keeper = id end
-    end
+    -- fielded: the trainee 0x04 and escorts; every escort is unarmed, the strongest too
     local want = {}
-    for id in pairs(deploy) do if id ~= 0x04 and id ~= keeper then want[#want + 1] = id end end
+    for id in pairs(deploy) do if id ~= 0x04 then want[#want + 1] = id end end
     table.sort(want)
-    check(#want > 0, true, "wall: the skirmish fields an escort besides the strongest")
-    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort but the strongest is unarmed")
+    check(#want > 1, true, "wall: the skirmish fields escorts")
+    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort is unarmed")
     -- the world map gives no convoy: each wall's weapons go back at the next prep screen (the
     -- next skirmish's or chapter's), all but the last skirmish's, with no prep after it
     local given = 0
     for _, x in ipairs(g.lines) do given = given + #(x.escorts_unarmed or {}) end
     local last = g.lines[#g.lines]
     check(takes, given - #(last.escorts_unarmed or {}), "wall: each weapon goes back at the next prep")
+    local pending = {}
+    for _, a in ipairs(last.escorts_unarmed or {}) do pending[a.unit] = true end
     for _, id in ipairs(put) do
-        check(#bags[id] >= 1, true, string.format("wall: 0x%02X holds a weapon again", id))
+        if not pending[id] then
+            check(#bags[id] >= 1, true, string.format("wall: 0x%02X holds a weapon again", id))
+        end
     end
+    -- the start record keeps what no prep has given back yet: chapter 2's start, the stop
+    -- after chapter 1's last won skirmish's
+    local stop1 = after(g, 1)
+    local lastWon
+    for _, x in ipairs(stop1) do if x.outcome == "won" then lastWon = x end end
+    check(g.records and g.records[2] and #(g.records[2].unarmed or {}), #(lastWon.escorts_unarmed or {}),
+          "wall: the start record keeps the weapons put away")
 end
 test_a_skirmish_walls_its_escorts()
+
+-- A resumed start whose record says a wall put weapons away (arrive's `unarmed`): its prep
+-- takes them back, with no memory of the skirmish
+local function test_a_resumed_start_takes_the_wall_back()
+    local g = fakeGame({ chapters = { { id = 1 } }, cap = 4, convoy = {} })
+    local stored = { { id = 0x02, uses = 30, kind = "weapon", usable = true } }
+    local took = {}
+    g.api.convoy = function() return stored end
+    g.api.take = function(a)
+        took[#took + 1] = string.format("0x%02X 0x%X", a.unit, a.item)
+        table.remove(stored, 1)
+        return true
+    end
+    local arrive = g.api.arrive
+    g.api.arrive = function(...)
+        local at = arrive(...)
+        if type(at) == "table" and at.chapter == 1 then
+            at.unarmed = { { act = "give", unit = 0x02, item = 0x02, uses = 30, why = "wall" } }
+        end
+        return at
+    end
+    Campaign.run(g.api)
+    check(took[1], "0x02 0x2", "resume: the prep takes the wall's weapon back")
+end
+test_a_resumed_start_takes_the_wall_back()
 
 local function test_a_stop_trains_until_its_bound()
     -- the trainee never catches up: SKIRMISHES_PER_STOP skirmishes, then the stop goes on

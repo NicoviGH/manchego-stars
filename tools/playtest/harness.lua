@@ -4904,8 +4904,11 @@ INSPECT.campaignApi = function(game)
                 log(string.format("campaign: WARNING chapter %d's start record predates the "
                     .. "carried team; it resumes with none", played))
             end
+            -- unarmed: the weapons a skirmish's wall put away before this start, which its prep
+            -- gives back (campaign.lua M.startRecord)
             return { chapter = played, carried = saved.carried or {},
-                     carriedUnknown = saved.carried == nil, bots = saved.bots }
+                     carriedUnknown = saved.carried == nil, bots = saved.bots,
+                     unarmed = saved.unarmed }
         end
         local stalled = INSPECT.watch("arrive")
         -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the

@@ -745,23 +745,16 @@ end
 
 -- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
 -- away block and never counter, and the trainees take every kill). The fielded units that are
--- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
--- but the strongest of them (the highest experience level holding a usable weapon: it stays
--- armed to chip, and a chip is no kill). A staff stays: a heal is no kill. Stops where the
--- convoy is full. -> the give acts, in order (each { act, unit, item, uses, why }). Pure.
+-- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, every
+-- one of them: one kept armed to chip took every kill instead (runs trs8, trs9: 16 of 21, 8 of
+-- them counters). A staff stays: a heal is no kill. Stops where the convoy is full. -> the give
+-- acts, in order (each { act, unit, item, uses, why }). Pure.
 function M.unarm(party, convoy, trainees)
     local isTrainee = {}
     for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
-    local keeper, best
-    for _, u in ipairs(party) do
-        local level = u.expLevel or u.level or 0
-        if not isTrainee[u.charId] and M.armed(u) and (not best or level > best) then
-            keeper, best = u.charId, level
-        end
-    end
     local L = ledger(party, convoy)
     for _, u in ipairs(party) do
-        if not isTrainee[u.charId] and u.charId ~= keeper then
+        if not isTrainee[u.charId] then
             -- from the last slot down: a give packs the bag
             for k = #L.bags[u.charId], 1, -1 do
                 local it = L.bags[u.charId][k]

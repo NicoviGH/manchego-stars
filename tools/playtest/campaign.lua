@@ -217,10 +217,13 @@ end
 -- it without an emulator.
 -- bots = the bot versions (montecarlo.py's instrument) that played the chapters before this
 -- start, oldest first, each once in a row; nil when a start it was resumed from never kept them
--- (ADR 0417: montecarlo.py resume says such a start is stale).
-function M.startRecord(game, ch, snap, carried, bots)
+-- (ADR 0417: montecarlo.py resume says such a start is stale). unarmed = the give acts of a
+-- skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes them back, a
+-- resumed one too.
+function M.startRecord(game, ch, snap, carried, bots, unarmed)
     return { game = game, chapter = ch, gold = snap.gold, party = snap.party,
-             convoy = snap.convoy, shops = snap.shops, carried = carried, bots = bots }
+             convoy = snap.convoy, shops = snap.shops, carried = carried, bots = bots,
+             unarmed = unarmed }
 end
 
 -- The bots that played every chapter before the next start: `bots` with this run's version
@@ -683,8 +686,9 @@ function M.run(api)
             end
             stop, cur = newStop(at.chapter), nil
             -- this chapter's preps (every attempt loads the start again) give them back
+            -- (a resumed start reads them from its start record, M.startRecord's `unarmed`)
             local rearm
-            rearm, unarmed = unarmed, nil
+            rearm, unarmed = unarmed or at.unarmed, nil
             local ch = at.chapter
             -- a resumed start or New Game's first map says who played before it; any later start
             -- was reached by this run playing the chapter before
@@ -704,7 +708,7 @@ function M.run(api)
                     table.sort(list)
                 end
                 local ok, swhy = api.save(ch, M.startRecord(info.game, ch, api.snapshot(ch), list,
-                                                            bots))
+                                                            bots, rearm))
                 if not ok then return "crashed", "save: " .. tostring(swhy) end
                 if api.startOnly == ch then
                     return "done", string.format("chapter %d's start is saved", ch)
