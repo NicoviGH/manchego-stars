@@ -842,6 +842,9 @@ function M.playoutRow(st, gameOver, play)
         ids[#ids + 1] = pr.id
         ends[pr.id] = gameOver[pr.charId] or nil
     end
+    -- an owed recruit the plan leaves unTalked (st.pending): its death is a death, as the rank
+    -- prices it (Goals.worth: one W.death), though it is no protected unit
+    for _, pr in ipairs(st.pending or {}) do ids[#ids + 1] = pr.id end
     local row = { st = st, over = 0, deaths = 0, dice = {} }
     for k = 1, M.PLAYOUT_DICE do
         local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
@@ -3034,6 +3037,16 @@ function M.plan(Bot, board, sight, style, opts)
         -- as any blue (#766: vanilla Ch10's Amelia was Talked over by plans that read her no
         -- death; the replan just after read 0.65 to 0.95, and she died)
         for _, r in ipairs(recruited) do protect(r, r.hp) end
+        -- the owed recruits the plan leaves unTalked and not already protected: the playout
+        -- judge counts their death (M.playoutRow), the rank's forfeit having priced it as lost[]
+        st.pending = {}
+        local taken = {}
+        for _, r in ipairs(recruited) do taken[r.id] = true end
+        for _, g in ipairs(greens) do
+            if not gameOver[g.charId] and not taken[g.id] and (st.recruits[g.id] or st.loose[g.id]) then
+                st.pending[#st.pending + 1] = { id = g.id, charId = g.charId }
+            end
+        end
         rank.game_over = overAll
         st.rank = rank
         admit(st)

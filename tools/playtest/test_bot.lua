@@ -1105,6 +1105,12 @@ do
         return { dead = plan == "b" and { [2] = true } or {} }
     end)
     check(row.deaths .. "/" .. row.over, "4/2", "playoutRow: the way's own death and the phase's")
+    -- a pending recruit (a green the plan leaves unTalked) dead after the phase is a death, as
+    -- the rank's forfeit reads it (Ch9: the judge picked a plan where Amelia died)
+    local withRecruit = { protected = st.protected, pending = { { id = 3, charId = 30 } },
+                          playWays = { { p = 1, plan = "c", dead = {} } } }
+    local rr = Planner.playoutRow(withRecruit, {}, function() return { dead = { [3] = true } } end)
+    check(rr.deaths .. "/" .. rr.over, "4/0", "playoutRow: a pending recruit's death counts")
     local bad = Planner.playoutRow(st, {}, function() return { ended = "timeout" } end)
     check(bad.failed, "timeout", "playoutRow: a failed playout stops the row")
     local r1, r2, r3 = { over = 0, deaths = 2 }, { over = 0, deaths = 1 }, { over = 1, deaths = 0 }
@@ -2177,6 +2183,24 @@ local function test_team_seats_the_only_free_talker()
     check(p.reasons[0x19].why, "covers", "reason: covers the talk")
 end
 test_team_seats_the_only_free_talker()
+
+-- A forced lord who can also Talk to the recruit must not stand in for the talker: the lord
+-- fights where the map sends him, and the recruit joined in 13 of 35 attempts with the dedicated
+-- talker fielded, 1 of 24 without (Ch9, judge-on laps).
+local function test_team_forced_talker_does_not_cover_the_talk()
+    local roster = { teamUnit(1, 0x01, "lord", { forced = true }), teamUnit(2, 0x02, "foot"),
+                     teamUnit(3, 0x19, "foot") }
+    local demands = { { id = "talk:28", kind = "talk", need = 1 } }
+    local answers = { [0x01] = { ["talk:28"] = true }, [0x19] = { ["talk:28"] = true } }
+    local p = team({ roster = roster, cap = 2, demands = demands, answers = answers })
+    check(csv(p.deploy), "1,25", "the forced lord and the dedicated talker are both fielded")
+    check(p.reasons[0x19].why, "covers", "reason: the dedicated talker covers the talk")
+    -- the lord alone can talk: he stays the talker and no seat is spent
+    answers[0x19] = {}
+    p = team({ roster = roster, cap = 2, demands = demands, answers = answers })
+    check(p.reasons[0x02].why, "fill", "no other talker: the lord covers it, the seat is filled")
+end
+test_team_forced_talker_does_not_cover_the_talk()
 
 local function test_team_ties_carried_then_earlier_joiner()
     local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "magic"),

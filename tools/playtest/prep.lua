@@ -173,6 +173,24 @@ function M.team(t)
             if answers(u, d.id) and left[d.id] > 0 then left[d.id] = left[d.id] - 1 end
         end
     end
+    -- A forced unit is fielded for the map's rule, not for a Talk: when another unit can talk the
+    -- recruit over, the forced one does not count as the talker and that unit still takes its
+    -- seat in the covering below (Ch9: the lord covered the Talk and the dedicated talker was
+    -- benched on strength; the recruit joined in 13 of 35 attempts with him fielded, 1 of 24
+    -- without). With no other talker the forced unit covers it, as before.
+    local function settleForced(u)
+        for _, d in ipairs(t.demands) do
+            if answers(u, d.id) and left[d.id] > 0 then
+                local other = false
+                if d.kind == "talk" then
+                    for _, c in ipairs(roster) do
+                        if c ~= u and not c.forced and answers(c, d.id) then other = true end
+                    end
+                end
+                if not other then left[d.id] = left[d.id] - 1 end
+            end
+        end
+    end
     -- the best unit by `key` (higher wins), ties to a carried unit, then slot order
     local function best(key)
         local top, topKey
@@ -191,7 +209,7 @@ function M.team(t)
     for _, u in ipairs(roster) do
         if u.forced and not taken[u.charId] then
             take(u, { why = "forced" })
-            settle(u)
+            settleForced(u)
         end
     end
     for _, charId in ipairs(t.style.deploy or {}) do
