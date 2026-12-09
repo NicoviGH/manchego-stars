@@ -498,6 +498,16 @@ function Board.occupied(mem, SYM, x, y)
     return false
 end
 
+-- Where a Canto unit's second move goes once its act has played: `canto` (the planner's tile,
+-- chosen before the act) if no unit stands there now, else nil -- the unit ends where it
+-- stands. An act's own event can fill the tile after the plan was made (a village's door
+-- hands over a recruit beside it, vanilla Ch12 s4003 turn 8: the A on the occupied tile was an
+-- illegal input and ended the run). Not asked of the planner: it cannot see the event's unit.
+function Board.cantoTile(mem, SYM, canto)
+    if canto and not Board.occupied(mem, SYM, canto.x, canto.y) then return canto end
+    return nil
+end
+
 -- The first unit with `charId` in the `count` slots from `base`, LEAN, or nil. The one owner
 -- of live lookup by character id (harness blue/red via Board.find); Board.unit is its snapshot twin.
 function Board.findIn(mem, SYM, base, count, charId)
@@ -760,6 +770,7 @@ function Board.bind(mem, SYM)
         convoyItems = function() return Board.convoyItems(mem, SYM) end,
         convoyFault = function() return Board.convoyFault(mem, SYM) end,
         occupied = function(x, y) return Board.occupied(mem, SYM, x, y) end,
+        cantoTile = function(canto) return Board.cantoTile(mem, SYM, canto) end,
         battle = function() return Board.battle(mem, SYM) end,
         itemUser = function() return Board.itemUser(mem, SYM) end,
         distance = Board.distance, weaponFor = Board.weaponFor, inMap = Board.inMap, place = Board.place,

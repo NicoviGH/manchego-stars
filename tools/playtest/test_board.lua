@@ -573,6 +573,18 @@ check(Board.terrainHealSkips({ state = Board.US_NOT_DEPLOYED }), true, "terrainH
 check(Board.terrainHealSkips({ state = Board.US_BIT16 }), true, "terrainHealSkips: US_BIT16")
 check(Board.terrainHealSkips({ state = Board.US_HAS_MOVED }), false, "terrainHealSkips: a unit that moved is healed")
 
+-- A Canto move planned before the act goes only to a tile still free after it (vanilla Ch12
+-- s4003: a village's recruit stood on the planned tile, and A on it was an illegal input).
+do
+    local m = fakeMem()
+    putUnit(m, SYM.gUnitArrayBlue, 27, { charId = 2, x = 5, y = 11 })
+    local mem = { u8 = m.u8, s8 = m.s8, u16 = m.u16, u32 = m.u32 }
+    local free = { x = 5, y = 10 }
+    check(Board.cantoTile(mem, SYM, free), free, "cantoTile: a free tile is kept")
+    check(Board.cantoTile(mem, SYM, { x = 5, y = 11 }), nil, "cantoTile: a tile a unit now stands on is dropped")
+    check(Board.cantoTile(mem, SYM, nil), nil, "cantoTile: no plan, no move")
+end
+
 -- Every `Board.<name>` sight.lua reads (api.Board: the table Board.bind returns, which the
 -- emulator hands it) must exist on that table. A name board.lua defines but bind() leaves out
 -- crashes only in the emulator (#709: terrainHealSkips), never in a test that passes the

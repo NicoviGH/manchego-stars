@@ -1514,6 +1514,7 @@ INSPECT.awaitActed = function(actorAddr, stopWhen, canto, talk)
         return acted() or controllerState() == "unit_selected"
     end, TUNE.combatFrames, talk and "talk" or true)
     if done and not acted() then
+        canto = BOARD.cantoTile(canto)   -- the act's own event may have filled the planned tile
         if canto and not cursorTo(canto.x, canto.y) then return false end
         if not guardedInput("confirm_move", "A", canto
                 and string.format("Canto moves the unit to (%d,%d)", canto.x, canto.y)
