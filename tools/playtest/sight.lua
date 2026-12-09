@@ -416,6 +416,7 @@ M.SCRIPT_HORIZON = 30
 -- (player_interface.c), so the turns left on turn T are End - T.
 M.GOALS = { [0] = "seize", [1] = "rout", [2] = "survive", [3] = "boss", [4] = "special" }
 M.CHAPTER_GOAL, M.CHAPTER_GOAL_TURN = 0x8C, 0x8D
+M.BATTLEMAP_KIND_SKIRMISH = 2   -- include/types.h, GetBattleMapKind's answer for a skirmish
 M.LAST_EVENT_TURN = 0xFF     -- eventinfo.c EvCheck02_TURN: turns are a byte (0xFF = open-ended)
 M.PHASES = { 0x00, 0x40, 0x80 }   -- gPlaySt.faction: blue, green, red
 
@@ -4115,6 +4116,12 @@ function M.new(outer)
         local data = call(S.GetROMChapterStruct, { api.chapter() })
         local g = { kind = M.GOALS[mem.u8(data + M.CHAPTER_GOAL)] or "special",
                     endTurn = mem.u8(data + M.CHAPTER_GOAL_TURN) }
+        -- a skirmish plays on a cleared story map (GetBattleMapKind: the node's chapter, its
+        -- story already cleared) and is won by routing its monsters, whatever goal the story
+        -- chapter's data names
+        if S.GetBattleMapKind and call(S.GetBattleMapKind, {}) == M.BATTLEMAP_KIND_SKIRMISH then
+            g.kind, g.skirmish = "rout", true
+        end
         for y = 0, h - 1 do
             for x = 0, w - 1 do
                 local cmd = call(S.GetAvailableTileEventCommand, { x, y })

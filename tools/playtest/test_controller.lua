@@ -1105,6 +1105,14 @@ check(C.chapterWon(22, reads({ chapter = 23, menuUp = false })), true, "the chap
 check(C.chapterWon(31, reads({ chapter = 31, menuUp = true, menuByte = PLAYED_THROUGH })), true,
     "an enemy phase ended by the game's end")
 check(C.chapterWon(31, reads({ chapter = 31, menuUp = false })), false, "an enemy phase still running")
+-- a skirmish ends back on the world map with the chapter index unchanged: won once it is back
+do
+    local r = reads({ chapter = 3, menuUp = false })
+    r.skirmishBack = function(start) return start == 3 end
+    check(C.chapterWon(3, r), true, "a skirmish back on the world map: won")
+    r.skirmishBack = function() return false end
+    check(C.chapterWon(3, r), false, "a skirmish still on its map: not yet")
+end
 
 -- a start sampled while the game is already finished is loud, not a win from the first call
 check(C.sampleStart(reads({ chapter = 22, menuUp = false })), 22, "the start is the chapter index")

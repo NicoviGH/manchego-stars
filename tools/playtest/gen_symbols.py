@@ -416,6 +416,7 @@ WANTED = [
     'gWMNodeData',              # struct GMapNodeData[] (stride 0x20): armory +0C, vendor +10,
                                 # secretShop +14, x +18, y +1A
     'GetNextUnclearedNode',     # the node of the next story chapter (worldmap_path.c)
+    'GetBattleMapKind',         # story, dungeon or skirmish: a skirmish is a Rout (worldmap_path.c)
     'MakeNewItem',              # an item at full uses, as the shop makes its stock (bmitem.c)
     'IsCharacterForceDeployed', # the prep screen's forced-unit check (prep_unitselect.c)
     # campaign.lua's convoy (the party plan's PR 2): the Supply screen's own container calls.

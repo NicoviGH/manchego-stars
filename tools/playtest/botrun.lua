@@ -986,6 +986,7 @@ function M.run(api)
                   dice_advanced = api.info.dice_advanced,
                   bench = api.bench,
                   claims_played = played, claims_unplayed = unplayed, deaths = {}, kills = {},
+                  kills_enemy_phase = {},
                   deployed = {}, bot_faults = {}, watch_faults = {}, thefts = {}, drops = {},
                   dances = {}, dancer_fielded = M.dancerFielded(api.info.team), summons = {},
                   -- unsplit: the counter kills the judged phases left unsplit (sight's
@@ -1167,6 +1168,12 @@ function M.run(api)
     end
     local startFrame = api.frames()
     local startCosts = api.costs and api.costs() or {}
+    -- the army's growth over the attempt (army growth): the trainees the campaign chose and the
+    -- level curve they are behind (prep.lua M.trainees), and each fielded unit's level and
+    -- experience at the start, read again at the end (Bot.growthRecord)
+    rec.trainees = style.trainees
+    local growthStart = api.growth and api.growth() or nil
+    rec.steered = 0
     local turn = 0
     -- each budget's anomaly, once one is recorded (kind -> the anomaly): a decision a budget
     -- left one phase deep shows in the record, not only in the sum (#570: 32 calls ran out
@@ -1529,6 +1536,11 @@ function M.run(api)
             if d.faction == "red" and d.killer then
                 local k = tostring(d.killer)
                 rec.kills[k] = (rec.kills[k] or 0) + 1
+                -- those outside our phase too: a counter's kill, which a skirmish's wall
+                -- (Bot.unarm) is to leave to the trainees
+                if phase ~= "player" then
+                    rec.kills_enemy_phase[k] = (rec.kills_enemy_phase[k] or 0) + 1
+                end
                 if d.ours then explore.fell(d.charId) end
             end
         end
@@ -1560,6 +1572,7 @@ function M.run(api)
                 end
             end
         end
+        if growthStart then rec.exp = Bot.growthRecord(growthStart, api.growth(), rec.kills) end
         local party = {}
         local ok, list = pcall(api.party or function() return {} end)
         for _, c in ipairs(ok and list or {}) do party[c] = true end
@@ -1725,7 +1738,8 @@ function M.run(api)
                 diag.ref, outcome, why))
             return false, why, nil
         end
-        api.emit(M.PREFIX .. Json.encode(rec))
+        -- a skirmish is no chapter attempt: campaign.lua writes its SKIRMISH line
+        if not api.info.skirmish then api.emit(M.PREFIX .. Json.encode(rec)) end
         -- what this attempt showed, for campaign.lua's retry (Timeline, #765): handed back with
         -- the record, never printed in its line (the trace holds every event it is read from)
         rec.timeline = seenLine.result()
@@ -2078,6 +2092,8 @@ function M.run(api)
                         stalled = false   -- one changed act is the change; the rest plans freely
                         rec.plans.made = rec.plans.made + 1
                         cost = cost or {}
+                        -- the trainees' experience credit changed the rank's pick (planner.lua)
+                        if cost.steered then rec.steered = rec.steered + 1 end
                         rec.plans.phases = rec.plans.phases + (cost.phases or 0)
                         rec.plans.averaged = rec.plans.averaged + (cost.averaged or 0)
                         rec.plans.unsplit = rec.plans.unsplit + (cost.unsplit or 0)

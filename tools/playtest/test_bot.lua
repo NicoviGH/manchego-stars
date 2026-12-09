@@ -5981,6 +5981,109 @@ do
           "experience: a unit that cannot gain levels adds nothing")
 end
 
+-- test_planner_feeds_the_kill_to_a_trainee (army growth): A and C each kill E for sure, and the
+-- kill teaches each 40. Without trainees the two tie and the key gives it to A; with C a trainee
+-- (style.trainees, Bot.trainees' pick) C takes it, and the plan says the credit steered it.
+do
+    local board, sight = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, plain, plainCost = Planner.plan(B, board, sight, style("careful"))
+    check(attacker(plain), 1, "trainee: without one, the tie goes to A")
+    check(plainCost and plainCost.steered, nil, "trainee: no credit, nothing steered")
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, rec, cost = Planner.plan(B, b2, s2, st)
+    check(attacker(rec), 2, "trainee: the kill goes to the trainee")
+    check(cost and cost.steered, true, "trainee: the credit changed the pick")
+    -- the credit is the trainee's taught experience at W.exp again; a non-trainee earns none
+    local W = Planner.WEIGHTS.careful
+    check(Planner.traineeCredit(W, st, 0x02, 40), W.exp * 40, "trainee: credit = W.exp per point")
+    check(Planner.traineeCredit(W, st, 0x01, 40), 0, "trainee: none for another unit")
+    -- its bound: a whole level's credit is below one death, for every style
+    for name, w in pairs(Planner.WEIGHTS) do
+        check(w.exp * Planner.TRAINEE_EXP * 100 < w.death, true,
+              "trainee: a level's credit is below a death (" .. name .. ")")
+    end
+end
+
+-- test_a_skirmish_feeds_the_trainee_ahead_of_value (army growth): A's kill teaches A 40, C's
+-- teaches the trainee C 15. In a chapter the credit stays in value (A's 12 against C's 4.5 + 4.5):
+-- A kills. In a skirmish the trainee's experience is progress, ranked before value: C kills.
+do
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b1, s1 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, story = Planner.plan(B, b1, s1, st)
+    check(attacker(story), 1, "skirmish credit: in a chapter, value decides (A)")
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, rec, cost = Planner.plan(B, b2, s2, sk)
+    check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
+    -- (cost.steered stays a floor: the strong kill's charge screens its plan out before the
+    -- judge, and only judged plans are compared, so this pick is not counted as steered)
+    check(cost and cost.steered, nil, "skirmish credit: a plan screened out is not counted")
+    local W = Planner.WEIGHTS.careful
+    check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
+          "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
+    check(Planner.skirmishProgress(W, st, W.exp * 100), 0, "skirmish credit: none in a chapter")
+    -- a strong unit's kill in a skirmish is experience no trainee gets: charged, at its chance
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 1), -W.exp * 40, "skirmish credit: a strong kill is charged")
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 0.5), -W.exp * 20, "skirmish credit: at its chance")
+    check(Planner.traineeCredit(W, sk, 0x01, 10, 0), 0, "skirmish credit: a strong chip is not")
+    check(Planner.traineeCredit(W, st, 0x01, 40, 1), 0, "skirmish credit: nor a strong kill in a chapter")
+    -- the trainee's kill teaches 10, the strong unit's 40: without the charge both plans near
+    -- the rout alike and the trainee's 10 is all that splits them; with it the strong kill also
+    -- costs 40, so the trainee's ranks first by more than its own credit
+    local b3, s3 = sureKills(taught(1, 20, 40), taught(1, 8, 10))
+    local _, r3 = Planner.plan(B, b3, s3, sk)
+    check(attacker(r3), 2, "skirmish credit: the trainee kills, not the strong unit")
+    -- with no trainee in reach the strong unit still kills: the rout outranks the charge
+    local A = blue(0x01, 0, 0, 0)
+    local C = blue(0x02, 1, 2, 0)
+    local E = red(0x81, 1, 0, { hp = 5 })
+    local b4, s4 = boardOf(A, C, E), sightOf {
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 2, 0 }) },
+        fc = { [0x01] = { [0x81] = { ["0,0"] = fc { hit = 100, dmg = 9, hits = 1,
+                                                    killsTarget = true, exp = taught(1, 20, 40) } } } },
+    }
+    local _, r4 = Planner.plan(B, b4, s4, sk)
+    check(attacker(r4), 1, "skirmish credit: no trainee in reach, the strong unit kills")
+end
+
+-- A trainee's cap in a skirmish (Planner.unitCap): C, the trainee, kills E 97% of the time
+-- (88 shown, two RNs); its 3% miss takes E's counter, which kills it. Careful's 1% refuses that
+-- blow; in a skirmish C is admitted at SKIRMISH_TRAINEE_CAP (a death there is reloaded) and strikes. Not in a chapter,
+-- and never for a unit that is no trainee.
+do
+    local W = Planner.WEIGHTS.careful
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    check(Planner.unitCap(sk, 0.01, 0x02), Planner.SKIRMISH_TRAINEE_CAP, "trainee cap: a trainee's in a skirmish")
+    check(Planner.unitCap(sk, 0.01, 0x01), 0.01, "trainee cap: not another unit's")
+    check(Planner.unitCap(sk, 0.15, 0x02), 0.15, "trainee cap: never below the style's")
+    local ch = style("careful")
+    ch.trainees = { ids = { 0x02 }, target = 9 }
+    check(Planner.unitCap(ch, 0.01, 0x02), 0.01, "trainee cap: not in a chapter")
+    local function risky()
+        local C = blue(0x02, 1, 2, 0, { hp = 10 })
+        local E = red(0x81, 1, 0, { hp = 5 })
+        return boardOf(C, E), sightOf {
+            reach = { [0x02] = tiles({ 2, 0 }) },
+            fc = { [0x02] = { [0x81] = { ["2,0"] = fc { hit = 88, dmg = 9, hits = 1, killsTarget = true,
+                                                        counters = true, counterHit = 100,
+                                                        counterDmg = 99, counterHits = 1,
+                                                        exp = taught(1, 8, 30) } } } },
+        }
+    end
+    local b1, s1 = risky()
+    local _, inChapter = Planner.plan(B, b1, s1, ch)
+    check(attacker(inChapter), nil, "trainee cap: in a chapter careful refuses the 3% blow")
+    local b2, s2 = risky()
+    local _, inSkirmish = Planner.plan(B, b2, s2, sk)
+    check(attacker(inSkirmish), 2, "trainee cap: in a skirmish the trainee strikes")
+end
+
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;
 -- A's and C's blows take 5 each, for sure, so neither kills alone. A learns 40 from the kill, C
 -- 10: C chips first and A finishes, the kill read at the HP C's blow leaves E. (Without the
@@ -6019,6 +6122,11 @@ do
     }
     local _, rec = Planner.plan(B, boardOf(A, C, E), sight, style("careful"))
     check(attacker(rec), 1, "experience: the cap holds")
+    -- and C a trainee: its credit never buys the risk over the cap either
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local _, trec = Planner.plan(B, boardOf(A, C, E), sight, st)
+    check(attacker(trec), 1, "trainee: the cap holds")
 end
 
 -- test_planner_stands_where_the_counter_teaches (#510 party plan, PR 3): at (1,0) E strikes A
@@ -6065,6 +6173,30 @@ do
     local _, rec = Planner.plan(B, boardOf(A, H, K), sight, style("careful"))
     check(rec and rec.rank.key and rec.rank.key:find("3>staff@0,1>1", 1, true) ~= nil, true,
           "experience: the healer the staff teaches heals: " .. tostring(rec and rec.rank.key))
+end
+
+-- test_a_trainee_healer_takes_the_heal (army growth): as above, but both staves teach 15; H heals
+-- on the key's tie unless K is a trainee, whose staff experience is credited again.
+do
+    local function heal(trainees)
+        local A = blue(0x01, 0, 0, 0, { hp = 10, maxhp = 20, minRange = false, acted = true })
+        local H = blue(0x02, 1, 1, 0, { minRange = false })
+        local K = blue(0x03, 2, 0, 1, { minRange = false })
+        local sight = sightOf {
+            reach = { [0x02] = tiles({ 1, 0 }), [0x03] = tiles({ 0, 1 }) },
+            staves = { [0x02] = { { slot = 0, amount = 10, exp = 15 } },
+                       [0x03] = { { slot = 0, amount = 10, exp = 15 } } },
+            heals = { [0x02] = { ["1,0"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } },
+                      [0x03] = { ["0,1"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } } },
+        }
+        local st = style("careful")
+        st.trainees = trainees
+        local _, rec = Planner.plan(B, boardOf(A, H, K), sight, st)
+        return rec and rec.rank.key or ""
+    end
+    check(heal(nil):find("2>staff@", 1, true) ~= nil, true, "trainee heal: the tie goes to H")
+    check(heal({ ids = { 0x03 }, target = 9 }):find("3>staff@0,1>1", 1, true) ~= nil, true,
+          "trainee heal: the trainee healer heals")
 end
 
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
@@ -14066,6 +14198,135 @@ do
     check(why, "mov", "pickBranch: and the reason names it")
     check((B.pickBranch(joshua, { swordmaster })), 1, "pickBranch: one row is no choice")
     check((B.pickBranch(joshua, { assassin, assassin })), 1, "pickBranch: a tie keeps the first row")
+end
+
+-- ── who trains (prep.lua M.trainees) ─────────────────────────────────────────────────────
+do
+    local function u(charId, level, o)
+        o = o or {}
+        return { charId = charId, level = level, exp = o.exp or 0, promoted = o.promoted or false,
+                 expLevel = level + (o.promoted and 20 or 0), forced = o.forced or false }
+    end
+    -- a lord (forced) L10, a promoted unit L3 (exp level 23), five growing units, one benched
+    local units = { u(1, 10, { forced = true }), u(2, 3, { promoted = true }), u(3, 9), u(4, 2),
+                    u(5, 7), u(6, 1), u(7, 4), u(8, 1) }
+    local team = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
+    local t = B.trainees(units, team)
+    -- curve: levels 1,2,4,7,9,10,23 -> lower median 7
+    check(t.target, 7, "the level curve is the team's median experience level")
+    -- the benched L1 (8) trains too (a skirmish fields it); the promoted and the lord at the
+    -- curve do not
+    check(table.concat(t.ids, ","), "6,8,4,7", "the units below the curve, benched too, furthest behind first")
+    local seen = {}
+    for _, id in ipairs(t.ids) do seen[id] = true end
+    check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")
+    -- a forced lord behind the curve trains: the game fields it, so it should grow
+    local lordBehind = { u(1, 3, { forced = true }), u(2, 9), u(3, 10), u(4, 8) }
+    check(table.concat(B.trainees(lordBehind, { [1] = true, [2] = true, [3] = true, [4] = true }).ids,
+                       ","), "1", "a forced lord behind the curve trains")
+    -- a dancer (no weapon, no staff rank) earns no credit, so it takes no slot of the five
+    local withDancer, all6 = {}, {}
+    for i = 1, 5 do withDancer[i] = u(i, 1); all6[i] = true end
+    withDancer[6] = u(6, 1); withDancer[6].fights = false; withDancer[6].heals = false
+    for i = 7, 13 do withDancer[i] = u(i, 20); all6[i] = true end
+    all6[6] = true
+    check(table.concat(B.trainees(withDancer, all6).ids, ","), "1,2,3,4,5",
+          "a dancer takes no trainee slot")
+    -- a unit at its level cap (exp 0xFF) grows no more
+    local capped = { u(1, 20), u(2, 20), u(5, 20), u(3, 2, { exp = 0xFF }), u(4, 3) }
+    check(table.concat(B.trainees(capped, { [1] = true, [2] = true, [3] = true, [4] = true,
+                                            [5] = true }).ids, ","),
+          "4", "a capped unit (exp 0xFF) is no trainee")
+    -- at most TRAINEES_MAX (the guides' 3-5)
+    local many, all = {}, {}
+    for i = 1, 12 do many[i] = u(i, i); all[i] = true end
+    check(#B.trainees(many, all).ids, 5, "at most five trainees")
+    check(B.TRAINEES_MAX, 5, "the cap is the guides' upper bound")
+    check(B.trainees({}, {}).target, nil, "no team: no curve")
+    -- the most stat points to gain (combat growth x levels behind the curve) trains first
+    local function g(charId, level, growth, o)
+        local x = u(charId, level, o)
+        x.combatGrowth, x.fights, x.heals = growth, not (o and o.healer), (o and o.healer) or false
+        return x
+    end
+    local team2 = {}
+    for i = 1, 9 do team2[i] = true end
+    local army = { g(1, 15, 200), g(2, 14, 200), g(3, 13, 200), g(4, 2, 120), g(5, 6, 260),
+                   g(6, 4, 230), g(7, 1, 150, { healer = true }), g(8, 3, 100) }
+    -- curve: 1,2,3,4,6,13,14,15 -> 4; below: 4 (L2), 7 (L1 healer), 8 (L3)... and 6? L4 is not below
+    local t2 = B.trainees(army, team2)
+    check(t2.target, 4, "growth: the curve")
+    check(table.concat(t2.ids, ","), "7,4,8", "growth: most points to gain first (no healer keeps up: one healer trains)")
+    army[#army + 1] = g(9, 20, 90, { healer = true })   -- a healer above the curve
+    -- (the curve is now 6: unit 6 at L4 is behind too)
+    -- curve 6: 4 (L2, 120 -> 480 points to gain), 6 (L4, 230 -> 460), 8 (L3, 100 -> 300)
+    check(table.concat(B.trainees(army, team2).ids, ","), "4,6,8",
+          "growth: a healer keeps up, so no healer trains; most points to gain first")
+    -- a L1 unit of 210 growth, 6 behind a curve of 7, outranks a L5 of 260, 2 behind
+    local farBehind = { g(1, 1, 210), g(2, 5, 260), g(3, 7, 0), g(4, 8, 0), g(5, 9, 0) }
+    check(table.concat(B.trainees(farBehind, { [2] = true, [3] = true, [4] = true, [5] = true,
+                                               [1] = true }).ids, ","), "1,2",
+          "growth: a high-growth unit far behind outranks a stronger one nearly caught up")
+    local wide = { g(1, 20, 0), g(2, 20, 0), g(3, 20, 0), g(7, 20, 0), g(4, 2, 120), g(5, 3, 260),
+                   g(6, 1, 230) }
+    check(table.concat(B.trainees(wide, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true,
+                                          [6] = true, [7] = true }).ids, ","), "5,6,4",
+          "growth: the most points to gain trains first")
+end
+
+-- Bot.unarm / Bot.rearm (a skirmish's wall): the escorts put their weapons away but the
+-- strongest, a staff stays, the trainees keep theirs; and afterwards each goes back
+do
+    local function w(id, uses, o)
+        o = o or {}
+        return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true }
+    end
+    local party = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },                     -- trainee
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x14, 30), w(0x1F, 20) } },       -- strongest escort
+        { charId = 3, level = 12, expLevel = 12, items = { w(0x02, 35), w(0x6C, 3, { kind = "heal" }),
+                                                          w(0x15, 20) } },
+        { charId = 4, level = 10, expLevel = 10, items = { w(0x4B, 30, { staff = true }), w(0x38, 35) } },
+    }
+    local acts = B.unarm(party, {}, { 1 })
+    local said = {}
+    for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
+          "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
+    -- a full convoy stops the gives
+    local full = {}
+    for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
+    check(#B.unarm(party, full, { 1 }), 1, "wall: no give past a full convoy")
+    -- back: each item the convoy still holds, to its holder
+    local after = {
+        { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },
+        { charId = 3, items = { w(0x6C, 3, { kind = "heal" }) } }, { charId = 4, items = { w(0x4B, 30, { staff = true }) } },
+    }
+    local convoy = { w(0x15, 20), w(0x02, 35), w(0x38, 35), w(0x02, 10) }
+    local back = B.rearm(acts, after, convoy)
+    said = {}
+    for _, a in ipairs(back) do said[#said + 1] = string.format("%s %d 0x%X/%d", a.act, a.unit, a.item, a.uses) end
+    check(table.concat(said, ","), "take 3 0x15/20,take 3 0x2/35,take 4 0x38/35",
+          "rearm: each put-away weapon back to its holder, the same item at the same uses")
+    -- a weapon spent elsewhere (not in the convoy at its uses) is not taken
+    check(#B.rearm(acts, after, { w(0x02, 34) }), 0, "rearm: only the item at its uses")
+end
+
+-- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;
+-- a benched unit is left out, and a promotion in between is said
+do
+    local start = { { charId = 3, onField = true, level = 4, exp = 50, promoted = false },
+                    { charId = 5, onField = false, level = 1, exp = 0, promoted = false },
+                    { charId = 7, onField = true, level = 10, exp = 90, promoted = false } }
+    local finish = { { charId = 3, onField = true, level = 5, exp = 20, promoted = false },
+                     { charId = 7, onField = true, level = 1, exp = 0, promoted = true } }
+    local g = B.growthRecord(start, finish, { ["3"] = 2 })
+    check(#g, 2, "growth: the fielded units only")
+    check(g[1].charId == 3 and g[1].level_start == 4 and g[1].exp_start == 50
+          and g[1].level_end == 5 and g[1].exp_end == 20 and g[1].kills == 2, true,
+          "growth: level and exp at both ends, and the kills")
+    check(g[2].kills, 0, "growth: no kill reads 0")
+    check(g[2].promoted_end, true, "growth: a promotion in the attempt is said")
 end
 
 if fails > 0 then

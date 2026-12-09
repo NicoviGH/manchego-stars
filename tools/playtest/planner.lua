@@ -234,10 +234,75 @@ M.WEIGHTS = {
              win = 100000, gold = 0.15, exp = 0.3 },
 }
 
+-- The trainees' experience (army growth; prep.lua Bot.trainees chooses them, campaign.lua puts
+-- them on style.trainees): a blow (or a heal) by a trainee earns W.exp again per point it teaches, on top
+-- of the W.exp every unit's blow earns, so of two blows equally safe and equally forward the
+-- trainee's ranks first and the strong units (a lord, a promoted unit: the game already teaches
+-- them less) soften for it (docs/research 0010). Its
+-- bound: a blow teaches at most 100 (a level), so the credit is at most W.exp * 100 = 30, below
+-- every style's death (60 at the least), and it sits in `value`, which ranks after the cap, the
+-- forfeits and the progress (ADMITTED): it never buys a goal, a turn or a risk over the cap.
+M.TRAINEE_EXP = 1
+
+-- A skirmish has no goal but the rout, which every plan nears alike, so its whole point is the
+-- trainees' experience: in a skirmish style (style.skirmish, campaign.lua's skirmish) the
+-- credit also counts as progress, SKIRMISH_TRAINEE_TURNS turns per level (100) the plan
+-- teaches its trainees (less what a strong unit's kills take from them, M.traineeCredit), so a
+-- trainee's kill outranks a strong unit's of about equal progress (a 40-point kill is 1.2 turns). Progress ranks after the cap, the forfeits and the win, so it
+-- never buys a risk over the cap nor delays a rout the plan completes. In a story chapter it is
+-- 0: there the credit stays in `value`, after the progress. Pure.
+M.SKIRMISH_TRAINEE_TURNS = 3
+function M.skirmishProgress(W, style, trained)
+    if not (style and style.skirmish) or not trained or trained == 0 then return 0 end
+    return M.SKIRMISH_TRAINEE_TURNS * trained / (W.exp * M.TRAINEE_EXP * 100)
+end
+
+-- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
+-- skirmish a non-trainee's kill (`kill`: its chance) is charged the same credit: the band's
+-- experience is all the skirmish is for, and a kill a strong unit takes is experience no trainee
+-- gets (run trs6: two escorts took 16 of 21 kills, most on their own phase while trainees
+-- waited). Its chip is not charged: it softens for a trainee to finish. Pure.
+local traineeSets = setmetatable({}, { __mode = "k" })
+-- style.trainees' ids as a set (nil: no trainees), built once per trainees table
+local function traineeSet(style)
+    local t = style and style.trainees
+    if not t or not t.ids then return nil end
+    local set = traineeSets[t]
+    if not set then
+        set = {}
+        for _, id in ipairs(t.ids) do set[id] = true end
+        traineeSets[t] = set
+    end
+    return set
+end
+function M.traineeCredit(W, style, charId, exp, kill)
+    local set = traineeSet(style)
+    if not set or exp <= 0 then return 0 end
+    if set[charId] then return W.exp * M.TRAINEE_EXP * exp end
+    if style.skirmish and kill and kill > 0 then return -W.exp * M.TRAINEE_EXP * exp * kill end
+    return 0
+end
+
 -- The most predicted death chance a style accepts for any protected unit in a plan (ADR 0384,
 -- FR-010): fixed, never drawn, so a pinned run reproduces exactly. A plan over it never
 -- outranks one under it, whatever it gains: a weight can be outbid, a cap cannot.
 M.CAPS = { careful = 0.01, even = 0.05, bold = 0.15 }
+
+-- A trainee's cap in a skirmish (style.skirmish): a death there is reloaded (campaign.lua's
+-- skirmish), so it costs a retry, not the unit. The cap is still a bound: each try is about a
+-- minute of CPU and a band gets SKIRMISH_TRIES of them, so it is the even style's 5%, not the
+-- bold 15%. Over ten risky phases 5% each still finishes a try clean 60% of the time, and two
+-- tries 84% (at 15%, 20% and 36%). Under the careful 1% an L1-2 trainee next to a monster is
+-- refused almost every attack (run trs7: trainees struck 6 times in a 10-turn skirmish).
+M.SKIRMISH_TRAINEE_CAP = 0.05
+-- The cap `charId` is admitted at: the style's, or a trainee's in a skirmish if higher. Pure.
+function M.unitCap(style, cap, charId)
+    if style and style.skirmish then
+        local set = traineeSet(style)
+        if set and set[charId] then return math.max(cap, M.SKIRMISH_TRAINEE_CAP) end
+    end
+    return cap
+end
 
 -- Whether death chance `d` is within `cap`: a sum of branch products can land a few ulps over a
 -- chance that is at the cap, and that is not an excess.
@@ -363,6 +428,24 @@ end
 -- Sets each rank's `behind` (M.outranks) from the most progress among the ranks `ok` allows
 -- (all when nil: a plan that may not be played is no measure), and returns the index of the
 -- best of those.
+-- Whether plan `best` (a plan state with its rank and `trained`, the trainees' credit in its
+-- value) is the pick of `pool` only thanks to the credit: some plan of the pool outranks it once
+-- every plan's credit is taken out of its value. Pure.
+function M.steered(best, pool)
+    local function bare(st)
+        local r = {}
+        for k, v in pairs(st.rank) do r[k] = v end
+        r.value = r.value - (st.trained or 0)
+        r.progress = r.progress - (st.trainedProgress or 0)
+        return r
+    end
+    local mine = bare(best)
+    for _, st in ipairs(pool) do
+        if st ~= best and M.outranks(bare(st), mine) then return true end
+    end
+    return false
+end
+
 function M.rebase(ranks, ok)
     local top
     for i, r in ipairs(ranks) do
@@ -511,10 +594,11 @@ local function score(act, st, W, style, reads)
             -- only the wound that outlasts the tile's heal: a fort heals it back at the start
             -- of the enemy's phase (#709, M.outlasting); the plan's own HP is the unhealed one
             local earned = M.outlasting(st.healOf(e), e, hp, dealt, kill)
-            v = v + W.dealt * earned * target + W.kill * kill * worth
-                -- at the HP the plan leaves the target: a kill an earlier blow of the plan
-                -- set up is this unit's, so the plan's chip and finish train the finisher
-                + W.exp * taught(f.exp, f.joint, hp, act.unitHp)
+            -- at the HP the plan leaves the target: a kill an earlier blow of the plan set up is
+            -- this unit's, so the plan's chip and finish train the finisher
+            local exp = taught(f.exp, f.joint, hp, act.unitHp)
+            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill)
+            v = v + W.dealt * earned * target + W.kill * kill * worth + W.exp * exp + fx.trained
         end
         if f.counters then
             -- the counter's risk is its chance to kill (a target dead before it answers takes
@@ -599,7 +683,11 @@ local function score(act, st, W, style, reads)
         -- the staff's amount the clamp leaves: what the target is short by, up to the amount
         local gain = Board.addHp(hp, act.amount, t.maxhp or hp) - hp
         -- and the experience the staff teaches the healer (the game's count, sight.staffExp)
-        v = v + W.heal * gain + (gain > 0 and W.exp * (act.exp or 0) or 0)
+        -- (a trainee healer's staff experience is credited as a trainee's blow is: the guides'
+        -- healers level by the staff, docs/research 0010)
+        local exp = gain > 0 and (act.exp or 0) or 0
+        fx.trained = M.traineeCredit(W, style, act.unit, exp)
+        v = v + W.heal * gain + W.exp * exp + fx.trained
         fx.heals = { id = t.id, hp = hp + gain }
         -- the game offers Staff only on someone hurt: a heal before the blow is no act
         fx.blocked = gain <= 0
@@ -1104,6 +1192,8 @@ function M.plan(Bot, board, sight, style, opts)
     if not W then error("planner.lua: no weights for style " .. tostring(style.aggression)) end
     local cap = M.CAPS[style.aggression]
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
+    -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
+    local function capOf(charId) return M.unitCap(style, cap, charId) end
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
     local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
@@ -1160,7 +1250,7 @@ function M.plan(Bot, board, sight, style, opts)
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
                     gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
-                    refreshed = {}, summons = {}, phantoms = {} }
+                    refreshed = {}, summons = {}, phantoms = {}, trained = 0 }
     -- the Phantoms (the game's summon characters): their deaths cost nothing (loss), not a unit's of the party
     for id in pairs(sight.phantoms and sight.phantoms() or {}) do start.phantoms[id] = true end
     -- who carries whom as the plan leaves it: [carried id] = { by = carrier id } while carried,
@@ -1925,7 +2015,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         local v, fx = score(a, st, W, style, reads)
         if fx.blocked then return nil end
-        local n = { base = st.base + v, acts = copy(st.acts), expect = copy(st.expect),
+        local n = { base = st.base + v, trained = (st.trained or 0) + (fx.trained or 0),
+                    acts = copy(st.acts), expect = copy(st.expect),
                     used = copy(st.used), tiles = copy(st.tiles), gone = copy(st.gone),
                     enemyHp = copy(st.enemyHp), hp = copy(st.hp), took = copy(st.took),
                     recruitHit = copy(st.recruitHit), win = st.win, bossWant = st.bossWant,
@@ -2293,7 +2384,7 @@ function M.plan(Bot, board, sight, style, opts)
             for _, a in ipairs(goal and c.acts or {}) do
                 local t = turnsTo(c.unit, goal.tile, endTile(a), goal.beside)
                 if t and goal.turns - t > M.DUST
-                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), cap)
+                    and M.admits((exposureRisk(a, a.unitHp, {}, odds)), capOf(c.unit.charId))
                     -- and a Drop's unit set down within it too
                     and M.admits((setDown(a, {})), cap) then
                     ranked[#ranked + 1] = { a = a, g = goal.turns - t }
@@ -2428,9 +2519,10 @@ function M.plan(Bot, board, sight, style, opts)
         local capExceed = 0
         for _, pr in ipairs(st.protected) do
             if firstCall then pr.first = pr.die end
-            local over = M.admits(pr.die, cap) and 0 or pr.die - cap
+            local pcap = capOf(pr.charId)
+            local over = M.admits(pr.die, pcap) and 0 or pr.die - pcap
             local capDie = capDieOf(pr)
-            local capOver = M.admits(capDie, cap) and 0 or capDie - cap
+            local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
             capExceed = math.max(capExceed, capOver)
             rank.admitted = rank.admitted and capOver == 0
             rank.max_exceed = math.max(rank.max_exceed, over)
@@ -3142,6 +3234,10 @@ function M.plan(Bot, board, sight, style, opts)
                                                        stolen = spoiled, reach = reached(st),
                                                        gone = M.GONE, released = released })
         local gain = progress(st)
+        -- a skirmish (style.skirmish): the trainees' experience counts as progress
+        -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
+        st.trainedProgress = M.skirmishProgress(W, style, st.trained)
+        gain = gain + st.trainedProgress
         local greenDie = 0
         for _, g in ipairs(greens) do
             -- a game-over green is admission's, not here. A recruit's death is a forfeit too, and
@@ -3546,7 +3642,7 @@ function M.plan(Bot, board, sight, style, opts)
                 end
                 for _, pr in ipairs(st.protected) do
                     local d = capDieOf(pr)
-                    if seated[pr.id] and not M.admits(d, cap) and (not most or d > most) then
+                    if seated[pr.id] and not M.admits(d, capOf(pr.charId)) and (not most or d > most) then
                         worst, most = pr.id, d
                     end
                 end
@@ -4019,6 +4115,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- original horizon, tagged `skipped`. A protected unit's death chance becomes that of dying
     -- in either phase, its branch-local first phase's kept, and the finalists are ranked again.
     local look = { calls = 0 }
+    local fin   -- the finalists the lookahead ranks again (the trainee credit's `steered` reads them)
     if now then now.stage, now.judged = "lookahead", #considered end
     if best and sight.nextPhase then
         local idx = {}
@@ -4028,7 +4125,7 @@ function M.plan(Bot, board, sight, style, opts)
         table.sort(idx, function(x, y)
             return M.outranks(judgedPlans[x].st.rank, judgedPlans[y].st.rank)
         end)
-        local fin = {}
+        fin = {}
         for i = 1, math.min(M.FINAL, #idx) do fin[i] = judgedPlans[idx[i]].st end
         look.trigger = M.triggers(fin, byId, ctx.threats, sight)
         -- the deep diagnostic (FR-019): this same second phase on every decision, whatever
@@ -4152,6 +4249,23 @@ function M.plan(Bot, board, sight, style, opts)
     look.wear = wearCalls > 0 and wearCalls or nil
     look.wear_skipped = wearSkipped > 0 and wearSkipped or nil
     cost.look.wear, cost.look.wear_cpu_s, cost.look.wear_skipped = wearCalls, wearCpu, wearSkipped
+    -- Whether the trainees' experience credit (M.traineeCredit) changed the rank's pick: the
+    -- plans the pick chose among (the finalists after a lookahead, else every playable one)
+    -- ranked again with each plan's credit taken out of its value. A plan the credit only let
+    -- the beam find is not counted: the beam's search is not replayed without it; nor one the
+    -- credit (a skirmish's charge on a strong kill) screened out before the judge. A floor.
+    local rankPick = best
+    if best and (best.trained or 0) > 0 then
+        local pool = {}
+        if look.extended then
+            for _, st in ipairs(fin or {}) do pool[#pool + 1] = st end
+        else
+            for _, j in ipairs(judgedPlans) do
+                if j.ok then pool[#pool + 1] = j.st end
+            end
+        end
+        cost.steered = M.steered(best, pool) or nil
+    end
     -- The playout judge (PT_PLAYOUT, #764, ADR 0510): the finalists (the best M.FINAL plans
     -- judged, by rank, as the lookahead's) are each played through the game's own enemy phase
     -- (opts.playout: harness's INSPECT.playout), cut and rewound, M.PLAYOUT_DICE times. Dice k
@@ -4193,6 +4307,8 @@ function M.plan(Bot, board, sight, style, opts)
         local pick = not failed and M.playoutPick(rows) or nil
         local changed = pick and pick.st ~= best
         if pick then best = pick.st end
+        -- the playout played another plan: the credit's pick is not the one played
+        if best ~= rankPick then cost.steered = nil end
         cost.playout = { plans = #rows + #wide, failed = failed, changed = changed or nil,
                          cpu_s = os.clock() - clock }
         best.playout = { failed = failed, changed = changed or nil, rows = {} }

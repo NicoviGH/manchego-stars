@@ -102,6 +102,35 @@ do
     check(Board.unit(b, "red", 0x80).slot, 1, "slot is the 0-based array index")
 end
 
+-- Board.growth: exp (+09), promoted from the class's CA_PROMOTED or the character's, and the
+-- game's GetUnitExpLevel (level + 20 when promoted)
+do
+    local m = fakeMem()
+    putUnit(m, SYM.gUnitArrayBlue, 0, { charId = 2, classId = 3, level = 7 })
+    m.w8(SYM.gUnitArrayBlue + 0x09, 42)
+    putUnit(m, SYM.gUnitArrayBlue, 1, { charId = 3, classId = 4, level = 2 })
+    m.w32(CLASS_BASE + 4 * 0x54 + 0x28, Board.CA_PROMOTED)
+    m.w8(SYM.gUnitArrayBlue + 0x48 + 0x09, 0xFF)
+    local mem = { u8 = m.u8, s8 = m.s8, u16 = m.u16, u32 = m.u32 }
+    local g = Board.growth(mem, SYM.gUnitArrayBlue)
+    check(g.exp, 42, "growth reads exp at +09")
+    check(g.promoted, false, "no CA_PROMOTED: unpromoted")
+    check(g.expLevel, 7, "an unpromoted unit's exp level is its level")
+    local p = Board.growth(mem, SYM.gUnitArrayBlue + 0x48)
+    check(p.promoted, true, "the class's CA_PROMOTED: promoted")
+    check(p.expLevel, 22, "a promoted unit's exp level is its level + 20 (GetUnitExpLevel)")
+    check(p.exp, Board.EXP_NONE, "a capped unit reads 0xFF")
+    -- growths: the character's HP, Pow, Skl, Spd, Def (+1C..+20) summed; Res and Lck left out
+    local ch = CHAR_BASE + 2 * 0x34
+    for k, v in ipairs({ 80, 40, 50, 60, 20, 99, 99 }) do m.w8(ch + 0x1C + k - 1, v) end
+    m.w8(SYM.gUnitArrayBlue + 0x28 + 0, 31)   -- a sword rank
+    m.w8(SYM.gUnitArrayBlue + 0x48 + 0x28 + 4, 1)   -- the second unit: a staff rank only
+    g, p = Board.growth(mem, SYM.gUnitArrayBlue), Board.growth(mem, SYM.gUnitArrayBlue + 0x48)
+    check(g.combatGrowth, 250, "growth: the combat growths summed")
+    check(g.fights and not g.heals, true, "a sword rank fights")
+    check(p.heals and not p.fights, true, "a staff rank alone heals and does not fight")
+end
+
 -- Board.itemRange: a staff has no attack reach; a bow reads 2-2; a sword 1-1. Which item a unit
 -- attacks with is the game's answer (sight.lua), so the board read carries no reach.
 do
