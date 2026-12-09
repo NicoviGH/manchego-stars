@@ -1204,8 +1204,8 @@ end
 test_a_refused_band_gives_way_to_the_next()
 
 -- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
--- the strongest; the trainee keeps its own. After a won skirmish each goes back (Bot.rearm), and
--- the line says what was put away. Run against a convoy the fake keeps.
+-- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
+-- and the line says what was put away. Run against a convoy the fake keeps.
 local function test_a_skirmish_walls_its_escorts()
     local g = skirmishGame({ "won" }, GROWING, 3)
     local stored = {}
@@ -1228,7 +1228,9 @@ local function test_a_skirmish_walls_its_escorts()
         end
         return true
     end
+    local takes = 0
     g.api.take = function(a)
+        takes = takes + 1
         for i, it in ipairs(stored) do
             if it.id == a.item then table.remove(stored, i); table.insert(bags[a.unit], it); break end
         end
@@ -1252,8 +1254,15 @@ local function test_a_skirmish_walls_its_escorts()
     table.sort(want)
     check(#want > 0, true, "wall: the skirmish fields an escort besides the strongest")
     check(table.concat(put, ","), table.concat(want, ","), "wall: every escort but the strongest is unarmed")
-    check(l and l.rearmed, #put, "wall: and each weapon goes back after the won skirmish")
-    check(#stored, 0, "wall: the convoy holds none of them after")
+    -- the world map gives no convoy: each wall's weapons go back at the next prep screen (the
+    -- next skirmish's or chapter's), all but the last skirmish's, with no prep after it
+    local given = 0
+    for _, x in ipairs(g.lines) do given = given + #(x.escorts_unarmed or {}) end
+    local last = g.lines[#g.lines]
+    check(takes, given - #(last.escorts_unarmed or {}), "wall: each weapon goes back at the next prep")
+    for _, id in ipairs(put) do
+        check(#bags[id] >= 1, true, string.format("wall: 0x%02X holds a weapon again", id))
+    end
 end
 test_a_skirmish_walls_its_escorts()
 

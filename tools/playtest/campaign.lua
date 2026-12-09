@@ -249,7 +249,7 @@ end
 -- }, so a pick can be read without the worker's log) or nil, why when the harness could not do
 -- a step, and, once the supply has begun, the team so far (its supply and buys: the acts that
 -- ran before the failed one).
-local function between(api, style, followed, need, carried, first, limit, unarm)
+local function between(api, style, followed, need, carried, first, limit, unarm, rearm)
     local Bot = api.Bot
     local roster = api.roster()
     local cap, cwhy = api.cap()
@@ -341,6 +341,18 @@ local function between(api, style, followed, need, carried, first, limit, unarm)
     end
     local fielded, convoy, benched = fieldedNow(true)
     local short   -- the lock uses neither bags nor convoy open: the shop's keys (#711)
+    -- the weapons the last skirmish's wall put away (`rearm`: Bot.unarm's acts) back first,
+    -- here at a prep screen: the world map after the skirmish gives no convoy (HasConvoyAccess,
+    -- run trs8), and the supply below would hand an unarmed escort some other weapon
+    if rearm and convoy then
+        local all = {}
+        for _, u in ipairs(fielded) do all[#all + 1] = u end
+        for _, u in ipairs(benched) do all[#all + 1] = u end
+        team.rearmed = Bot.rearm(rearm, all, convoy)
+        local ok, why = apply(team.rearmed)
+        if not ok then return nil, "rearm: " .. why, team end
+        fielded, convoy, benched = fieldedNow(true)
+    end
     if convoy then
         local acts
         acts, short = Bot.supply(fielded, convoy, benched, need and need.demands)
@@ -495,6 +507,9 @@ function M.run(api)
 
     local function play()
         local carried = {}
+        -- the weapons a skirmish's wall put away and no prep has given back yet (Bot.unarm's
+        -- acts): the next prep screen's between() takes them back
+        local unarmed
         -- the bots that played every chapter before this start (ADR 0417); nil: unknown
         local bots, arrived = nil, false
         -- this world map stop: the chapter before it, its trainees (fixed at its first band, with
@@ -614,9 +629,9 @@ function M.run(api)
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind)
+                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind, unarmed)
             if not team then return nil, bwhy end
-            cur.unarmed = team.unarmed or {}
+            cur.unarmed, cur.rearmed = team.unarmed or {}, #(team.rearmed or {})
             -- the trainees credited are the stop's still behind, whatever the curve of this
             -- small team says
             style.trainees = { ids = cur.behind, target = stop.trainees.target }
@@ -630,17 +645,9 @@ function M.run(api)
             cur.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
                              trace = rec.trace, steered = rec.steered }
             if rec.outcome == "won" and #dead == 0 then
-                -- the wall's weapons back to their holders (a reload below brings them back
-                -- with the world map it loads)
-                local roster = api.roster()
-                local back = Bot.rearm(cur.unarmed, roster, api.convoy(roster) or {})
-                cur.rearmed = 0
-                for _, a in ipairs(back) do
-                    local ok, why = api[a.act](a)
-                    if not ok then return nil, string.format("rearm 0x%02X item 0x%X: %s", a.unit,
-                        a.item, tostring(why)) end
-                    cur.rearmed = cur.rearmed + 1
-                end
+                -- the wall's weapons go back at the next prep screen; a reload below loads the
+                -- world map from before this prep, so `unarmed` stays as it was then
+                unarmed = cur.unarmed
                 skirmishLine("won", nil, team.deploy, rec)
                 stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true
@@ -675,6 +682,9 @@ function M.run(api)
                 skirmishLine("unreached", at.skirmishRefused, {}, nil)
             end
             stop, cur = newStop(at.chapter), nil
+            -- this chapter's preps (every attempt loads the start again) give them back
+            local rearm
+            rearm, unarmed = unarmed, nil
             local ch = at.chapter
             -- a resumed start or New Game's first map says who played before it; any later start
             -- was reached by this run playing the chapter before
@@ -762,7 +772,8 @@ function M.run(api)
                     style, followed = draw()
                 end
                 entry.attempts = entry.attempts + 1
-                local team, bwhy, partial = between(api, style, followed, need, carried)
+                local team, bwhy, partial = between(api, style, followed, need, carried, nil, nil,
+                                                    nil, rearm)
                 -- what the shop bought and the convoy gave, one entry an attempt (each attempt
                 -- loads the start and preps again), the acts that ran before a failed one too
                 -- (they changed the bags); montecarlo.py's records_of files each on its
