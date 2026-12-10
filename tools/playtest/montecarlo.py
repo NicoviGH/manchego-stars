@@ -155,6 +155,9 @@ REPO = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
 BOTRUN, CAMPAIGN = 'BOTRUN', 'CAMPAIGN'
+# a skirmish's record (campaign.lua M.SKIRMISH_PREFIX): never a chapter attempt, so it goes to
+# its own file beside the runs file (SKIRMISH_RUNS), never into it
+SKIRMISH, SKIRMISH_RUNS = 'SKIRMISH', 'skirmish-runs.jsonl'
 
 
 def is_bot(r):
@@ -433,7 +436,7 @@ def records_of(task, text, where, log_path):
     names its run dir. A campaign the bot played that left no end line was cut by run.sh: its
     end is a `crashed` record in run.sh's words (#665). Each attempt's prep (a chapter line's
     `prep`: what the convoy gave and took and the shop bought) goes on that attempt's BOTRUN
-    record as `supply` and `buys`. Every record names the bot commit that played it
+    record as `supply`, `buys` and `shop`. Every record names the bot commit that played it
     (`bot_commit`, #764). A worker that left neither says why it has none, from its log."""
     recs = parse_lines(text, BOTRUN)
     lines = parse_lines(text, CAMPAIGN)
@@ -447,6 +450,11 @@ def records_of(task, text, where, log_path):
             r['supply'], r['buys'] = p.get('supply') or [], p.get('buys') or []
             # the lock uses the bags and convoy left unopened, the shop's keys (#711)
             r['short'] = p.get('short') or {}
+            # each seal's promotion: who, the class it left, the menu's classes, the one taken
+            # and the rule's reason (Bot.pickBranch)
+            r['promotions'] = p.get('promotions') or []
+            # the shop's record: gold before/after, reserve, each purchase with price and why
+            r['shop'] = p.get('shop')
         # every record says it: a chapter with no line (a Lua error cut it short) is unknown
         r['stale'] = stale_start(bots.get(r.get('chapter')), r.get('instrument'))
     ends = [c for c in lines if c.get('chapter') is None]
@@ -579,6 +587,11 @@ class Pool:
                          'why': '%s: %s' % (type(err).__name__, err)}]
             else:
                 recs = records_of(task, text, where, log_path)
+                skirmishes = parse_lines(text, SKIRMISH)
+                for k in skirmishes:
+                    k['bot_commit'] = task.get('bot_commit') or bot_commit()
+                    k.update(task.get('stamp') or {})
+                    append_record(os.path.join(os.path.dirname(out) or '.', SKIRMISH_RUNS), k)
             wall = time.monotonic() - began
             for r in recs:
                 r.update(task.get('stamp') or {})
@@ -3133,7 +3146,8 @@ def start_bots(store, name, at, instrument):
 
 
 def resume_tasks(store, env, names, pins, tag, chapter=None, last=None, vanilla=False,
-                 attempts=None, scout=False, route=None, instrument=None, seal_at=None):
+                 attempts=None, scout=False, route=None, instrument=None, seal_at=None,
+                 start_only=None):
     """One task per campaign in `names`: carried on from a chapter start it saved (`chapter`,
     else its latest) under the new id `<tag>-<name>`, its start states copied there first.
     Resuming re-saves the start it loads, and cell-starts.json pins the original by its sha1;
@@ -3214,6 +3228,10 @@ def resume_tasks(store, env, names, pins, tag, chapter=None, last=None, vanilla=
             camp['scout'] = True
         if route is not None:
             camp['route'] = route
+        if start_only is not None:
+            # stop once that chapter's start is saved, unplayed (campaign.lua api.startOnly):
+            # the world map between is walked, its skirmishes played, nothing after
+            camp['start_only'] = start_only
         if level is not None:
             camp['sealAt'] = level
             write_mark(os.path.join(store, 'states', new), SEAL_AT_MARK, '%d' % level)
@@ -3281,7 +3299,7 @@ def resume_main(args, pool=None):
     try:
         tasks = resume_tasks(store, envs()[args.game], names, pins, args.tag, args.chapter,
                              args.last, vanilla, args.attempts, args.scout, args.route,
-                             seal_at=args.seal_at)
+                             seal_at=args.seal_at, start_only=args.start_only)
     except (ValueError, ManifestError) as err:
         print('refused: %s' % err)
         return 1
@@ -4371,6 +4389,9 @@ def main(argv=None):
                          'game\'s own floor; #639); each record\'s style says sealAt. Unlike --route '
                          '(vanilla\'s Ch8 split) both games have promotion items; a campaign a '
                          '--seal-at lap made keeps its level on a later resume')
+    ru.add_argument('--start-only', type=int, dest='start_only',
+                    help='stop once this chapter index\'s start is saved, unplayed: the chapters '
+                         'before it and the world map between are played (its skirmishes too)')
     ru.add_argument('--jobs', type=int, default=8)
     rr = sub.add_parser('report', help="one instrument's cells in sentences (FR-031)")
     rr.add_argument('cells', nargs='?', default=CELLS_FILE,

@@ -663,13 +663,33 @@ class TestUnitStateBits(unittest.TestCase):
             self.assertEqual(1 << int(shift), decomp.get(name), name)
 
 
+class TestShopPlansTheWorldMapPrice(unittest.TestCase):
+    def test_api_stock_prices_without_the_prep_screen_flag(self):
+        # GetItemPurchasePrice (bmshop.c) adds half again while BM_FLAG_PREPSCREEN is set, and
+        # the stock is read at the prep screen, so the plan priced every item 1.5 times what the
+        # world-map shop charged (a 300 Vulnerary listed at 450). api.stock clears the bit inside
+        # its sandbox (nothing is kept) before the price call; the Silver Card stays the game's.
+        sys.path.insert(0, os.path.join(REPO, 'tools'))
+        from inject.decomp import enum_values, vanilla_decomp_text
+        flag = enum_values(vanilla_decomp_text('include/types.h'), 'BM_FLAG_')['BM_FLAG_PREPSCREEN']
+        types = vanilla_decomp_text('include/types.h')
+        offset = int(re.search(r'/\* ([0-9A-F]{2}) \*/ u8\s+gameStateBits;', types).group(1), 16)
+        text = open(os.path.join(REPO, 'tools', 'playtest', 'harness.lua'), encoding='utf-8').read()
+        m = re.search(r'GAMESTATE_BITS = (0x[0-9A-Fa-f]+), PREPSCREEN_FLAG = 1 << (\d+)', text)
+        self.assertIsNotNone(m, 'harness.lua names GAMESTATE_BITS and PREPSCREEN_FLAG')
+        self.assertEqual((int(m.group(1), 16), 1 << int(m.group(2))), (offset, flag))
+        body = _block(text, 'api.stock = function()', 'api.roster = function()')
+        self.assertIn('INSPECT.SHOP.PREPSCREEN_FLAG', body)
+        self.assertLess(body.index('INSPECT.SHOP.PREPSCREEN_FLAG'), body.index('GetItemPurchasePrice'))
+
+
 class TestStepTargetSaysWhy(unittest.TestCase):
     def test_every_act_that_steps_a_target_hands_the_reason_up(self):
         # The wording is unit-tested in test_controller.lua (Controller.targetNotOffered); only
-        # the emulator runs stepTarget, so this is the wiring: the five callers (talk, attack,
-        # staff, rescue/drop, trade) go through stepThen, none calls stepTarget bare (#654).
+        # the emulator runs stepTarget, so this is the wiring: the seven callers (talk, attack,
+        # staff, dance, summon, rescue/drop, trade) go through stepThen, none calls stepTarget bare (#654).
         text = open(os.path.join(REPO, 'tools', 'playtest', 'harness.lua')).read()
-        self.assertEqual(text.count('INSPECT.stepThen('), 5)
+        self.assertEqual(text.count('INSPECT.stepThen('), 7)
         self.assertEqual(text.count('INSPECT.stepTarget('), 1, 'only stepThen calls it')
 
 

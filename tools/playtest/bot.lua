@@ -76,7 +76,8 @@
 --   (a bait's or a gentle wait's: equipped first), a heal's staff or a used item; nil =
 --   the first the Weapon Select menu lists.
 --   "talk" and "staff" are acts the claim behaviours add; "visit", "chest", "rescue",
---   "drop" (a Drop's `dropAt` is the tile it sets the carried unit on) and "supply" (the
+--   "drop" (a Drop's `dropAt` is the tile it sets the carried unit on), "summon" (`summonAt`,
+--   the tile a Summoner's Phantom appears on) and "supply" (the
 --   convoy's door key taken, `item`/`uses`, then Wait: supplyKey) and "trade" (a teammate's
 --   key, `item`/`uses`/`lock`, handed over on the Trade screen with the target: taken by the
 --   actor, or with `gives` handed by it; `back` the { id, uses } a full bag gives back; then
@@ -174,10 +175,11 @@
 --   another kind before an enemy class, which the rest of the party still fights; then the
 --   first listed) gets, of those units, the one answering the most open demands (ties: a
 --   carried unit, then the earlier joiner = slot order). A demand nobody fitting answers is
---   passed over. Then fill: the highest strength on the biggest demand (largest need, first
+--   passed over. Then the unit that refreshes an ally (a roster entry's `refresher`, the
+--   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then fill: the highest strength on the biggest demand (largest need, first
 --   listed), same ties. Everything after the forced units obeys `maxima`: a full group benches
 --   the later joiner, even if a slot stays empty.
---   reason = { why = "forced"|"claim"|"covers"|"fill", demands = {ids} (covers),
+--   reason = { why = "forced"|"claim"|"covers"|"dance"|"fill", demands = {ids} (covers),
 --   carried = bool }. No transfer rule is decided yet, so `give` is always empty.
 -- Bot.shop(gold, stock, party, short) -> {{ unit = charId, item }...}, one entry per purchase in the
 --   order made, each naming the unit it is for (FE8's shop screen buys into the inventory of
@@ -437,6 +439,8 @@ end
 -- (the runner's list). The team is not an axis: Bot.team picks it from the map and the claims.
 -- The route is not one either: a campaign SETTING (#510 plan comment, "Lords").
 M.HOLDS = 3        -- hold tiles offered per unit (candidates), safest first
+M.SUMMON_FROM = 3   -- wait tiles a Summoner may Summon from (candidates), safest first
+M.SUMMON_AT = 2     -- Phantom tiles offered from each, nearest an enemy first
 M.GENTLE = 2       -- waits, and attacks, holding a recruit-sparing weapon offered per unit,
                    -- each menu apart (#730), the best first
 
@@ -2584,6 +2588,40 @@ local function drops(ctx, u, gate)
     return out
 end
 
+-- The Summons `u` may make (Army growth: the Summoner's command, bmmenu.c SummonCommandUsability):
+-- from each of the SUMMON_FROM safest wait tiles the gate allows, onto the SUMMON_AT free tiles
+-- the game lists beside it (sight.summonTiles) that are nearest an enemy, where the Phantom
+-- draws the strikes meant for a unit of the party. Which is the planner's to judge: the enemy phase
+-- is played with the Phantom standing there.
+local function summons(ctx, u, gate)
+    local out = {}
+    local sight = ctx.sight
+    if not (sight.summoner and sight.summonTiles and sight.summoner(u)) then return out end
+    local from = {}
+    for _, t in ipairs(bySafety(ctx, u, waitTiles(ctx, u))) do
+        if #from < M.SUMMON_FROM and gate(ctx, u, t.x, t.y, nil) then from[#from + 1] = t end
+    end
+    local function nearest(at)
+        local d = math.huge
+        for _, e in ipairs(ctx.enemies) do d = math.min(d, manhattan(e.x, e.y, at.x, at.y)) end
+        return d
+    end
+    for _, t in ipairs(#from > 0 and sight.summonTiles(u, from) or {}) do
+        local at = {}
+        for i, p in ipairs(t.summons) do at[i] = { p = p, d = nearest(p), i = i } end
+        table.sort(at, function(a, b)
+            if a.d ~= b.d then return a.d < b.d end
+            return a.i < b.i
+        end)
+        for i = 1, math.min(M.SUMMON_AT, #at) do
+            local a = action(u, t, "summon")
+            a.summonAt = { x = at[i].p.x, y = at[i].p.y }
+            out[#out + 1] = a
+        end
+    end
+    return out
+end
+
 -- A Talk from a wait tile the gate allows where the Talk command offers `t` (sight.offers);
 -- nil when `u` cannot reach one. The tiles are asked once per pair per decide.
 local function talkFrom(ctx, u, t, gate)
@@ -4308,6 +4346,7 @@ local function proposeOne(ctx, u)
         local k = a.act .. "@" .. a.move.x .. "," .. a.move.y .. ">" .. tostring(a.targetId)
             .. (a.obstacle and (a.obstacle.x .. "," .. a.obstacle.y) or "")
             .. (a.dropAt and ("/" .. a.dropAt.x .. "," .. a.dropAt.y) or "")
+            .. (a.summonAt and ("/" .. a.summonAt.x .. "," .. a.summonAt.y) or "")
             .. (a.canto and ("~" .. a.canto.x .. "," .. a.canto.y) or "")
             .. (a.slotKey and ("#" .. tostring(a.slot)) or "")
         if seen[k] then return end
@@ -4405,6 +4444,7 @@ local function proposeOne(ctx, u)
     end
     for _, a in ipairs(rescues(ctx, u, open)) do add(a, "rescue") end
     for _, a in ipairs(drops(ctx, u, open)) do add(a, "drop") end
+    for _, a in ipairs(summons(ctx, u, open)) do add(a, "summon") end
     add(staffHeal(ctx, open, u), "heal")
     -- a heal the plan may need after its blows land: per ally the game would let `u`
     -- heal were it hurt, from the safest tile that reaches it
@@ -4496,6 +4536,22 @@ local function proposeOne(ctx, u)
     for _, a in ipairs(sparingWaits(ctx, u, acts)) do acts[#acts + 1] = a end
     for _, a in ipairs(sparingStrikes(ctx, u, acts, options)) do acts[#acts + 1] = a end
     return { unit = u, acts = withExposure(ctx, u, acts) }
+end
+
+-- The Dances unit `d` can make on ally `x` standing on `tile` (where its act left it, or where it
+-- stands having acted): one per tile `d` may end on beside it (the command lists only the
+-- adjacent allies, bmtarget.c MakeTargetListForRefresh), each with its exposure. Whether `x` has
+-- acted, and that it is not refreshed twice, is the planner's (its plan holds the acts).
+function M.danceActs(ctx, d, x, tile)
+    local out = {}
+    for _, t in ipairs(endTiles(ctx, d)) do
+        if manhattan(t.x, t.y, tile.x, tile.y) == 1 then
+            local a = action(d, t, "dance", x)
+            a.why = "dance"
+            out[#out + 1] = a
+        end
+    end
+    return withExposure(ctx, d, out)
 end
 
 -- `c` (a unit's proposal, propose's) with the step aside offered to `c.unit`: of the tiles
@@ -4685,6 +4741,12 @@ end
 function M.candidates(board, sight, style, opts)
     local ctx = context(board, sight)
     ctx.style, ctx.turn = style, board.turn
+    -- the units whose class or character refreshes an ally (the game's CA_DANCE | CA_PLAY): the
+    -- planner offers each a Dance on an ally that has acted (M.danceActs)
+    ctx.dancers = {}
+    for _, u in ipairs(sight.refresher and ctx.actors or {}) do
+        if sight.refresher(u) then ctx.dancers[u.id] = true end
+    end
     ctx.board = board   -- exploring's Talk jobs read the recruits' goals off it (Goals.recruits)
     -- the board's Talk memo (#671): a re-list's read asks the same pairs again (recruitsOf, 224
     -- CheckForCharacterEvents per change key), and a pair's answer is keyed by its two units (ids

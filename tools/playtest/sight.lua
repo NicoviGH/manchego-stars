@@ -382,6 +382,12 @@ M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
 -- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
 -- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
 M.CA_CANTO = 1 << 1
+-- include/bmunit.h CA_DANCE / CA_PLAY (CA_REFRESHER): the class commands that refresh an adjacent
+-- ally who has acted (bmmenu.c DanceCommandUsability, PlayCommandUsability)
+M.CA_DANCE, M.CA_REFRESHER = 1 << 4, (1 << 4) | (1 << 5)
+-- include/bmunit.h CA_SUMMON: the class command Summon (bmmenu.c SummonCommandUsability), which
+-- also asks gSummonConfig (classchg-data.c) for the unit's character
+M.CA_SUMMON = 1 << 27
 -- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
 -- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
 -- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
@@ -410,6 +416,7 @@ M.SCRIPT_HORIZON = 30
 -- (player_interface.c), so the turns left on turn T are End - T.
 M.GOALS = { [0] = "seize", [1] = "rout", [2] = "survive", [3] = "boss", [4] = "special" }
 M.CHAPTER_GOAL, M.CHAPTER_GOAL_TURN = 0x8C, 0x8D
+M.BATTLEMAP_KIND_SKIRMISH = 2   -- include/types.h, GetBattleMapKind's answer for a skirmish
 M.LAST_EVENT_TURN = 0xFF     -- eventinfo.c EvCheck02_TURN: turns are a byte (0xFF = open-ended)
 M.PHASES = { 0x00, 0x40, 0x80 }   -- gPlaySt.faction: blue, green, red
 
@@ -671,6 +678,58 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     return play(1, done0 or {}, mass0 or 1), unsplit
 end
 
+-- The work RAM a live stage (s.liveStage) diffs: EWRAM whole and IWRAM up to its stacks, each the
+-- GBA's size up to the linker's end (S: SYM). IWRAM's last M.STACKS bytes are the stacks (the
+-- linker's __sp_usr 0x7E00 bytes in, the IRQ's and the BIOS's above), the BIOS's interrupt flags
+-- and the IRQ vector: no variable of the game's, and a sandbox's own frames, return loop and
+-- the BIOS halt it runs write there. Written back, they froze the live game in the BIOS's
+-- VBlank wait (run p764d). -> { { at, size } }
+M.EWRAM_SIZE, M.IWRAM_SIZE, M.STACKS = 0x40000, 0x8000, 0x1000
+function M.ramSpans(S)
+    assert(S.EWRAM_END and S.IWRAM_END, "sight: symbols.lua lacks the RAM bounds (run gen_symbols.py)")
+    return { { at = S.EWRAM_END - M.EWRAM_SIZE, size = M.EWRAM_SIZE },
+             { at = S.IWRAM_END - M.IWRAM_SIZE, size = M.IWRAM_SIZE - M.STACKS } }
+end
+-- -> { spans, [at] = bytes }
+function M.ram(cpu, S)
+    local out = { spans = M.ramSpans(S) }
+    for _, r in ipairs(out.spans) do out[r.at] = cpu.range(r.at, r.size) end
+    return out
+end
+-- The writes that turn RAM `a` into RAM `b` (M.ram's), each a run of changed bytes. Compared in
+-- blocks of M.DIFF_BLOCK first: most of the RAM is the same. Pure. -> { { addr, bytes } }, by
+-- address
+M.DIFF_BLOCK = 64
+function M.ramDiff(a, b)
+    local out = {}
+    for _, r in ipairs(a.spans) do
+        local x, y = a[r.at], b[r.at]
+        local runAt, run = nil, {}
+        local function flush()
+            if runAt then out[#out + 1] = { addr = runAt, bytes = table.concat(run) } end
+            runAt, run = nil, {}
+        end
+        for off = 0, r.size - 1, M.DIFF_BLOCK do
+            local hi = math.min(off + M.DIFF_BLOCK, r.size)
+            if x:sub(off + 1, hi) == y:sub(off + 1, hi) then
+                flush()
+            else
+                for i = off, hi - 1 do
+                    local addr = r.at + i
+                    if x:byte(i + 1) ~= y:byte(i + 1) then
+                        if not runAt or runAt + #run ~= addr then flush(); runAt = addr end
+                        run[#run + 1] = y:sub(i + 1, i + 1)
+                    else
+                        flush()
+                    end
+                end
+            end
+        end
+        flush()
+    end
+    return out
+end
+
 -- Where a sandbox's frame starts below the game's sp (the call's stack top), and where its return
 -- loop sits above that.
 function M.top(sp) return (sp - 0x180) & ~7 end
@@ -703,6 +762,12 @@ function M.machine(cpu, keep)
         -- The load puts every register back; only cpsr is kept here. A kept call loads
         -- nothing, so it reads every register first.
         local state = keep and readRegisters(cpu) or cpu.save()
+        -- every open sandbox's saved state, outermost first: its first is the game as it really
+        -- stands, what the playout judge plays on (M.realState)
+        if not keep then
+            cpu.saves = cpu.saves or {}
+            cpu.saves[#cpu.saves + 1] = state
+        end
         local cpsr, top, scratch, loop, marker, ie, svcSp
         local function returned()
             if marker then return cpu.read32(marker) == marker end
@@ -777,11 +842,19 @@ function M.machine(cpu, keep)
             end
             return fn(call, scratch)
         end)
-        if keep then writeRegisters(cpu, state) else cpu.load(state) end
+        if keep then
+            writeRegisters(cpu, state)
+        else
+            cpu.saves[#cpu.saves] = nil
+            cpu.load(state)
+        end
         if not ok then error(a, 0) end
         return a, b
     end
 end
+-- The game as it really stands while sandboxes are open: the outermost one's saved state (a
+-- decision's reads run in one, sight.batch), or nil when none is open and the emulator holds it.
+function M.realState(cpu) return cpu.saves and cpu.saves[1] end
 
 -- `cache[key]`, else read(), kept there only when no sandbox is `open()`: a read made inside one
 -- may see its writes (journaled, or a game call's own), so it is returned and dropped.
@@ -2403,6 +2476,65 @@ function M.joinTalked(api, call, S, byId, plan)
         end
     end
     return joined, unjoined
+end
+-- The Phantom character the summoner `charId` calls (gSummonConfig, classchg-data.c: rows of
+-- { summoner, its Phantom }, three of them), or nil when the character is none of the three.
+function M.summonOf(mem, S, charId)
+    for row = 0, 2 do
+        if mem.u8(S.gSummonConfig + row * 2) == charId then
+            return mem.u8(S.gSummonConfig + row * 2 + 1)
+        end
+    end
+    return nil
+end
+-- The characters gSummonConfig gives as summons (its second column, rows in use): { [charId] = true }.
+-- A unit of one is the game's Phantom: its death costs nothing (UnitKill clears only its character
+-- pointer, UNIT_IS_PHANTOM; ClearTemporaryUnits drops it at the chapter's end), whatever the ROM
+-- hack names it.
+function M.summonChars(mem, S)
+    local out = {}
+    for row = 0, 2 do
+        local c = mem.u8(S.gSummonConfig + row * 2 + 1)
+        if mem.u8(S.gSummonConfig + row * 2) ~= 0 and c ~= 0 then out[c] = true end
+    end
+    return out
+end
+-- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
+-- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
+-- summoner active and the tile in gActionData (SummonSelection_OnSelect), which loads the
+-- Phantom (CLASS_PHANTOM, the summoner's level, an axe by that level: mapanim_summon.c) into the
+-- first free blue slot, and it stands on its tile. `byId` (a phase's units by id) gains it.
+-- The game's own writes are not journaled: the summoner pointer, the action's tile and the
+-- slot are kept first (a sandbox that nests puts them back).
+-- -> { [summoner id] = { id, charId, hp, x, y, level } } of the Phantoms that stood; a Summon the
+-- game refuses (no free slot) is left out
+function M.summonPhantoms(api, call, S, byId, plan)
+    local mem, Board = api.mem, api.Board
+    local out = {}
+    for _, sm in ipairs(plan.summons or {}) do
+        local who = byId[sm.id]
+        local phantom = who and M.summonOf(mem, S, who.charId)
+        local slot = phantom and M.freeSlots(mem, S, BLUE_FIRST, BLUE_LAST)[1]
+        if slot then
+            api.keep16(slot.addr, Board.UNIT_SIZE // 2)
+            api.keep16(S.gActiveUnit, 2)
+            api.keep16(S.gActionData + (ACTION_X_OTHER & ~1), 2)   -- xOther and yOther, halfword-aligned
+            api.write32(S.gActiveUnit, who.addr)
+            api.write8(S.gActionData + ACTION_X_OTHER, sm.x)
+            api.write8(S.gActionData + ACTION_Y_OTHER, sm.y)
+            call(S.GenerateSummonUnitDef, {})
+            -- read fresh, off the memory the call wrote: the Phantom's record as a phase's unit
+            for _, u in ipairs(api.board().units) do
+                if u.id == slot.id and u.faction == "blue" and u.charId == phantom then
+                    byId[u.id] = u
+                    M.standOn(api, u, sm.x, sm.y)
+                    out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
+                                   x = sm.x, y = sm.y, level = u.level }
+                end
+            end
+        end
+    end
+    return out
 end
 -- Inside a sandbox: the HP a plan leaves its enemies (`reds` = plan.reds, { [id] = hp }) written
 -- on each. A recruit that joined (`joined` = M.joinTalked's) stands under her blue id now, and
@@ -4076,6 +4208,12 @@ function M.new(outer)
         local data = call(S.GetROMChapterStruct, { api.chapter() })
         local g = { kind = M.GOALS[mem.u8(data + M.CHAPTER_GOAL)] or "special",
                     endTurn = mem.u8(data + M.CHAPTER_GOAL_TURN) }
+        -- a skirmish plays on a cleared story map (GetBattleMapKind: the node's chapter, its
+        -- story already cleared) and is won by routing its monsters, whatever goal the story
+        -- chapter's data names
+        if S.GetBattleMapKind and call(S.GetBattleMapKind, {}) == M.BATTLEMAP_KIND_SKIRMISH then
+            g.kind, g.skirmish = "rout", true
+        end
         for y = 0, h - 1 do
             for x = 0, w - 1 do
                 local cmd = call(S.GetAvailableTileEventCommand, { x, y })
@@ -4957,8 +5095,9 @@ function M.new(outer)
     -- the enemy phase against a staged plan, inside an open sandbox (enemyPhase, nextPhase):
     -- our units stood and their HP set, armed as the plan leaves them, the reds' HP and the
     -- uses their counters to our planned attacks spent, the gone off the map. `wearing.base` is
-    -- the wear ledger (M.tally) the phase starts from: the plan's own wear on it.
-    local function stagePhase(call, scratch, plan)
+    -- the wear ledger (M.tally) the phase starts from: the plan's own wear on it. `live` (the
+    -- playout judge's s.liveStage): the game's own phase start follows, and heals the reds itself.
+    local function stagePhase(call, scratch, plan, live)
         local byId = {}
         for _, o in ipairs(units()) do byId[o.id] = o end
         for _, b in ipairs(plan.blues) do
@@ -4989,6 +5128,9 @@ function M.new(outer)
         -- the game lets a recruit act on the turn it joins (the bot replans its move); the phase
         -- reads it where it stands, which can be worse than its best move.
         local joined, unjoined = M.joinTalked(api, call, S, byId, plan)
+        -- the Phantoms the plan's Summons call (M.summonPhantoms): blue on their tiles, where the
+        -- reds may strike them, as the game plays the command
+        local summoned = M.summonPhantoms(api, call, S, byId, plan)
         -- the waits the plan makes run the chapter's Misc events before the enemy phase: an AREA
         -- event that wakes an enemy (vanilla Ch16's Sage, #712) has done so by then
         seen.area = seen.area or { tiles = {}, scripts = {} }
@@ -4996,7 +5138,8 @@ function M.new(outer)
         -- after the join, which keeps her HP as it copies the struct: the plan's blows left her
         -- this HP (stageRedHp finds her under her blue id), and she is blue for the heal below
         M.stageRedHp(api, byId, joined, plan.reds)
-        healFaction(call, byId, "red")   -- the reds' phase begins: a heal tile heals before any acts
+        -- the reds' phase begins: a heal tile heals before any acts (a live stage's own start does)
+        if not live then healFaction(call, byId, "red") end
         local wearing = { base = M.stageWear(api, call, S, plan, byId, joined) }
         stageCarry(byId, plan.carry)
         -- a unit dies in the phase (a blow's kill, our counter's, a berserk strike's): a
@@ -5105,7 +5248,7 @@ function M.new(outer)
             return M.pilfer(api, call, S, Board, standOn, e, act)
         end
         return byId, order, decides, strike, remove, gone, wearing, berserkFirst, cast, pilfer, area,
-               joined, unjoined
+               joined, unjoined, summoned
     end
 
     -- The phase over `list`, each enemy deciding in turn (M.phaseWays splits it where a counter
@@ -5164,14 +5307,50 @@ function M.new(outer)
     function s.enemyPhase(plan)
         return learningAs(true, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, _, berserkFirst, cast, pilfer, area,
-                  joined, unjoined = stagePhase(call, proc, plan)
+                  joined, unjoined, summoned = stagePhase(call, proc, plan)
             local out = playPhase(call, proc, byId, berserkFirst, 0, order, decides, strike, remove,
                                   plan.mass, cast, pilfer)
+            -- each Phantom the plan's Summons stood (M.summonPhantoms), by its summoner's id:
+            -- the id the strikes on it carry
+            out.summoned = summoned
             -- what the plan's waits' events left unread (M.areaWake's stats), for the cost line
             out.areaPositional, out.areaTruncated = area.positional, area.truncated
             -- each Talked recruit's new blue id ({ [red id] = blue id }): its strikes' target
             out.joined, out.unjoined = joined, unjoined
             return out
+        end)) end)
+    end
+
+    -- The playout judge (#764, ADR 0512): the memory a staged plan leaves, for the harness to play
+    -- the game's own enemy phase on (INSPECT.playout). The plan is staged as enemyPhase stages it
+    -- (stagePhase; the reds' heal is the real phase start's), then what the player cannot see
+    -- leaves the board: every red that does not play (s.plays, as `decides` reads it) is taken
+    -- off, so the real phase plays only the enemies a judged phase plays. The dice are seeded
+    -- (InitRN(seed): other dice than the game's own, which the bot never reads) and the player
+    -- phase is ended as the End command ends it (bmmenu.c CommandEffectEndPlayerPhase). All of
+    -- it happens in a sandbox, whose load puts the game back; what it changed is read off the RAM
+    -- first. `before` is M.ram(api.cpu, S) of the live game, read before the sandbox.
+    -- -> M.ramDiff's runs: the writes that turn the live game into the staged one.
+    -- the game as it really stands while this sight's sandboxes are open (M.realState), or nil
+    function s.realState() return M.realState(api.cpu) end
+    -- the work RAM as it stands now (M.ram): a live stage's `before`
+    function s.ram() return M.ram(api.cpu, S) end
+    function s.liveStage(plan, seed, before)
+        assert(S.InitRN and S.EndPlayerPhaseSideWindows and S.Proc_EndEach and S.gProcScr_PlayerPhase,
+               "sight.liveStage: symbols.lua lacks the playout's calls (run gen_symbols.py)")
+        return learningAs(true, function() return sandbox(ghostly(function(call, proc)
+            stagePhase(call, proc, plan, true)
+            for _, o in ipairs(units()) do
+                local st = mem.u32(o.addr + UNIT_STATE)
+                if o.faction == "red" and (st & US_HIDDEN) == 0 and mem.u8(o.addr + UNIT_HP) > 0
+                        and not M.playsAsSeen(Board, st, s.plays(o)) then
+                    M.takeOff(api, o, mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y))
+                end
+            end
+            call(S.InitRN, { seed })
+            call(S.EndPlayerPhaseSideWindows, {})
+            call(S.Proc_EndEach, { S.gProcScr_PlayerPhase })
+            return M.ramDiff(before, M.ram(api.cpu, S))
         end)) end)
     end
 
@@ -5847,6 +6026,7 @@ function M.new(outer)
                          visit = "VisitCommandUsability", chest = "ChestCommandUsability",
                          seize = "UnitActionMenu_CanSeize", rescue = "RescueUsability",
                          drop = "DropUsability", supply = "SupplyUsability",
+                         summon = "SummonCommandUsability",
                          trade = "ItemSubMenu_IsTradeAvailable" }
 
     -- whether the last target list built holds unit `id`, or the tile `at` with uid `uid` (a
@@ -5948,6 +6128,42 @@ function M.new(outer)
         end)
     end
 
+    -- Whether `u` can summon: its class or character carries CA_SUMMON and its character is one
+    -- gSummonConfig names (SummonCommandUsability asks both), read from the game's own tables
+    -- and never from a name
+    function s.summoner(u)
+        return (attrsOf(u.addr) & M.CA_SUMMON) ~= 0 and M.summonOf(mem, S, u.charId) ~= nil
+    end
+
+    -- the characters that are summons (M.summonChars), once: { [charId] = true }
+    local phantomChars
+    function s.phantoms()
+        phantomChars = phantomChars or M.summonChars(mem, S)
+        return phantomChars
+    end
+
+    -- Each tile of `tiles` from which `u` may Summon, and where: the game's own list
+    -- (SummonCommandUsability builds it, bmtarget.c MakeTargetListForSummon: a free, unfogged
+    -- tile beside the unit that its class may cross, and no Phantom of its own standing)
+    -- -> { { x, y, summons = { {x, y} } } }
+    function s.summonTiles(u, tiles)
+        return sandbox(function(call)
+            local out = {}
+            for _, t in ipairs(tiles) do
+                asActive(u, t.x, t.y)
+                if call(S[MENU_CHECK.summon], { 0, 0 }) == M.MENU_ENABLED then
+                    local at = {}
+                    for k = 0, call(S.GetSelectTargetCount, {}) - 1 do
+                        local p = call(S.GetTarget, { k })
+                        at[#at + 1] = { x = mem.u8(p), y = mem.u8(p + 1) }
+                    end
+                    if #at > 0 then out[#out + 1] = { x = t.x, y = t.y, summons = at } end
+                end
+            end
+            return out
+        end)
+    end
+
     -- Whether a Trade act `a` of `u`'s still finds its items where it names them: the item
     -- (`item`, `uses`) in the holder's bag (`u`'s own with a.gives, else the target's), and
     -- the taker with room, or holding the item it gives back (`back`).
@@ -5969,6 +6185,10 @@ function M.new(outer)
         if a.back then return has(taker.items, a.back.id, a.back.uses) end
         return #(taker.items or {}) < Board.ITEM_COUNT
     end
+
+    -- Whether `u` can refresh an ally: its class or character carries Dance or Play
+    -- (CA_REFRESHER), read from the game's own attributes and never from a class name
+    function s.refresher(u) return (attrsOf(u.addr) & M.CA_REFRESHER) ~= 0 end
 
     function s.legal(a, u)
         local x, y = a.move.x, a.move.y
@@ -6013,6 +6233,16 @@ function M.new(outer)
             elseif a.act == "drop" then
                 return call(S[MENU_CHECK.drop], { 0, 0 }) == M.MENU_ENABLED
                     and listed(call, nil, a.dropAt)   -- a drop tile's uid is 0 (TryAddToDropTargetList)
+            elseif a.act == "summon" then
+                -- the Summon command lists the free tiles beside the unit (a tile's uid is 0)
+                return call(S[MENU_CHECK.summon], { 0, 0 }) == M.MENU_ENABLED
+                    and listed(call, nil, a.summonAt)
+            elseif a.act == "dance" then
+                -- the command Dance or Play, whichever the class has: its list is the adjacent
+                -- allies that have acted (MakeTargetListForRefresh), and holds the target
+                local check = (attrsOf(u.addr) & M.CA_DANCE) ~= 0 and "DanceCommandUsability"
+                    or "PlayCommandUsability"
+                return call(S[check], { 0, 0 }) == M.MENU_ENABLED and listed(call, a.targetId)
             elseif MENU_CHECK[a.act] then
                 local target = (a.act == "talk" or a.act == "rescue") and { id = a.targetId } or nil
                 return menuOffers(call, a.act, target)

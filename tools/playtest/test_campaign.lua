@@ -97,6 +97,7 @@ local function fakeGame(o)
         stock = function() return o.stock or {} end,
         buy = function(p)
             g.bought[#g.bought + 1] = p
+            o.gold = (o.gold or 0) - (p.price or 0)   -- the purse pays, as the game does
             g.calls[#g.calls + 1] = "buy"
             return true
         end,
@@ -104,9 +105,16 @@ local function fakeGame(o)
         convoy = function() return o.convoy end,
         give = function(a) g.calls[#g.calls + 1] = "give"; return true end,
         take = function(a) g.calls[#g.calls + 1] = "take"; return true end,
-        use = function(a)
+        use = function(a, pick)
             g.used[#g.used + 1] = a.unit
             g.calls[#g.calls + 1] = "use"
+            g.picks = g.picks or {}
+            g.picks[#g.picks + 1] = pick
+            -- a seal answers with its promotion record, as harness.lua's api.use does
+            if a.seal then
+                return true, { charId = a.unit, level = 10, from_class = 0x0C, options = { 0x35, 0x34 },
+                               chosen = 0x34, rule_reason = "caps" }
+            end
             return true
         end,
         claims = function() return o.claims or {} end,
@@ -288,6 +296,31 @@ local function test_seal_at_is_the_campaign_setting()
     for _, p in ipairs(g.plays) do check(p.style.sealAt, 20, "every attempt's style carries sealAt") end
 end
 test_seal_at_is_the_campaign_setting()
+
+-- The promotions a prep made are on the chapter line's prep entry (montecarlo.py files them on the
+-- attempt's BOTRUN record as `promotions`), and the use is handed the branch rule.
+local function test_promotions_are_recorded()
+    local g = fakeGame({ cap = 2, random = cycle({ 0.1 }),
+                         chapters = { { id = 1, needs = { demands = { { id = "s", kind = "sustain", need = 1 } },
+                                                          answers = { [0x03] = { s = true } }, strength = {} } } } })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        r[3].level = 10
+        r[3].items = { { id = 0x88, kind = "other", uses = 1, promotes = true } }
+        return r
+    end
+    Campaign.run(g.api)
+    local prep = (lines(g)[1].prep or {})[1] or {}
+    local p = (prep.promotions or {})[1] or {}
+    check(p.charId, 3, "the promotion names the unit")
+    check(p.chosen, 0x34, "and the class taken")
+    check(p.item, 0x88, "and the seal")
+    check(#(p.options or {}), 2, "and the classes the menu offered")
+    check(p.rule_reason, "caps", "and the rule's reason")
+    check(g.picks and g.picks[1], Bot.pickBranch, "the use was handed Bot.pickBranch")
+end
+test_promotions_are_recorded()
 
 local function test_crash_is_never_retried()
     local g = fakeGame({ chapters = { { id = 1, outcomes = { "crashed", "won" } }, { id = 2 } } })
@@ -518,6 +551,14 @@ local function test_between_deploys_shops_promotes()
     local buys = ls[1].prep[1].buys
     check(#buys, 2, "the chapter's record lists what the shop bought")
     check(buys[1].unit .. ":" .. buys[1].item, "1:108", "each buy names its unit and item")
+    local rec = ls[1].prep[1].shop
+    check(rec.gold_before, 10000, "the shop record keeps the gold before")
+    check(#rec.bought, 2, "the shop record lists each purchase")
+    check(rec.bought[1].item .. ":" .. rec.bought[1].for_charId .. ":" .. rec.bought[1].price
+        .. ":" .. rec.bought[1].why, "108:1:300:essential", "with its buyer, price and why")
+    check(rec.reserve, 600, "and the reserve: the 600 the essentials took")
+    check(#rec.sold, 0, "nothing is sold")
+    check(rec.gold_after, 9400, "and the purse read back after")
     check(ls[1].team.reasons[2].why, "covers", "the record says why each unit was fielded")
     check(ls[1].demands[1].id, "sustain", "and what the map asked")
     -- the whole pick goes to the attempt's record (fwd1 A): the benched too, and what each
@@ -535,6 +576,41 @@ local function test_between_deploys_shops_promotes()
     check(pick and #pick.uncovered, 0, "the pick: every demand with an answerer has one fielded")
 end
 test_between_deploys_shops_promotes()
+
+-- The hoard's upgrade into a full bag: the item it replaces goes to the convoy first (the shop
+-- record's `stored`), then the buy; the record's price is what the purse paid, not the listing.
+local function test_between_stores_to_make_room_and_records_the_paid_price()
+    local iron = { id = 0x10, kind = "weapon", type = "sword", usable = true, uses = 40,
+                   maxUses = 40, might = 5, hit = 90, crit = 0 }
+    local stock = { { item = 0x11, price = { 450, 450, 450, 450 }, kind = "weapon", type = "sword",
+                      maxUses = 40, might = 9, hit = 80, crit = 0 } }
+    local g = fakeGame({ cap = 1, gold = 10000, stock = stock, random = cycle({ 0.1 }),
+                         convoy = {}, chapters = { { id = 1 } } })
+    g.api.roster = function()
+        local r = roster()
+        r[1].canUse = { [0x11] = true }
+        r[1].items = { iron, iron, iron, iron, iron }
+        return r
+    end
+    g.api.convoy = function() return {} end
+    -- the game charges two thirds of the listing, as the world map's shop did in the replay
+    g.api.buy = function(p)
+        g.bought[#g.bought + 1] = p
+        g.calls[#g.calls + 1] = "buy"
+        g.gold = (g.gold or 10000) - p.price * 2 // 3
+        return true
+    end
+    g.api.gold = function() return g.gold or 10000 end
+    Campaign.run(g.api)
+    local rec = lines(g)[1].prep[1].shop
+    check(table.concat(g.calls, ","), "give,buy", "a full bag gives to the convoy, then buys")
+    check(#rec.stored, 1, "the record lists what went to the convoy")
+    check(rec.stored[1].item .. ":" .. rec.stored[1].from_charId, "16:1", "its item and holder")
+    check(rec.bought[1].price, 300, "the price is what the purse paid")
+    check(rec.bought[1].listed, 450, "the listing is kept beside it")
+    check(rec.gold_after, 9700, "and gold after is the purse")
+end
+test_between_stores_to_make_room_and_records_the_paid_price()
 
 -- The convoy (the party plan's PR 2): a fielded unit takes its weapon from the convoy before
 -- the shop, so the shop buys none of it; a seal comes out after the shop and is used; the
@@ -869,7 +945,8 @@ local function test_a_retry_is_given_the_earlier_timelines()
     local keys = {}
     for k in pairs(g.plays[3].style) do keys[#keys + 1] = k end
     table.sort(keys)
-    check(table.concat(keys, ","), "aggression,claims,memory,sealAt",
+    -- (trainees rides on every attempt, the first too: who trains, Bot.trainees)
+    check(table.concat(keys, ","), "aggression,claims,memory,sealAt,trainees",
           "the memory is the one field a retry adds (the hold reads it too)")
     check(pcall(Json.encode, g.plays[3].style), true, "the memory encodes as JSON")
     -- each failure's record keeps its style without the memory (the line's earlier failures are
@@ -1029,6 +1106,346 @@ local function test_api_attempts_bounds_the_retries()
     check(Campaign.run(clear.api), true, "a clean clear inside the bound goes on")
 end
 test_api_attempts_bounds_the_retries()
+
+-- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
+-- team's level curve, never a benched one (it earns nothing in the chapter)
+local function test_style_carries_the_trainees()
+    local g = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
+    g.api.roster = function()
+        local r = roster()
+        for _, u in ipairs(r) do u.expLevel, u.exp, u.promoted = u.level, 0, false end
+        return r
+    end
+    Campaign.run(g.api)
+    local t = g.plays[1] and g.plays[1].style.trainees
+    check(t and t.target, 3, "the curve: the team's median experience level (1, 3, 5, 9)")
+    check(t and table.concat(t.ids, ","), "4", "the unit below the curve trains; the lord does not")
+    -- a fifth unit at L1 past a cap of 4 stays benched: below the curve, yet no trainee here
+    local b = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
+    b.api.roster = function()
+        local r = roster()
+        r[#r + 1] = { id = 5, charId = 0x05, classId = 5, level = 1, canUse = {}, items = {} }
+        for _, u in ipairs(r) do u.expLevel, u.exp, u.promoted = u.level, 0, false end
+        return r
+    end
+    Campaign.run(b.api)
+    local p = b.plays[1]
+    local fielded = {}
+    for _, u in ipairs(p and p.pick and p.pick.units or {}) do
+        if u.why ~= "benched" then fielded[u.charId] = true end
+    end
+    local benchedBehind = not fielded[0x04] or not fielded[0x05]
+    check(benchedBehind, true, "a L1 unit is benched")
+    local stray = false
+    for _, id in ipairs(p and p.style.trainees.ids or {}) do
+        if not fielded[id] then stray = true end
+    end
+    check(stray, false, "a benched unit is no trainee in the chapter")
+end
+test_style_carries_the_trainees()
+
+-- Skirmishes (army growth): a fake world map. After chapter 1, arrive asks `skirmish` with
+-- one band at node 9; a node answered is a skirmish arrival (chapter 40) until the stop is done.
+-- `tries` scripts each skirmish try's outcome ("won" | "dead" | "lost"); a won one raises unit
+-- 0x04 by `gain` levels (the trainee catching up).
+local function skirmishGame(tries, growth, gain)
+    local g = fakeGame({ chapters = { { id = 1 }, { id = 2 } }, cap = 4 })
+    local arrivals, story, n = 0, 0, 0
+    g.restores, g.lines, g.skirmishPlays = 0, {}, {}
+    local units = {}
+    for i, u in ipairs(growth) do
+        units[i] = {}
+        for k, v in pairs(u) do units[i][k] = v end
+    end
+    g.api.growth = function()
+        local out = {}
+        for i, u in ipairs(units) do
+            out[i] = {}
+            for k, v in pairs(u) do out[i][k] = v end
+        end
+        return out
+    end
+    g.api.keep = function() return "worldmap" end
+    g.api.restore = function(t) g.restores = g.restores + 1; g.restoredTo = t; return true end
+    g.api.arrive = function(route, skirmish)
+        arrivals = arrivals + 1
+        if story >= 1 and skirmish and not g.stopDone then
+            local node = skirmish({ { node = 9, classId = 0x50 } })
+            if node then return { chapter = 40, skirmish = { node = node } } end
+            g.stopDone = true
+        end
+        story = story + 1
+        g.stopDone = nil
+        if story > 2 then return "end" end
+        g.at = story
+        g.attempt = 0
+        return { chapter = story }
+    end
+    local play = g.api.play
+    g.api.play = function(style, claims, attempt, pick, dice)
+        if style.skirmish then
+            n = n + 1
+            local out = tries[n] or "won"
+            g.skirmishPlays[#g.skirmishPlays + 1] = { style = style, pick = pick, dice = dice,
+                                                      after = story }
+            local deaths = out == "won" and {} or { { charId = 0x04, faction = "blue" } }
+            if out == "won" then
+                for _, u in ipairs(units) do
+                    if u.charId == 0x04 then
+                        u.level, u.expLevel = u.level + (gain or 0), u.expLevel + (gain or 0)
+                    end
+                end
+            end
+            return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
+                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2 }
+        end
+        return play(style, claims, attempt, pick, dice)
+    end
+    local emit = g.api.emit
+    g.api.emit = function(line)
+        if line:sub(1, #Campaign.SKIRMISH_PREFIX) == Campaign.SKIRMISH_PREFIX then
+            g.lines[#g.lines + 1] = Json.decode(line:sub(#Campaign.SKIRMISH_PREFIX + 1))
+        end
+        return emit(line)
+    end
+    return g
+end
+local GROWING = {
+    { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+    { charId = 0x02, level = 3, exp = 0, promoted = false, expLevel = 3 },
+    { charId = 0x03, level = 9, exp = 0, promoted = false, expLevel = 9 },
+    { charId = 0x04, level = 1, exp = 0, promoted = false, expLevel = 1 },
+}
+local function after(g, ch)
+    local out = {}
+    for _, l in ipairs(g.lines) do if l.after_chapter == ch then out[#out + 1] = l end end
+    return out
+end
+
+local function test_a_skirmish_trains_and_writes_its_own_line()
+    -- the curve of 1, 3, 5, 9 is 3: only the level-1 unit is behind; one skirmish lifts it past
+    local g = skirmishGame({ "won" }, GROWING, 3)
+    Campaign.run(g.api)
+    local first = after(g, 1)
+    check(#first, 1, "skirmish: the stop ends once its trainee reaches the curve")
+    local p = g.skirmishPlays[1]
+    check(p and p.style.aggression, "careful", "skirmish: played careful")
+    check(p and p.style.skirmish, true, "skirmish: the planner is told (its trainee progress)")
+    -- the trainees, then SKIRMISH_ESCORTS escorts (the forced lord one of them), no more
+    local claimed, fielded = {}, 0
+    for _, u in ipairs(p and p.pick and p.pick.units or {}) do
+        if u.why == "claim" then claimed[#claimed + 1] = u.charId end
+        if u.why ~= "benched" then fielded = fielded + 1 end
+    end
+    table.sort(claimed)
+    check(table.concat(claimed, ","), "2,4", "skirmish: the trainee and the escort least above the curve")
+    check(fielded, 1 + Campaign.SKIRMISH_ESCORTS, "skirmish: the trainees and their escorts only")
+    local l = first[1] or {}
+    check(l.outcome, "won", "skirmish: won")
+    check(l.index, 1, "skirmish: the stop's first")
+    check(l.node, 9, "skirmish: its node")
+    check(l.reloads, 0, "skirmish: nothing reloaded")
+    check(type(l.cpu_s), "number", "skirmish: its CPU")
+    check(l.exp and #l.exp > 0, true, "skirmish: per-unit level and exp")
+    local st = l.stop_trainees and l.stop_trainees[1] or {}
+    check(st.charId == 0x04 and st.level_stop == 1 and st.level_now == 4, true,
+          "skirmish: the stop's trainee, its level at the stop and now")
+    check(l.tries and l.tries[1] and l.tries[1].steered, 2, "skirmish: each try says what the credit steered")
+    check(g.restores, 0, "skirmish: a clean win is kept")
+    -- never a chapter attempt: chapter 1's line says one attempt
+    local ch1
+    for _, e in ipairs(g.emitted) do
+        local r = e:match("^CAMPAIGN (.*)$")
+        r = r and Json.decode(r)
+        if r and r.chapter == 1 then ch1 = r end
+    end
+    check(ch1 and ch1.attempts, 1, "skirmish: not counted as an attempt")
+end
+test_a_skirmish_trains_and_writes_its_own_line()
+
+-- A band whose walk the game refuses (another band in the way) is written off as unreached, and
+-- the stop asks again among the bands left: it trains on the next one
+local function test_a_refused_band_gives_way_to_the_next()
+    -- gain 0: the trainee stays behind, so the stop goes on after the first fight
+    local g = skirmishGame({ "won", "won" }, GROWING, 0)
+    local story, asked, calls = 0, {}, 0
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            calls = calls + 1
+            local node
+            if calls == 1 then
+                asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
+                node = skirmish({ { node = 7, classId = 0x51 } }, "the lord does not move to node 9")
+            else
+                -- after a fight the lord stands elsewhere: the written-off band is offered again
+                node = skirmish({ { node = 9, classId = 0x50 } })
+                g.stopDone = true
+            end
+            asked[#asked + 1] = node
+            if node then return { chapter = 40, skirmish = { node = node } } end
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "9,7,9", "the refused band gives way to the next, and comes back after a fight")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
+    check(ls[1] and ls[1].node, 9, "at its node")
+    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
+    check(ls[2] and ls[2].node, 7, "the next band is fought")
+    check(ls[2] and ls[2].outcome, "won", "and won")
+    check(ls[3] and ls[3].node, 9, "then the written-off band, from where the lord stands now")
+end
+test_a_refused_band_gives_way_to_the_next()
+
+-- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
+-- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
+-- and the line says what was put away. Run against a convoy the fake keeps.
+local function test_a_skirmish_walls_its_escorts()
+    local g = skirmishGame({ "won" }, GROWING, 3)
+    local stored = {}
+    local function wpn(id) return { id = id, uses = 30, kind = "weapon", usable = true } end
+    local bags = { [0x01] = { wpn(0x01) }, [0x02] = { wpn(0x02) }, [0x03] = { wpn(0x03) },
+                   [0x04] = { wpn(0x04) } }
+    g.api.roster = function()
+        local r = roster()
+        for _, u in ipairs(r) do
+            u.items, u.expLevel, u.exp, u.promoted = {}, u.level, 0, false
+            for _, it in ipairs(bags[u.charId] or {}) do u.items[#u.items + 1] = it end
+        end
+        return r
+    end
+    g.api.convoy = function() return stored end
+    g.api.give = function(a)
+        local bag = bags[a.unit]
+        for i, it in ipairs(bag) do
+            if it.id == a.item then table.remove(bag, i); stored[#stored + 1] = it; break end
+        end
+        return true
+    end
+    local takes = 0
+    g.api.take = function(a)
+        takes = takes + 1
+        for i, it in ipairs(stored) do
+            if it.id == a.item then table.remove(stored, i); table.insert(bags[a.unit], it); break end
+        end
+        return true
+    end
+    Campaign.run(g.api)
+    local l = after(g, 1)[1]
+    local deploy = {}
+    for _, id in ipairs(l and l.units or {}) do deploy[id] = true end
+    local put = {}
+    for _, a in ipairs(l and l.escorts_unarmed or {}) do put[#put + 1] = a.unit end
+    table.sort(put)
+    -- fielded: the trainee 0x04 and escorts; the highest-level escort fielded keeps its arms
+    local level, keeper = {}, nil
+    for _, u in ipairs(roster()) do level[u.charId] = u.level end
+    for id in pairs(deploy) do
+        if id ~= 0x04 and (not keeper or level[id] > level[keeper]) then keeper = id end
+    end
+    local want = {}
+    for id in pairs(deploy) do if id ~= 0x04 and id ~= keeper then want[#want + 1] = id end end
+    table.sort(want)
+    check(#want > 0, true, "wall: the skirmish fields an escort besides the strongest")
+    check(table.concat(put, ","), table.concat(want, ","), "wall: every escort but the strongest is unarmed")
+    -- the world map gives no convoy: each wall's weapons go back at the next prep screen (the
+    -- next skirmish's or chapter's), all but the last skirmish's, with no prep after it
+    local given = 0
+    for _, x in ipairs(g.lines) do given = given + #(x.escorts_unarmed or {}) end
+    local last = g.lines[#g.lines]
+    check(takes, given - #(last.escorts_unarmed or {}), "wall: each weapon goes back at the next prep")
+    local pending = {}
+    for _, a in ipairs(last.escorts_unarmed or {}) do pending[a.unit] = true end
+    for _, id in ipairs(put) do
+        if not pending[id] then
+            check(#bags[id] >= 1, true, string.format("wall: 0x%02X holds a weapon again", id))
+        end
+    end
+    -- the start record keeps what no prep has given back yet: chapter 2's start, the stop
+    -- after chapter 1's last won skirmish's
+    local stop1 = after(g, 1)
+    local lastWon
+    for _, x in ipairs(stop1) do if x.outcome == "won" then lastWon = x end end
+    check(g.records and g.records[2] and #(g.records[2].unarmed or {}), #(lastWon.escorts_unarmed or {}),
+          "wall: the start record keeps the weapons put away")
+end
+test_a_skirmish_walls_its_escorts()
+
+-- A resumed start whose record says a wall put weapons away (arrive's `unarmed`): its prep
+-- takes them back, with no memory of the skirmish
+local function test_a_resumed_start_takes_the_wall_back()
+    local g = fakeGame({ chapters = { { id = 1 } }, cap = 4, convoy = {} })
+    local stored = { { id = 0x02, uses = 30, kind = "weapon", usable = true } }
+    local took = {}
+    g.api.convoy = function() return stored end
+    g.api.take = function(a)
+        took[#took + 1] = string.format("0x%02X 0x%X", a.unit, a.item)
+        table.remove(stored, 1)
+        return true
+    end
+    local arrive = g.api.arrive
+    g.api.arrive = function(...)
+        local at = arrive(...)
+        if type(at) == "table" and at.chapter == 1 then
+            at.unarmed = { { act = "give", unit = 0x02, item = 0x02, uses = 30, why = "wall" } }
+        end
+        return at
+    end
+    Campaign.run(g.api)
+    check(took[1], "0x02 0x2", "resume: the prep takes the wall's weapon back")
+end
+test_a_resumed_start_takes_the_wall_back()
+
+local function test_a_stop_trains_until_its_bound()
+    -- the trainee never catches up: SKIRMISHES_PER_STOP skirmishes, then the stop goes on
+    local g = skirmishGame({}, GROWING, 0)
+    Campaign.run(g.api)
+    local first = after(g, 1)
+    check(#first, Campaign.SKIRMISHES_PER_STOP, "skirmish: at most SKIRMISHES_PER_STOP a stop")
+    check(first[#first] and first[#first].index, Campaign.SKIRMISHES_PER_STOP, "skirmish: numbered")
+end
+test_a_stop_trains_until_its_bound()
+
+local function test_a_skirmish_that_loses_a_unit_is_reloaded()
+    local g = skirmishGame({ "dead", "won" }, GROWING, 3)
+    Campaign.run(g.api)
+    local first = after(g, 1)
+    check(#first, 1, "skirmish: one skirmish, two tries")
+    check(g.restores, 1, "skirmish: the world map before the walk is loaded back")
+    check(g.skirmishPlays[2] and g.skirmishPlays[2].dice, Campaign.DICE_STRIDE, "skirmish: the retry on other dice")
+    local l = first[1] or {}
+    check(l.outcome, "won", "skirmish: the retry won")
+    check(l.reloads == 1 and l.deaths_reloaded == 1, true, "skirmish: the reload is counted")
+    local s = skirmishGame({ "dead", "lost" }, GROWING, 3)
+    Campaign.run(s.api)
+    local sf = after(s, 1)
+    check(sf[1] and sf[1].outcome, "skipped", "skirmish: skipped after SKIRMISH_TRIES")
+    check(#sf[1].tries, Campaign.SKIRMISH_TRIES, "skirmish: at most SKIRMISH_TRIES tries")
+    check(sf[1].tries[1].kills and sf[1].tries[1].kills["4"], 3, "skirmish: a reloaded try keeps its own kills")
+    check(#sf, 1, "skirmish: its band skipped, no other band: the stop goes on")
+end
+test_a_skirmish_that_loses_a_unit_is_reloaded()
+
+local function test_no_trainee_no_skirmish()
+    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+                     { charId = 0x03, level = 9, exp = 0, promoted = true, expLevel = 29 } }
+    local g = skirmishGame({}, strong)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 0, "skirmish: none without a trainee behind")
+    check(#g.lines, 0, "skirmish: no line")
+end
+test_no_trainee_no_skirmish()
+
+-- the escorts: forced first, then the least far above the curve; no trainee, no non-fighter
+check(table.concat(Campaign.escorts({
+    { charId = 1, expLevel = 30, forced = false }, { charId = 2, expLevel = 8, forced = true },
+    { charId = 3, expLevel = 12 }, { charId = 4, expLevel = 2 }, { charId = 5, expLevel = 11, fights = false },
+    { charId = 6, expLevel = 10 } }, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true },
+    { 4 }, 9, 3), ","), "2,6,3", "escorts: the forced lord, then the least far above the curve")
 
 print(string.format("%s -- %d assertions", fails == 0 and "ok" or (fails .. " FAILED"), tests))
 os.exit(fails == 0 and 0 or 1)

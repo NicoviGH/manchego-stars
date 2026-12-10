@@ -238,6 +238,12 @@ function M.team(t)
         take(u, { why = "covers", demands = covered })
         settle(u)
     end
+    -- the unit that refreshes an ally (the game's Dance or Play, `refresher` read off its class
+    -- attributes): the guides always field her (docs/research 0008, 0011, 0013-0017), and the
+    -- planner's Dance gives an acted ally a second act. Taken once the map's demands are met,
+    -- ahead of the fill, while a slot is left
+    local dancer = best(function(c) return c.refresher and 1 or 0 end)
+    if dancer then take(dancer, { why = "dance" }) end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end
@@ -251,6 +257,103 @@ function M.team(t)
         take(u, { why = "fill" })
     end
     return { deploy = deploy, reasons = reasons, give = {} }
+end
+
+-- ── Who trains (the army's growth) ──────────────────────────────────────────────────────
+-- The guides' habit (docs/research 0010, 0006): concentrate experience on the 3 to 5 growing
+-- units that will be in the late core team, let the strong ones (the lords, the promoted)
+-- soften enemies, and catch a unit that fell behind up on the side (a skirmish). In plain
+-- words, a unit may train when:
+--   1. it can still grow: not promoted, and the game still gives it experience (exp is not
+--      0xFF, the level cap);
+--   2. the army needs it: it is in the team (fielded this chapter, or carried from the last
+--      one), and the game does not force it (a lord is fielded every map and fights anyway);
+--   3. it is behind: its experience level (the game's GetUnitExpLevel: the level, plus 20 once
+--      promoted) is below the army's level curve, the median experience level of the team;
+--   4. it fights: it has a rank in a weapon (the staff aside). A unit with only a staff trains
+--      by its heals, and one healer may train so only when no healer of the team is at or
+--      above the curve (the army needs one that keeps up).
+-- Of those, the ones that will grow most train: the highest combat growth (its character's HP,
+-- Pow, Skl, Spd and Def growths summed: what a level gives it, the game's own rates), then the
+-- furthest behind; at most TRAINEES_MAX (the guides' upper bound). Nothing here names a unit or
+-- a chapter: every fact is the game's.
+M.TRAINEES_MAX = 5
+
+-- The team's level curve: the lower median of its units' experience levels (nil: no team).
+function M.levelCurve(team)
+    local levels = {}
+    for _, u in ipairs(team) do levels[#levels + 1] = u.expLevel or u.level end
+    if #levels == 0 then return nil end
+    table.sort(levels)
+    return levels[(#levels + 1) // 2]
+end
+
+-- units: roster entries ({ charId, level, exp, promoted, expLevel, combatGrowth, fights, heals });
+-- team: a set of the charIds the army fields or carried, whose levels make the curve. Any unit
+-- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
+-- only a unit that gains no more (exp 0xFF), came promoted, or stands at the curve already is
+-- out. A unit with neither weapon nor staff rank (a dancer) earns no credit the planner counts,
+-- so it takes no slot. -> { ids = { charId... } (the most stat points to gain catching up
+-- first), target = the level curve (nil: no team) }. Pure.
+function M.trainees(units, team)
+    local inTeam = {}
+    for _, u in ipairs(units) do
+        if team[u.charId] then inTeam[#inTeam + 1] = u end
+    end
+    local target = M.levelCurve(inTeam)
+    local function levelOf(u) return u.expLevel or u.level end
+    -- a healer that keeps up: one of the team at or above the curve
+    local healerUp = false
+    for _, u in ipairs(inTeam) do
+        if u.heals and target and levelOf(u) >= target then healerUp = true end
+    end
+    local fighters, healers = {}, {}
+    for i, u in ipairs(units) do
+        local level = levelOf(u)
+        if not u.promoted and u.exp ~= 0xFF and target and level < target then
+            local growth = u.combatGrowth or 0
+            -- the stat points it gains catching up to the curve: growth per level times the
+            -- levels it is behind, so a high-growth unit far behind outranks one a little
+            -- stronger that is nearly caught up
+            local c = { u = u, gain = growth * (target - level), growth = growth, level = level,
+                        i = i }
+            if u.fights ~= false then fighters[#fighters + 1] = c
+            elseif u.heals and not healerUp then healers[#healers + 1] = c end
+        end
+    end
+    local function better(a, b)
+        if a.gain ~= b.gain then return a.gain > b.gain end
+        if a.growth ~= b.growth then return a.growth > b.growth end
+        if a.level ~= b.level then return a.level < b.level end
+        return a.i < b.i
+    end
+    table.sort(fighters, better)
+    table.sort(healers, better)
+    if healers[1] then fighters[#fighters + 1] = healers[1] end
+    table.sort(fighters, better)
+    local ids = {}
+    for k = 1, math.min(M.TRAINEES_MAX, #fighters) do ids[k] = fighters[k].u.charId end
+    return { ids = ids, target = target }
+end
+
+-- Each unit fielded at the start (`start`: api.growth's list, { charId, level, exp, promoted,
+-- onField }), its level and experience then and at the end (`finish`, the same read; a unit it
+-- lacks keeps its start), and its kills (rec.kills, by charId string). A promotion in between
+-- shows as promoted_end. Pure.
+function M.growthRecord(start, finish, kills)
+    local now = {}
+    for _, g in ipairs(finish or {}) do now[g.charId] = g end
+    local out = {}
+    for _, g in ipairs(start) do
+        if g.onField then
+            local e = now[g.charId] or g
+            out[#out + 1] = { charId = g.charId, level_start = g.level, exp_start = g.exp,
+                              level_end = e.level, exp_end = e.exp,
+                              promoted_end = (e.promoted and not g.promoted) or nil,
+                              kills = (kills or {})[tostring(g.charId)] or 0 }
+        end
+    end
+    return out
 end
 
 -- the cheapest stock entry `want` accepts, at `u`'s prices
@@ -382,18 +485,214 @@ local function roomiest(party, roomOf)
     return order
 end
 
+-- ── the upgrades the hoard buys (the army-growth shop; #693) ────────────────────────────────
+-- Every number is the game's own ItemData or its heal formula (the harness reads them: might,
+-- hit, crit; GetUnitItemHealAmount per buyer), never an item name.
+
+-- What a weapon is worth per swing from its own stats: might, times the chance to land it, times
+-- what its crit chance adds (a crit triples the damage: +2 might-equivalents per crit point).
+-- Weight, range and effectiveness are left out: an effective weapon counts only through these.
+local function weaponValue(x)
+    return (x.might or 0) * (x.hit or 0) / 100 * (1 + 2 * (x.crit or 0) / 100)
+end
+M.weaponValue = weaponValue
+
+-- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
+local function healOf(x, charId)
+    local h = x.heal
+    if type(h) == "table" then h = h[charId] end
+    return h or 0
+end
+
+-- What the next chapter's essentials will want again: one chapter's worth, what this stop's
+-- own cost (`spent`, at the price the purse paid: the Vulneraries and weapons it had to
+-- replace), bought once more. Gold above it is the hoard. Read off the spend, not a count of
+-- units: a fielded unit that still holds its Vulnerary adds nothing.
+function M.reserve(spent)
+    return spent
+end
+
+-- What an item is worth to its holder when two of one type compete: a healing staff by the HP it
+-- heals, a weapon by weaponValue; nil for an item that never competes (a staff that does not
+-- heal, a key, a potion).
+local function worth(it, charId)
+    if it.kind ~= "weapon" then return nil end
+    if it.staff then
+        local h = healOf(it, charId)
+        return h > 0 and h or nil
+    end
+    return it.type and weaponValue(it) or nil
+end
+
+local function isSpent(it)
+    return it.kind == "weapon" and ((it.uses or 0) <= 0 or it.usable == false)
+end
+
+-- The item a full bag sends to the convoy to make room for a bought `type` item worth `new`, or
+-- nil: first a weapon the unit cannot use or that has broken, then one a better item of its type
+-- in the bag already beats, then the weakest of the bought item's own type that it beats (the
+-- one the upgrade replaces). A potion, a key, a seal and a unit's only healing item are never
+-- sent away, nor an item bought this stop (no id or uses to give yet).
+local function toStore(bag, charId, type, new)
+    local pick, pickRank, pickWorth
+    local function consider(it, rank)
+        local w = worth(it, charId) or 0
+        if not pick or rank < pickRank or (rank == pickRank and w < pickWorth) then
+            pick, pickRank, pickWorth = it, rank, w
+        end
+    end
+    for _, it in ipairs(bag) do
+        if it.kind == "weapon" and not it.bought and it.id and it.uses then
+            if isSpent(it) then
+                consider(it, 1)
+            else
+                local w = worth(it, charId)
+                if w then
+                    for _, o in ipairs(bag) do
+                        local ow = o ~= it and o.type == it.type and o.kind == "weapon" and not isSpent(o)
+                            and worth(o, charId)
+                        if ow and ow >= w then consider(it, 2) break end
+                    end
+                    if it.type == type and w < new then consider(it, 3) end
+                end
+            end
+        end
+    end
+    return pick
+end
+
+-- After the essentials, while the gold stays above `reserve`: for each fielded unit (party
+-- order breaking ties) the purchases that make it better. In this order, each the best by the
+-- game's own numbers that the unit can use (canUse) and beats what it holds:
+--   1. a healing staff that heals more for it than the staff it holds (a healer's stronger staff),
+--   2. a weapon of a type it uses with more value (weaponValue) than its best of that type, the
+--      largest gain first,
+--   3. a healing item that is not a staff (a potion that heals more than the unit's own) for a
+--      unit that fights with a weapon and holds no healer's staff, when it heals more than any
+--      item of that kind it holds.
+-- A full bag first sends one item to the convoy (toStore); with none to send, it buys nothing.
+-- -> the purchases, each { unit, item, price, why, store = { item, uses } or nil }.
+local function planUpgrades(party, stock, reserve, gold, out)
+    local bags = {}
+    for _, u in ipairs(party) do bags[u.charId] = copyList(u.items) end
+    local function candidates()
+        local list, budget = {}, gold - reserve
+        if budget <= 0 then return list end
+        for i, u in ipairs(party) do
+            local mine = bags[u.charId]
+            local usable = function(s) return (u.canUse or {})[s.item] end
+            local afford = function(s) return (s.price[u.charId] or math.huge) <= budget end
+            local ownStaff, ownBlow, ownItem, fights, heals = 0, {}, 0, false, false
+            for _, it in ipairs(mine) do
+                local h = healOf(it, u.charId)
+                if it.staff and h > 0 and (it.usable ~= false) then
+                    ownStaff, heals = math.max(ownStaff, h), true
+                elseif not it.staff and it.kind ~= "weapon" and h > 0 then
+                    ownItem = math.max(ownItem, h)
+                elseif it.kind == "weapon" and not it.staff and it.usable ~= false then
+                    fights = true
+                    -- a weapon with no shop type (a Dragonstone, a Ballista) is held, not compared
+                    if it.type then
+                        ownBlow[it.type] = math.max(ownBlow[it.type] or 0, weaponValue(it))
+                    end
+                end
+            end
+            -- the item a full bag gives up for `s` (false: it cannot), nil when there is room
+            local function room(s, type, new)
+                if #mine < Board.ITEM_COUNT then return nil end
+                return toStore(mine, u.charId, type, new) or false
+            end
+            local best = {}   -- the best candidate of each category for this unit
+            for _, s in ipairs(stock) do
+                if s.kind == "weapon" and usable(s) and afford(s) then
+                    if s.staff then
+                        local gain = healOf(s, u.charId) - ownStaff
+                        if healOf(s, u.charId) > 0 and gain > 0 and
+                            (not best.staff or gain > best.staff.gain) then
+                            local v = room(s, "staff", healOf(s, u.charId))
+                            if v ~= false then
+                                best.staff = { u = u, s = s, rank = 1, gain = gain, i = i, why = "heal", v = v }
+                            end
+                        end
+                    elseif s.type then
+                        local gain = weaponValue(s) - (ownBlow[s.type] or 0)
+                        local cur = best[s.type]
+                        if gain > 0 and (not cur or gain > cur.gain) and
+                            (ownBlow[s.type] == nil or gain >= 0.1 * ownBlow[s.type]) then
+                            local v = room(s, s.type, weaponValue(s))
+                            if v ~= false then
+                                best[s.type] = { u = u, s = s, rank = 2, gain = gain, i = i, why = "upgrade", v = v }
+                            end
+                        end
+                    end
+                elseif s.kind ~= "weapon" and not s.vulnerary and fights and not heals and afford(s)
+                    and healOf(s, u.charId) > ownItem then
+                    local gain = healOf(s, u.charId) - ownItem
+                    if not best.item or gain > best.item.gain then
+                        local v = room(s, nil, 0)
+                        if v ~= false then
+                            best.item = { u = u, s = s, rank = 3, gain = gain, i = i, why = "heal", v = v }
+                        end
+                    end
+                end
+            end
+            for _, c in pairs(best) do list[#list + 1] = c end
+        end
+        table.sort(list, function(a, b)
+            if a.rank ~= b.rank then return a.rank < b.rank end
+            if a.gain ~= b.gain then return a.gain > b.gain end
+            if a.i ~= b.i then return a.i < b.i end
+            return a.s.item < b.s.item
+        end)
+        return list
+    end
+    while true do
+        local c = candidates()[1]
+        if not c then return end
+        local price = c.s.price[c.u.charId]
+        gold = gold - price
+        local bag = bags[c.u.charId]
+        local entry = { unit = c.u.charId, item = c.s.item, price = price, why = c.why }
+        if c.v then
+            for k, it in ipairs(bag) do
+                if it == c.v then table.remove(bag, k) break end
+            end
+            entry.store = { item = c.v.id, uses = c.v.uses }
+        end
+        local bought = Board.copy(c.s)
+        bought.bought = true
+        bag[#bag + 1] = bought
+        out[#out + 1] = entry
+    end
+end
+
+-- M.upgrade(gold, spent, stock, party) -> plan, { reserve }: what the hoard buys once the
+-- essentials are bought. `party` is the fielded units re-read after them (their bags hold what
+-- the shop and the convoy gave), `gold` the purse read back, `spent` what the essentials took
+-- from it (the purse's own change, not the list prices). The plan is purchases in the shape
+-- M.shop's are, each with its listed price, why ("upgrade" or "heal") and, when a full bag
+-- must give an item to the convoy first, `store`.
+function M.upgrade(gold, spent, stock, party)
+    local out = {}
+    local reserve = M.reserve(spent)
+    planUpgrades(party, stock, reserve, gold, out)
+    return out, { reserve = reserve }
+end
+
 -- The shop's spend order, the one owner (Bot.arms asks it too, so the two cannot drift): bag
 -- room is FE8's five slots (Board.ITEM_COUNT), spent by every purchase in order; a unit with no
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
 -- second value; nil: no keys bought) is bought last.
 function M.shop(gold, stock, party, short)
     local out, room = {}, {}
+    local why = "essential"
     for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #u.items end
     local function buy(u, s)
         if room[u.charId] <= 0 or s.price[u.charId] > gold then return end
         gold = gold - s.price[u.charId]
         room[u.charId] = room[u.charId] - 1
-        out[#out + 1] = { unit = u.charId, item = s.item, vulnerary = s.vulnerary }
+        out[#out + 1] = { unit = u.charId, item = s.item, vulnerary = s.vulnerary,
+                          price = s.price[u.charId], why = why }
     end
     -- Vulneraries first, then weapons, within one group of units.
     local function spend(group)
@@ -430,6 +729,7 @@ function M.shop(gold, stock, party, short)
         if n > 0 then kinds[#kinds + 1] = kind end
     end
     table.sort(kinds)
+    why = "key"
     for _, kind in ipairs(kinds) do
         local want = short[kind]
         while want > 0 do
@@ -651,6 +951,57 @@ local function unneededKey(it, charId, demands)
     return "a key no lock of this chapter needs"
 end
 
+-- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
+-- away block and never counter, and the trainees take the kills). The fielded units that are
+-- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
+-- but the strongest of them (the highest experience level holding a usable weapon), which stays
+-- armed: with none armed no try at Ch12's band came back clean (run trs10: 4 and 2 trainees
+-- lost), with one it won clean and every trainee gained (run trs9). A staff stays: a heal is no
+-- kill. Stops where the convoy is full. -> the give acts, in order (each { act, unit, item,
+-- uses, why }). Pure.
+function M.unarm(party, convoy, trainees)
+    local isTrainee = {}
+    for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
+    local keeper, best
+    for _, u in ipairs(party) do
+        local level = u.expLevel or u.level or 0
+        if not isTrainee[u.charId] and M.armed(u) and (not best or level > best) then
+            keeper, best = u.charId, level
+        end
+    end
+    local L = ledger(party, convoy)
+    for _, u in ipairs(party) do
+        if not isTrainee[u.charId] and u.charId ~= keeper then
+            -- from the last slot down: a give packs the bag
+            for k = #L.bags[u.charId], 1, -1 do
+                local it = L.bags[u.charId][k]
+                if it.kind == "weapon" and not it.staff then
+                    if not L.give(u.charId, k, "the skirmish's wall: no counter") then return L.acts end
+                end
+            end
+        end
+    end
+    return L.acts
+end
+
+-- The weapons a skirmish's wall put away (`given`: M.unarm's acts), back to their holders: each
+-- one the convoy still holds (the same item at the same uses), into its holder's bag while it
+-- has room. `party`: the roster (benched too). -> the take acts. Pure.
+function M.rearm(given, party, convoy)
+    local L = ledger(party, convoy)
+    for _, g in ipairs(given or {}) do
+        if L.bags[g.unit] then
+            for i, it in ipairs(L.pool) do
+                if it.id == g.item and it.uses == g.uses then
+                    L.take(g.unit, i, "back after the skirmish")
+                    break
+                end
+            end
+        end
+    end
+    return L.acts
+end
+
 -- Bot.supply(party, convoy, benched) -> acts, before the shop: what the roster gives the convoy
 -- and what the fielded units take from it (the party plan's PR 2; comment 6872948037's rules,
 -- widened by comment 6896261936's rule A). party = the fielded units in roster order, benched =
@@ -730,6 +1081,68 @@ function M.uses(party, convoy, style)
     end)
     for _, o in ipairs(order) do useOne(o.u, "gains", "raises a stat") end
     return L.acts
+end
+
+-- Bot.pickBranch(unit, options) -> index, reason: which class a promotion menu's rows the unit takes,
+-- as players pick (docs/research 0009: mostly for movement; 0018: per unit, what the guides pick).
+-- Pure over what the game's class data says; no unit or class is named. `unit` = { ranks = the
+-- unit's 8 weapon-rank exps (struct Unit +28) }; `options` = the menu's rows in order, each
+-- { class, mov (ClassData +12), caps = { pow, skl, spd, def, res } (+14..+18), gains = the six
+-- promotion bonuses summed (+22..+27), attrs = ClassData +28, ranks = its 8 base-rank exps (+2C) }.
+-- A row's value, in quarter points: 16 a point of movement; 1 a point of stat cap (a unit seldom
+-- reaches it); 8 a point of promotion gain (paid at once); 12 a rank level (E 1 .. S 6) in a
+-- weapon type the unit already holds a rank in, 2 in a type new to it, a staff's three times
+-- either (a healer's rank buys range and the Warp staves); 12 for a crit bonus (CA_CRITBONUS),
+-- 16 for Canto, 24 for Summon (CA_SUMMON). The highest value wins; a tie keeps the first row the
+-- game lists. reason = the winner's biggest margin over the next row, for the record.
+M.CA_CRITBONUS, M.CA_CANTO, M.CA_SUMMON = 1 << 6, 1 << 1, 1 << 27
+local RANK_AT = { 1, 31, 71, 121, 181, 251 }   -- the exp each rank, E to S, starts at (bmitem.h)
+local ITYPE_STAFF = 4
+local function rankLevel(exp)
+    local lv = 0
+    for i, at in ipairs(RANK_AT) do if (exp or 0) >= at then lv = i end end
+    return lv
+end
+local function branchValue(unit, o)
+    local parts = {}
+    parts.mov = 16 * (o.mov or 0)
+    local caps = 0
+    for _, c in ipairs(o.caps or {}) do caps = caps + c end
+    parts.caps = caps
+    parts.gains = 8 * (o.gains or 0)
+    local attrs = o.attrs or 0
+    parts.skill = (attrs & M.CA_CRITBONUS ~= 0 and 12 or 0) + (attrs & M.CA_CANTO ~= 0 and 16 or 0)
+        + (attrs & M.CA_SUMMON ~= 0 and 24 or 0)
+    local w = 0
+    for t = 1, 8 do
+        local lv = rankLevel(o.ranks and o.ranks[t])
+        if lv > 0 then
+            local held = rankLevel(unit.ranks and unit.ranks[t]) > 0
+            w = w + lv * (held and 12 or 2) * ((t - 1) == ITYPE_STAFF and 3 or 1)
+        end
+    end
+    parts.weapons = w
+    return parts.mov + parts.caps + parts.gains + parts.skill + parts.weapons, parts
+end
+function M.pickBranch(unit, options)
+    local best, bestV, bestParts
+    local vals = {}
+    for i, o in ipairs(options) do
+        local v, parts = branchValue(unit, o)
+        vals[i] = { v = v, parts = parts }
+        if not bestV or v > bestV then best, bestV, bestParts = i, v, parts end
+    end
+    if not best then return nil, "no options" end
+    if #options == 1 then return 1, "only option" end
+    -- the part that most separates the winner from the best other row
+    local other
+    for i, x in ipairs(vals) do if i ~= best and (not other or x.v > other.v) then other = x end end
+    local why, gap = "tie, first listed", 0
+    for _, name in ipairs({ "mov", "gains", "skill", "weapons", "caps" }) do
+        local d = bestParts[name] - other.parts[name]
+        if d > gap then why, gap = name, d end
+    end
+    return best, why
 end
 
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: every weapon or

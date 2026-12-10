@@ -24,6 +24,8 @@ local MENU_VENDOR = 0x60
 local MENU_ARENA = 0x62
 local MENU_ITEM = 0x67
 local MENU_STAFF = 0x51
+local MENU_SUMMON = 0x57   -- menu_def.c: Summon (CA_SUMMON, SummonCommandUsability)
+local MENU_PLAY, MENU_DANCE = 0x54, 0x55   -- menu_def.c: Play (CA_PLAY) and Dance (CA_DANCE), one effect
 local MENU_TRADE = 0x68   -- menu_def.c: the unit menu's Trade (ItemSubMenu_IsTradeAvailable)
 local MENU_SUPPLY = 0x69
 local MENU_WAIT = 0x6B
@@ -242,7 +244,8 @@ local RULES = {
             end
             local kind = observation.target.kind
             if kind ~= "attack" and kind ~= "talk" and kind ~= "heal" and kind ~= "rescue"
-                    and kind ~= "drop" and kind ~= "trade" then
+                    and kind ~= "drop" and kind ~= "trade" and kind ~= "dance"
+                    and kind ~= "summon" then
                 return unsupported("unsupported target selection kind")
             end
             return matched("target_selection", "target_selection in its input loop")
@@ -835,6 +838,9 @@ function M.legalActions(observation)
         addMenuCommand(actions, observation, MENU_VENDOR, "vendor")
         addMenuCommand(actions, observation, MENU_ITEM, "open_items")
         addMenuCommand(actions, observation, MENU_STAFF, "staff")
+        addMenuCommand(actions, observation, MENU_PLAY, "dance")
+        addMenuCommand(actions, observation, MENU_DANCE, "dance")
+        addMenuCommand(actions, observation, MENU_SUMMON, "summon")
         addMenuCommand(actions, observation, MENU_TRADE, "trade")
         addMenuCommand(actions, observation, MENU_SUPPLY, "open_supply")
         addMenuCommand(actions, observation, MENU_WAIT, "wait")
@@ -1077,8 +1083,11 @@ M.MENU_END_PHASE = MENU_END_PHASE
 -- (eventscr.c EVSUBCMD_MNC4) and hands the game to the post-chapter save menu (gamecontrol.c,
 -- label 16), so `finished` is the other way a chapter is won (#696). The one owner of the rule:
 -- harness.lua supplies the reads (`reads`, injectable so a test stubs them).
-function M.won(start, now, finished)
-    return now ~= start or finished == true
+-- A skirmish sets no next chapter either: its end (EventScr_SkirmishCommonEnd, eventinfo.c
+-- CallEndEvent) hands the game back to the world map on the same chapter index, so `back` (the
+-- world map is up again after a skirmish that began as `start`; reads.skirmishBack) is the third.
+function M.won(start, now, finished, back)
+    return now ~= start or finished == true or back == true
 end
 
 -- gPlaySt +0x4A: `u8 unk4A_1:1; u8 save_menu_type:3; u8 tutorial_exec_type:4` (types.h struct
@@ -1106,7 +1115,8 @@ function M.readFinished(reads)
 end
 
 function M.chapterWon(start, reads)
-    return M.won(start, reads.chapter(), M.readFinished(reads))
+    return M.won(start, reads.chapter(), M.readFinished(reads),
+                 reads.skirmishBack and reads.skirmishBack(start) or false)
 end
 
 -- The chapter a run starts in. A finished game on the first sample would read as won from the

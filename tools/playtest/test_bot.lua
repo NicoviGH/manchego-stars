@@ -547,6 +547,23 @@ local function sightOf(o)
             return table.unpack(out, 1, out.n)
         end
     end
+    -- who refreshes an ally (sight.refresher, the game's CA_DANCE | CA_PLAY): o.dancers[id]
+    if o.dancers then s.refresher = function(u) return o.dancers[u.id] == true end end
+    -- who may Summon (sight.summoner, the game's CA_SUMMON and gSummonConfig): o.summoners[id];
+    -- the tiles it may Summon from and onto (sight.summonTiles): o.summon[id]["x,y"] = { {x, y} }
+    -- the characters that are summons (sight.phantoms): o.phantoms[charId]
+    if o.phantoms then s.phantoms = function() return o.phantoms end end
+    if o.summoners then
+        s.summoner = function(u) return o.summoners[u.id] == true end
+        s.summonTiles = function(u, from)
+            local out = {}
+            for _, t in ipairs(from) do
+                local at = ((o.summon or {})[u.id] or {})[t.x .. "," .. t.y]
+                if at and #at > 0 then out[#out + 1] = { x = t.x, y = t.y, summons = at } end
+            end
+            return out
+        end
+    end
     if o.keys then s.holdsKey = function(u) return o.keys[u.id] == true end end
     -- a retry's memory (sight.knows, ADR 0399): the red unit ids it remembers
     if o.known then s.knows = function(u) return o.known[u.id] == true end end
@@ -1035,6 +1052,82 @@ do
     check(pr and pr.counter and math.abs(pr.counter - want) < 1e-12, true,
           "counter part: the counter's own kill chance")
     check(pr and pr.counter <= pr.die + 1e-12, true, "counter part: within the unit's die")
+end
+
+-- The playout judge is on unless PT_PLAYOUT turns it off (Planner.playoutMode, Nicolas 2026-12-08)
+do
+    check(Planner.playoutMode(nil), "1", "playoutMode: unset plays the finalists")
+    check(Planner.playoutMode(""), "1", "playoutMode: empty plays the finalists")
+    check(Planner.playoutMode("1"), "1", "playoutMode: 1 plays the finalists")
+    check(Planner.playoutMode("all"), "all", "playoutMode: all plays every judged plan")
+    check(Planner.playoutMode("0"), nil, "playoutMode: 0 is the rank alone")
+    check(Planner.playoutMode("off"), nil, "playoutMode: off is the rank alone")
+    check(pcall(Planner.playoutMode, "yes"), false, "playoutMode: an unknown value raises")
+end
+
+-- The playout judge (PT_PLAYOUT, #764, ADR 0512): the finalists are played through the game's
+-- own enemy phase (opts.playout) and the pick goes by the deaths met there, then the rank. Bold
+-- strikes into the 10% counter on the rank alone; when every playout of the strike's board kills
+-- the unit and the hold's kills nothing, the hold is played. The playouts' dice are the same for
+-- every finalist (one seed per dice for the decision).
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 20, maxhp = 20 })
+    local E = red(0x81, 1, 0, { hp = 30 })
+    local function sight()
+        return sightOf {
+            reach = { [0x01] = tiles({ 0, 0 }) },
+            fc = { [0x01] = { [0x81] = {
+                ["0,0"] = fc { hit = 90, dmg = 10, hits = 1, counters = true, counterHit = 10,
+                               counterDmg = 20, counterHits = 1 } } } },
+        }
+    end
+    local seeds = {}
+    local played = 0
+    local opts = { playoutSeed = 7, playout = function(plan, seed, ids)
+        played = played + 1
+        seeds[seed] = (seeds[seed] or 0) + 1
+        check(ids[1], 0x01, "playout: the protected unit's id is read")
+        -- the strike leaves the red wounded on the staged board: that board kills our unit
+        return { dead = next(plan.reds) and { [0x01] = true } or {} }
+    end }
+    local a, rec = Planner.plan(B, boardOf(A, E), sight(), style("bold"), opts)
+    check(a and a.act ~= "attack", true, "playout: the strike's board dies in every playout, the hold is played")
+    check(rec and rec.playout and rec.playout.changed, true, "playout: the pick is the playouts', not the rank's")
+    check(played >= 2 * Planner.PLAYOUT_DICE, true, "playout: each finalist played PLAYOUT_DICE times")
+    local same = true
+    for _, n in pairs(seeds) do same = same and n == played / Planner.PLAYOUT_DICE end
+    check(same, true, "playout: every finalist meets the same seeds")
+    -- without the judge the rank strikes (the control)
+    local b = Planner.plan(B, boardOf(A, E), sight(), style("bold"))
+    check(b and b.act, "attack", "playout: the rank alone strikes")
+    -- a failed playout leaves the rank's pick and says why
+    local c, crec = Planner.plan(B, boardOf(A, E), sight(), style("bold"),
+        { playout = function() return { ended = "wedged" } end })
+    check(c and c.act, "attack", "playout: a failed playout leaves the rank's pick")
+    check(crec and crec.playout and crec.playout.failed, "wedged", "playout: the failure is said")
+end
+
+-- Planner.wayAt / playoutRow / playoutPick (ADR 0512): dice k plays the way its stratum falls in;
+-- a death to the way's own counter counts, a game-ender's death there is a game over; the pick
+-- is the fewest game overs, then deaths, then the first row.
+do
+    local ways = { { p = 0.5 }, { p = 0.25 }, { p = 0.25 } }
+    local at = {}
+    for k = 1, 4 do at[k] = Planner.wayAt(ways, (k - 0.5) / 4) end
+    check(table.concat(at, ","), "1,1,2,3", "wayAt: strata 0.125, 0.375, 0.625, 0.875")
+    local st = { protected = { { id = 1, charId = 10 }, { id = 2, charId = 20 } },
+                 playWays = { { p = 0.5, plan = "a", dead = { [1] = true } },
+                              { p = 0.5, plan = "b", dead = {} } } }
+    local row = Planner.playoutRow(st, { [10] = true }, function(plan)
+        return { dead = plan == "b" and { [2] = true } or {} }
+    end)
+    check(row.deaths .. "/" .. row.over, "4/2", "playoutRow: the way's own death and the phase's")
+    local bad = Planner.playoutRow(st, {}, function() return { ended = "timeout" } end)
+    check(bad.failed, "timeout", "playoutRow: a failed playout stops the row")
+    local r1, r2, r3 = { over = 0, deaths = 2 }, { over = 0, deaths = 1 }, { over = 1, deaths = 0 }
+    check(Planner.playoutPick({ r1, r2, r3 }), r2, "playoutPick: fewer deaths over the rank")
+    check(Planner.playoutPick({ r1, { over = 0, deaths = 2 } }), r1, "playoutPick: a tie keeps the first")
+    check(Planner.playoutPick({ r3, r1 }), r1, "playoutPick: a game over loses to any deaths")
 end
 
 -- Every weapon the Weapon Select menu lists is asked (sight.weapons), not the equipped one
@@ -2034,6 +2127,29 @@ local function test_team_forced_past_the_ceiling_claims_under_it()
 end
 test_team_forced_past_the_ceiling_claims_under_it()
 
+-- the unit that refreshes an ally (roster `refresher`, the game's CA_DANCE | CA_PLAY) is fielded
+-- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
+-- never ahead of a demand's answerer
+local function test_team_fields_the_dancer_while_a_slot_is_left()
+    local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
+                     teamUnit(3, 0x03, "dancer", { refresher = true }) }
+    local demands = { { id = "enemy1", need = 1 } }
+    local strength = { [0x01] = { enemy1 = 9 }, [0x02] = { enemy1 = 8 }, [0x03] = { enemy1 = 0 } }
+    local p = team({ roster = roster, cap = 2, demands = demands, strength = strength })
+    check(csv(p.deploy), "3,1", "dancer: taken before the strongest fill, while a slot is left")
+    check(p.reasons[0x03].why, "dance", "dancer: the reason is the Dance")
+    -- a demand's answerer comes first: the one slot left after it is the dancer's
+    local answers = { [0x02] = { chests = true } }
+    p = team({ roster = roster, cap = 2, demands = { { id = "chests", need = 1 } },
+               answers = answers })
+    check(csv(p.deploy), "2,3", "dancer: after the demand's answerer, ahead of the fill")
+    -- a roster with no refresher fields as before
+    roster[3].refresher = nil
+    p = team({ roster = roster, cap = 2, demands = demands, strength = strength })
+    check(csv(p.deploy), "1,2", "dancer: none in the roster, the fill alone")
+end
+test_team_fields_the_dancer_while_a_slot_is_left()
+
 local function test_team_covers_the_most_demand_first()
     local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "thief"),
                      teamUnit(3, 0x03, "healer") }
@@ -2180,6 +2296,87 @@ test_team_ungrouped_class_raises_and_absent_carried_is_ignored()
 
 -- A stock price every buyer pays (the game prices per buyer: GetItemPurchasePrice).
 local function anyone(n) return setmetatable({}, { __index = function() return n end }) end
+
+-- The hoard's upgrades (army-growth shop): after the essentials, gold above the reserve buys the
+-- better weapon, the stronger staff and an Elixir, by the items' own numbers. Each check fails
+-- on the shop with no upgrade pass (it buys nothing here: every unit already holds a Vulnerary
+-- and its types).
+local function test_shop_upgrades_from_the_hoard()
+    local function sword(id, might, hit, crit, price, uses)
+        return { item = id, price = anyone(price), type = "sword", kind = "weapon", maxUses = uses or 40,
+                 might = might, hit = hit, crit = crit }
+    end
+    local stock = {
+        { item = 0x6C, price = anyone(300), vulnerary = true, heal = anyone(10) },
+        sword(0x10, 5, 90, 0, 500),
+        sword(0x11, 8, 75, 0, 1500),    -- Steel: 6.0 per swing
+        sword(0x12, 9, 80, 30, 3000),   -- a Killer-like: 7.2 * 1.6 = 11.5 per swing, by its own stats
+        { item = 0x40, price = anyone(1000), kind = "weapon", staff = true, type = "staff", maxUses = 20,
+          heal = anyone(20) },          -- Mend
+        { item = 0x41, price = anyone(2000), kind = "weapon", staff = true, type = "staff", maxUses = 10,
+          heal = anyone(60) },          -- Recover
+        { item = 0x5A, price = anyone(1500), heal = anyone(80) },   -- Elixir
+    }
+    local iron = { kind = "weapon", id = 0x10, type = "sword", usable = true, uses = 40,
+                   might = 5, hit = 90, crit = 0 }
+    local vul = { kind = "heal", id = 0x6C, vulnerary = true, uses = 3, heal = 10 }
+    local heal = { kind = "weapon", staff = true, id = 0x3F, type = "staff", usable = true, uses = 20,
+                   heal = 10 }
+    local use = {}
+    for _, s in ipairs(stock) do use[s.item] = s.type == "sword" or nil end
+    local fighter = unitOf(1, 0x01, 1, { canUse = use, items = { iron } })   -- no Vulnerary
+    local healer = unitOf(2, 0x02, 1, { canUse = { [0x40] = true, [0x41] = true },
+                                         items = { heal, vul } })
+    local function names(r)
+        local t = {}
+        for _, e in ipairs(r) do t[#t + 1] = e.unit .. ":" .. e.item .. ":" .. e.why end
+        return csv(t)
+    end
+    -- the essentials come first (M.shop: a Vulnerary for the fighter), the hoard after, from the
+    -- bags read back and the purse after them; the reserve is twice what the essentials took
+    local ess = B.shop(10000, stock, { fighter, healer })
+    check(#ess, 1, "the essentials: the fighter's missing Vulnerary")
+    check(ess[1].why .. ":" .. ess[1].price, "essential:300", "each purchase says its why and price")
+    local plan, info = B.upgrade(9700, 300, stock, { fighter, healer })
+    check(info.reserve, 300, "the reserve is one chapter's essentials")
+    check(names(plan), "2:65:heal,1:18:upgrade,1:90:heal",
+        "a healer's Recover first, the fighter's best weapon by its own stats, then an Elixir")
+    local spent = 0
+    for _, e in ipairs(plan) do spent = spent + e.price end
+    check(9700 - spent >= info.reserve, true, "the hoard never goes under the reserve")
+    check(names(B.upgrade(1000, 300, stock, { fighter, healer })), "",
+        "100 above the reserve: nothing on offer fits")
+    check(names(B.upgrade(1700, 300, stock, { fighter })), "",
+        "1400 above the reserve: the Steel (1500) is too dear")
+    check(names(B.upgrade(2400, 300, stock, { fighter })), "1:17:upgrade",
+        "2100 above: the Steel (1500) fits, the Killer-like (3000) does not")
+    local full = unitOf(3, 0x03, 1, { canUse = use,
+        items = { iron, iron, iron, iron, iron } })
+    -- a full bag sends the item the upgrade replaces to the convoy first (never a potion or key)
+    local fplan = B.upgrade(9700, 300, stock, { full })
+    check(names(fplan), "3:18:upgrade", "a full bag of Irons still takes the better sword")
+    check(fplan[1].store.item .. ":" .. fplan[1].store.uses, "16:40", "and stores one Iron to make room")
+    local broken = { kind = "weapon", id = 0x30, type = "lance", usable = true, uses = 0, might = 7, hit = 80, crit = 0 }
+    local mixed = unitOf(5, 0x05, 1, { canUse = use, items = { iron, broken, vul, vul, vul } })
+    local mplan = B.upgrade(9700, 300, stock, { mixed })
+    check(mplan[1].store.item, 0x30, "a broken weapon goes before the sword being replaced")
+    local sacred = unitOf(6, 0x06, 1, { canUse = use, items = { vul, vul, vul, vul, vul } })
+    check(names(B.upgrade(9700, 300, stock, { sacred })), "",
+        "a bag of nothing but potions gives none away: no upgrade")
+    local oneHeal = unitOf(7, 0x07, 1, { canUse = use, items = { iron, vul, vul, vul, vul } })
+    check(names(B.upgrade(9700, 300, stock, { oneHeal })), "7:18:upgrade",
+        "the Iron it replaces goes, never a Vulnerary")
+    local fullHealer = unitOf(8, 0x08, 1, { canUse = { [0x40] = true, [0x41] = true },
+                                              items = { heal, vul, vul, vul, vul } })
+    local hplan = B.upgrade(9700, 300, stock, { fullHealer })
+    check(hplan[1].store.item, 0x3F, "a healer's weaker staff goes for the stronger one")
+    -- a held weapon with no shop type (a Dragonstone: the harness reads no type name for it) is
+    -- carried, not compared; it raised "table index is nil" in the first Ch20 replay
+    local stone = { kind = "weapon", id = 0xB0, usable = true, uses = 20, might = 10, hit = 80, crit = 0 }
+    local drake = unitOf(4, 0x04, 1, { canUse = use, items = { stone } })
+    check(names(B.upgrade(2400, 300, stock, { drake })), "4:17:upgrade", "a typeless weapon is skipped")
+end
+test_shop_upgrades_from_the_hoard()
 
 local function test_shop_stops_at_gold()
     local stock = {
@@ -5784,6 +5981,109 @@ do
           "experience: a unit that cannot gain levels adds nothing")
 end
 
+-- test_planner_feeds_the_kill_to_a_trainee (army growth): A and C each kill E for sure, and the
+-- kill teaches each 40. Without trainees the two tie and the key gives it to A; with C a trainee
+-- (style.trainees, Bot.trainees' pick) C takes it, and the plan says the credit steered it.
+do
+    local board, sight = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, plain, plainCost = Planner.plan(B, board, sight, style("careful"))
+    check(attacker(plain), 1, "trainee: without one, the tie goes to A")
+    check(plainCost and plainCost.steered, nil, "trainee: no credit, nothing steered")
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 20, 40))
+    local _, rec, cost = Planner.plan(B, b2, s2, st)
+    check(attacker(rec), 2, "trainee: the kill goes to the trainee")
+    check(cost and cost.steered, true, "trainee: the credit changed the pick")
+    -- the credit is the trainee's taught experience at W.exp again; a non-trainee earns none
+    local W = Planner.WEIGHTS.careful
+    check(Planner.traineeCredit(W, st, 0x02, 40), W.exp * 40, "trainee: credit = W.exp per point")
+    check(Planner.traineeCredit(W, st, 0x01, 40), 0, "trainee: none for another unit")
+    -- its bound: a whole level's credit is below one death, for every style
+    for name, w in pairs(Planner.WEIGHTS) do
+        check(w.exp * Planner.TRAINEE_EXP * 100 < w.death, true,
+              "trainee: a level's credit is below a death (" .. name .. ")")
+    end
+end
+
+-- test_a_skirmish_feeds_the_trainee_ahead_of_value (army growth): A's kill teaches A 40, C's
+-- teaches the trainee C 15. In a chapter the credit stays in value (A's 12 against C's 4.5 + 4.5):
+-- A kills. In a skirmish the trainee's experience is progress, ranked before value: C kills.
+do
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local b1, s1 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, story = Planner.plan(B, b1, s1, st)
+    check(attacker(story), 1, "skirmish credit: in a chapter, value decides (A)")
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
+    local _, rec, cost = Planner.plan(B, b2, s2, sk)
+    check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
+    -- (cost.steered stays a floor: the strong kill's charge screens its plan out before the
+    -- judge, and only judged plans are compared, so this pick is not counted as steered)
+    check(cost and cost.steered, nil, "skirmish credit: a plan screened out is not counted")
+    local W = Planner.WEIGHTS.careful
+    check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
+          "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
+    check(Planner.skirmishProgress(W, st, W.exp * 100), 0, "skirmish credit: none in a chapter")
+    -- a strong unit's kill in a skirmish is experience no trainee gets: charged, at its chance
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 1), -W.exp * 40, "skirmish credit: a strong kill is charged")
+    check(Planner.traineeCredit(W, sk, 0x01, 40, 0.5), -W.exp * 20, "skirmish credit: at its chance")
+    check(Planner.traineeCredit(W, sk, 0x01, 10, 0), 0, "skirmish credit: a strong chip is not")
+    check(Planner.traineeCredit(W, st, 0x01, 40, 1), 0, "skirmish credit: nor a strong kill in a chapter")
+    -- the trainee's kill teaches 10, the strong unit's 40: without the charge both plans near
+    -- the rout alike and the trainee's 10 is all that splits them; with it the strong kill also
+    -- costs 40, so the trainee's ranks first by more than its own credit
+    local b3, s3 = sureKills(taught(1, 20, 40), taught(1, 8, 10))
+    local _, r3 = Planner.plan(B, b3, s3, sk)
+    check(attacker(r3), 2, "skirmish credit: the trainee kills, not the strong unit")
+    -- with no trainee in reach the strong unit still kills: the rout outranks the charge
+    local A = blue(0x01, 0, 0, 0)
+    local C = blue(0x02, 1, 2, 0)
+    local E = red(0x81, 1, 0, { hp = 5 })
+    local b4, s4 = boardOf(A, C, E), sightOf {
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 2, 0 }) },
+        fc = { [0x01] = { [0x81] = { ["0,0"] = fc { hit = 100, dmg = 9, hits = 1,
+                                                    killsTarget = true, exp = taught(1, 20, 40) } } } },
+    }
+    local _, r4 = Planner.plan(B, b4, s4, sk)
+    check(attacker(r4), 1, "skirmish credit: no trainee in reach, the strong unit kills")
+end
+
+-- A trainee's cap in a skirmish (Planner.unitCap): C, the trainee, kills E 97% of the time
+-- (88 shown, two RNs); its 3% miss takes E's counter, which kills it. Careful's 1% refuses that
+-- blow; in a skirmish C is admitted at SKIRMISH_TRAINEE_CAP (a death there is reloaded) and strikes. Not in a chapter,
+-- and never for a unit that is no trainee.
+do
+    local W = Planner.WEIGHTS.careful
+    local sk = style("careful")
+    sk.trainees, sk.skirmish = { ids = { 0x02 }, target = 9 }, true
+    check(Planner.unitCap(sk, 0.01, 0x02), Planner.SKIRMISH_TRAINEE_CAP, "trainee cap: a trainee's in a skirmish")
+    check(Planner.unitCap(sk, 0.01, 0x01), 0.01, "trainee cap: not another unit's")
+    check(Planner.unitCap(sk, 0.15, 0x02), 0.15, "trainee cap: never below the style's")
+    local ch = style("careful")
+    ch.trainees = { ids = { 0x02 }, target = 9 }
+    check(Planner.unitCap(ch, 0.01, 0x02), 0.01, "trainee cap: not in a chapter")
+    local function risky()
+        local C = blue(0x02, 1, 2, 0, { hp = 10 })
+        local E = red(0x81, 1, 0, { hp = 5 })
+        return boardOf(C, E), sightOf {
+            reach = { [0x02] = tiles({ 2, 0 }) },
+            fc = { [0x02] = { [0x81] = { ["2,0"] = fc { hit = 88, dmg = 9, hits = 1, killsTarget = true,
+                                                        counters = true, counterHit = 100,
+                                                        counterDmg = 99, counterHits = 1,
+                                                        exp = taught(1, 8, 30) } } } },
+        }
+    end
+    local b1, s1 = risky()
+    local _, inChapter = Planner.plan(B, b1, s1, ch)
+    check(attacker(inChapter), nil, "trainee cap: in a chapter careful refuses the 3% blow")
+    local b2, s2 = risky()
+    local _, inSkirmish = Planner.plan(B, b2, s2, sk)
+    check(attacker(inSkirmish), 2, "trainee cap: in a skirmish the trainee strikes")
+end
+
 -- test_planner_lets_the_kill_fall_to_the_unit_it_teaches (#510 party plan, PR 3): E has 10 HP;
 -- A's and C's blows take 5 each, for sure, so neither kills alone. A learns 40 from the kill, C
 -- 10: C chips first and A finishes, the kill read at the HP C's blow leaves E. (Without the
@@ -5822,6 +6122,11 @@ do
     }
     local _, rec = Planner.plan(B, boardOf(A, C, E), sight, style("careful"))
     check(attacker(rec), 1, "experience: the cap holds")
+    -- and C a trainee: its credit never buys the risk over the cap either
+    local st = style("careful")
+    st.trainees = { ids = { 0x02 }, target = 9 }
+    local _, trec = Planner.plan(B, boardOf(A, C, E), sight, st)
+    check(attacker(trec), 1, "trainee: the cap holds")
 end
 
 -- test_planner_stands_where_the_counter_teaches (#510 party plan, PR 3): at (1,0) E strikes A
@@ -5868,6 +6173,30 @@ do
     local _, rec = Planner.plan(B, boardOf(A, H, K), sight, style("careful"))
     check(rec and rec.rank.key and rec.rank.key:find("3>staff@0,1>1", 1, true) ~= nil, true,
           "experience: the healer the staff teaches heals: " .. tostring(rec and rec.rank.key))
+end
+
+-- test_a_trainee_healer_takes_the_heal (army growth): as above, but both staves teach 15; H heals
+-- on the key's tie unless K is a trainee, whose staff experience is credited again.
+do
+    local function heal(trainees)
+        local A = blue(0x01, 0, 0, 0, { hp = 10, maxhp = 20, minRange = false, acted = true })
+        local H = blue(0x02, 1, 1, 0, { minRange = false })
+        local K = blue(0x03, 2, 0, 1, { minRange = false })
+        local sight = sightOf {
+            reach = { [0x02] = tiles({ 1, 0 }), [0x03] = tiles({ 0, 1 }) },
+            staves = { [0x02] = { { slot = 0, amount = 10, exp = 15 } },
+                       [0x03] = { { slot = 0, amount = 10, exp = 15 } } },
+            heals = { [0x02] = { ["1,0"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } },
+                      [0x03] = { ["0,1"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 15 } } } },
+        }
+        local st = style("careful")
+        st.trainees = trainees
+        local _, rec = Planner.plan(B, boardOf(A, H, K), sight, st)
+        return rec and rec.rank.key or ""
+    end
+    check(heal(nil):find("2>staff@", 1, true) ~= nil, true, "trainee heal: the tie goes to H")
+    check(heal({ ids = { 0x03 }, target = 9 }):find("3>staff@0,1>1", 1, true) ~= nil, true,
+          "trainee heal: the trainee healer heals")
 end
 
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
@@ -12797,7 +13126,7 @@ do
     local keys = {}
     for k in pairs(sight.asked[1]) do keys[#keys + 1] = k end
     table.sort(keys)
-    check(table.concat(keys, ","), "blues,carry,gone,joined,opened,redWear,reds,trades,waits",
+    check(table.concat(keys, ","), "blues,carry,gone,joined,opened,redWear,reds,summons,trades,waits",
           "lookahead: the staged board, nothing more")
 end
 
@@ -13718,6 +14047,286 @@ do
     r, ctx = case(0, true, true)
     check(ctx.looseRecruits and ctx.looseRecruits[0x82], true, "join: M read as a loose recruit")
     check(r, nil, "join: a loose recruit is no front, no release")
+end
+
+-- test_a_dancer_refreshes_an_ally_that_has_acted (army-growth, the Dance act): A strikes E
+-- for 20 of its 40 HP, so one blow never kills; the dancer D, whose class refreshes
+-- (o.dancers), ends beside A and A strikes again for the kill. The game offers the Dance only on
+-- an adjacent ally that has acted (MakeTargetListForRefresh), so every plan with one holds A's
+-- first act, or A acted on the board already, before it.
+do
+    local function case(o)
+        o = o or {}
+        local A = blue(0x01, 0, 5, 5, { hp = 20, maxhp = 20, acted = o.acted,
+                                         weapons = { { slot = 0, min = 1, max = 1 } } })
+        local D = blue(0x02, 1, 5, 7, { hp = 15, maxhp = 15, minRange = false })
+        local E = red(0x81, 6, 5, { hp = 40, minRange = false })
+        local units = { A, D, E }
+        if o.held then units[4] = blue(0x03, 2, 9, 9, { held = true, minRange = false }) end
+        local sight = sightOf {
+            dancers = o.dancers ~= false and { [0x02] = true } or nil,
+            reach = { [0x01] = tiles({ 5, 5 }), [0x02] = tiles({ 5, 7 }, { 5, 6 }),
+                      [0x03] = tiles({ 9, 9 }) },
+            fc = { [0x01] = { [0x81] = { ["5,5"] = fc { hit = 100, dmg = 20, hits = 1 } } } },
+        }
+        local _, rec = Planner.plan(B, boardOf(table.unpack(units)), sight, style("bold"))
+        local acts = {}
+        for i, a in ipairs(rec and rec.acts or {}) do
+            acts[i] = a.unitId .. ":" .. a.act .. (a.again and "^" or "")
+                .. (a.act == "dance" and (">" .. a.targetId .. "@" .. a.move.x .. "," .. a.move.y) or "")
+        end
+        return table.concat(acts, " "), rec
+    end
+    local plan, rec = case()
+    check(plan, "1:attack 2:dance>1@5,6 1:attack^",
+          "dance: the strike, the dancer beside it, the refreshed strike that kills")
+    check(rec and rec.kind ~= nil, true, "dance: the plan is a judged one")
+    check(case({ dancers = false }), "1:attack 2:wait",
+          "dance: with no dancer, one blow and the rest holds") 
+    -- A acted already on the board: the dance is the plan's first act, the strike its second
+    check((case({ acted = true })), "2:dance>1@5,6 1:attack^",
+          "dance: an ally that acted on the board is refreshed first, then strikes")
+    -- a unit that cannot act and has not acted is never danced on
+    local p = case({ held = true })
+    check(p:find("dance>3", 1, true), nil, "dance: a unit that has not acted is never refreshed")
+end
+
+-- test_a_summoner_summons_a_phantom_that_draws_the_strike (army-growth, the Summon act): the
+-- Summoner S has no blow to make; W, a real unit at 5 HP, cannot leave its tile and the enemy E
+-- kills it for sure. A Phantom summoned beside S draws E's strike instead (the judged phase plays
+-- the game's own AI with the Phantom standing: here the fixture's), so W lives. The Phantom's own
+-- death costs nothing: no loss, no cap, never a mend.
+do
+    local PH = 0x3E   -- the Phantom's blue id in the phase (sight's .summoned)
+    local function case(o)
+        o = o or {}
+        local S = blue(0x01, 0, 2, 2, { hp = 20, minRange = false })
+        local W = blue(0x02, 1, 8, 2, { hp = 5, maxhp = 5, minRange = false })
+        local E = red(0x81, 10, 2, { hp = 20, minRange = false })
+        local seen = {}
+        local sight = sightOf {
+            summoners = o.summoner ~= false and { [0x01] = true } or nil,
+            summon = o.free == false and {} or { [0x01] = { ["2,2"] = { { x = 3, y = 2 }, { x = 2, y = 3 } } } },
+            reach = { [0x01] = tiles({ 2, 2 }), [0x02] = tiles({ 8, 2 }) },
+            enemyPhase = function(plan)
+                seen[#seen + 1] = #(plan.summons or {})
+                if #(plan.summons or {}) > 0 then
+                    local sm = plan.summons[1]
+                    return { { enemy = 0x81, target = PH, takenHit = 100, takenDmg = 9, takenHits = 1,
+                               strikerHp = 20, targetHp = 1 },
+                             summoned = { [sm.id] = { id = PH, charId = 0x3E, hp = 1, x = sm.x,
+                                                      y = sm.y, level = 10 } } }
+                end
+                return { { enemy = 0x81, target = 0x02, takenHit = 100, takenDmg = 9, takenHits = 1,
+                           strikerHp = 20 } }
+            end,
+        }
+        local _, rec = Planner.plan(B, boardOf(S, W, E), sight, style("careful"))
+        local acts = {}
+        for i, a in ipairs(rec and rec.acts or {}) do
+            acts[i] = a.unitId .. ":" .. a.act .. (a.summonAt and ("@" .. a.summonAt.x .. "," .. a.summonAt.y) or "")
+        end
+        return table.concat(acts, " "), rec, seen
+    end
+    local plan, rec = case()
+    check(plan:find("1:summon@", 1, true) ~= nil, true,
+          "summon: the Phantom that draws the strike is summoned (" .. plan .. ")")
+    local ph
+    for _, p in ipairs(rec and rec.predict or {}) do
+        if p.phantom then ph = p end
+    end
+    check(ph ~= nil and ph.id == PH and ph.strikes == 1 and #ph.strikers == 1, true,
+          "summon: the plan reads E striking the Phantom")
+    check(ph and ph.die, 1, "summon: the Phantom dies for sure")
+    check(rec and rec.rank and rec.rank.admitted, true,
+          "summon: the Phantom's certain death is under the cap (free)")
+    check(rec and rec.rank and rec.rank.max_die, 0, "summon: no unit of ours is read to die")
+    local none = case({ free = false })
+    check(none:find("summon", 1, true), nil, "summon: no free tile beside, no Summon")
+    none = case({ summoner = false })
+    check(none:find("summon", 1, true), nil, "summon: a unit that cannot Summon never does")
+end
+
+-- test_a_phantom_on_the_board_costs_nothing_to_lose (army-growth): a blue unit of a gSummonConfig summon
+-- character (sight.phantoms) is the game's UnitKill-with-no-US_DEAD unit; its death is no loss and no cap breach, where the
+-- same unit of another character dies at 100% over the cap.
+do
+    local function case(summon)
+        local P = blue(0x01, 0, 4, 4, { hp = 1, maxhp = 1, minRange = false })
+        local E = red(0x81, 6, 4, { hp = 20, minRange = false })
+        local sight = sightOf {
+            reach = { [0x01] = tiles({ 4, 4 }) }, phantoms = summon and { [0x01] = true } or nil,
+            enemyPhase = function()
+                return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 9, takenHits = 1,
+                           strikerHp = 20 } }
+            end,
+        }
+        local _, rec = Planner.plan(B, boardOf(P, E), sight, style("careful"))
+        return rec
+    end
+    local real, phantom = case(false), case(true)
+    check(real.rank.max_die > 0.9, true, "phantom: a unit of another class is read to die")
+    check(phantom.rank.max_die, 0, "phantom: a Phantom's death is under no cap")
+    check(phantom.rank.value > real.rank.value, true, "phantom: and costs no loss in the value")
+end
+
+-- Bot.pickBranch: the promotion menu's pick from the game's class data (ADR 0370 took the first
+-- row: Joshua became Assassin 7 of 7, Knoll Druid 8 of 8; the guides pick Swordmaster and
+-- Summoner, docs/research/0018). Rows below are fireemblem8u/src/data_classes.c's values.
+do
+    local function row(class, mov, caps, gains, attrs, ranks)
+        local r = {}
+        for t = 1, 8 do r[t] = ranks[t] or 0 end
+        return { class = class, mov = mov, caps = caps, gains = gains, attrs = attrs, ranks = r }
+    end
+    local SWORD, STAFF, ANIMA, DARK = 1, 5, 6, 8
+    local joshua = { ranks = { 71, 0, 0, 0, 0, 0, 0, 0 } }
+    local assassin = row(0x35, 6, { 20, 30, 30, 20, 20 }, 10, (1 << 3) | (1 << 8) | (1 << 25), { [SWORD] = 31 })
+    local swordmaster = row(0x34, 6, { 24, 29, 30, 22, 23 }, 10, (1 << 6) | (1 << 8), { [SWORD] = 71 })
+    local i, why = B.pickBranch(joshua, { assassin, swordmaster })
+    check(i, 2, "pickBranch: Joshua takes the Swordmaster (higher caps, sword rank, crit bonus)")
+    local knoll = { ranks = { 0, 0, 0, 0, 0, 0, 0, 71 } }
+    local druid = row(0x3A, 6, { 29, 26, 26, 21, 28 }, 11, 1 << 8, { [STAFF] = 1, [ANIMA] = 31, [DARK] = 71 })
+    local summoner = row(0x3B, 6, { 27, 27, 26, 20, 28 }, 11, (1 << 8) | (1 << 27), { [STAFF] = 1, [DARK] = 71 })
+    i, why = B.pickBranch(knoll, { druid, summoner })
+    check(i, 2, "pickBranch: Knoll takes the Summoner (the Summon skill)")
+    -- movement outweighs caps: the 8-move mounted row over the 6-move one with higher caps
+    local paladin = row(1, 8, { 25, 26, 24, 25, 25 }, 8, 1 << 1, { [SWORD] = 31 })
+    local gk = row(2, 6, { 28, 24, 24, 29, 25 }, 10, 1 << 1, { [SWORD] = 1 })
+    i, why = B.pickBranch({ ranks = { 31 } }, { gk, paladin })
+    check(i, 2, "pickBranch: movement is the biggest part")
+    check(why, "mov", "pickBranch: and the reason names it")
+    check((B.pickBranch(joshua, { swordmaster })), 1, "pickBranch: one row is no choice")
+    check((B.pickBranch(joshua, { assassin, assassin })), 1, "pickBranch: a tie keeps the first row")
+end
+
+-- ── who trains (prep.lua M.trainees) ─────────────────────────────────────────────────────
+do
+    local function u(charId, level, o)
+        o = o or {}
+        return { charId = charId, level = level, exp = o.exp or 0, promoted = o.promoted or false,
+                 expLevel = level + (o.promoted and 20 or 0), forced = o.forced or false }
+    end
+    -- a lord (forced) L10, a promoted unit L3 (exp level 23), five growing units, one benched
+    local units = { u(1, 10, { forced = true }), u(2, 3, { promoted = true }), u(3, 9), u(4, 2),
+                    u(5, 7), u(6, 1), u(7, 4), u(8, 1) }
+    local team = { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true, [7] = true }
+    local t = B.trainees(units, team)
+    -- curve: levels 1,2,4,7,9,10,23 -> lower median 7
+    check(t.target, 7, "the level curve is the team's median experience level")
+    -- the benched L1 (8) trains too (a skirmish fields it); the promoted and the lord at the
+    -- curve do not
+    check(table.concat(t.ids, ","), "6,8,4,7", "the units below the curve, benched too, furthest behind first")
+    local seen = {}
+    for _, id in ipairs(t.ids) do seen[id] = true end
+    check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")
+    -- a forced lord behind the curve trains: the game fields it, so it should grow
+    local lordBehind = { u(1, 3, { forced = true }), u(2, 9), u(3, 10), u(4, 8) }
+    check(table.concat(B.trainees(lordBehind, { [1] = true, [2] = true, [3] = true, [4] = true }).ids,
+                       ","), "1", "a forced lord behind the curve trains")
+    -- a dancer (no weapon, no staff rank) earns no credit, so it takes no slot of the five
+    local withDancer, all6 = {}, {}
+    for i = 1, 5 do withDancer[i] = u(i, 1); all6[i] = true end
+    withDancer[6] = u(6, 1); withDancer[6].fights = false; withDancer[6].heals = false
+    for i = 7, 13 do withDancer[i] = u(i, 20); all6[i] = true end
+    all6[6] = true
+    check(table.concat(B.trainees(withDancer, all6).ids, ","), "1,2,3,4,5",
+          "a dancer takes no trainee slot")
+    -- a unit at its level cap (exp 0xFF) grows no more
+    local capped = { u(1, 20), u(2, 20), u(5, 20), u(3, 2, { exp = 0xFF }), u(4, 3) }
+    check(table.concat(B.trainees(capped, { [1] = true, [2] = true, [3] = true, [4] = true,
+                                            [5] = true }).ids, ","),
+          "4", "a capped unit (exp 0xFF) is no trainee")
+    -- at most TRAINEES_MAX (the guides' 3-5)
+    local many, all = {}, {}
+    for i = 1, 12 do many[i] = u(i, i); all[i] = true end
+    check(#B.trainees(many, all).ids, 5, "at most five trainees")
+    check(B.TRAINEES_MAX, 5, "the cap is the guides' upper bound")
+    check(B.trainees({}, {}).target, nil, "no team: no curve")
+    -- the most stat points to gain (combat growth x levels behind the curve) trains first
+    local function g(charId, level, growth, o)
+        local x = u(charId, level, o)
+        x.combatGrowth, x.fights, x.heals = growth, not (o and o.healer), (o and o.healer) or false
+        return x
+    end
+    local team2 = {}
+    for i = 1, 9 do team2[i] = true end
+    local army = { g(1, 15, 200), g(2, 14, 200), g(3, 13, 200), g(4, 2, 120), g(5, 6, 260),
+                   g(6, 4, 230), g(7, 1, 150, { healer = true }), g(8, 3, 100) }
+    -- curve: 1,2,3,4,6,13,14,15 -> 4; below: 4 (L2), 7 (L1 healer), 8 (L3)... and 6? L4 is not below
+    local t2 = B.trainees(army, team2)
+    check(t2.target, 4, "growth: the curve")
+    check(table.concat(t2.ids, ","), "7,4,8", "growth: most points to gain first (no healer keeps up: one healer trains)")
+    army[#army + 1] = g(9, 20, 90, { healer = true })   -- a healer above the curve
+    -- (the curve is now 6: unit 6 at L4 is behind too)
+    -- curve 6: 4 (L2, 120 -> 480 points to gain), 6 (L4, 230 -> 460), 8 (L3, 100 -> 300)
+    check(table.concat(B.trainees(army, team2).ids, ","), "4,6,8",
+          "growth: a healer keeps up, so no healer trains; most points to gain first")
+    -- a L1 unit of 210 growth, 6 behind a curve of 7, outranks a L5 of 260, 2 behind
+    local farBehind = { g(1, 1, 210), g(2, 5, 260), g(3, 7, 0), g(4, 8, 0), g(5, 9, 0) }
+    check(table.concat(B.trainees(farBehind, { [2] = true, [3] = true, [4] = true, [5] = true,
+                                               [1] = true }).ids, ","), "1,2",
+          "growth: a high-growth unit far behind outranks a stronger one nearly caught up")
+    local wide = { g(1, 20, 0), g(2, 20, 0), g(3, 20, 0), g(7, 20, 0), g(4, 2, 120), g(5, 3, 260),
+                   g(6, 1, 230) }
+    check(table.concat(B.trainees(wide, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true,
+                                          [6] = true, [7] = true }).ids, ","), "5,6,4",
+          "growth: the most points to gain trains first")
+end
+
+-- Bot.unarm / Bot.rearm (a skirmish's wall): the escorts put their weapons away but the
+-- strongest, a staff stays, the trainees keep theirs; and afterwards each goes back
+do
+    local function w(id, uses, o)
+        o = o or {}
+        return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true }
+    end
+    local party = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },                     -- trainee
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x14, 30), w(0x1F, 20) } },       -- strongest escort
+        { charId = 3, level = 12, expLevel = 12, items = { w(0x02, 35), w(0x6C, 3, { kind = "heal" }),
+                                                          w(0x15, 20) } },
+        { charId = 4, level = 10, expLevel = 10, items = { w(0x4B, 30, { staff = true }), w(0x38, 35) } },
+    }
+    local acts = B.unarm(party, {}, { 1 })
+    local said = {}
+    for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
+          "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
+    -- a full convoy stops the gives
+    local full = {}
+    for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
+    check(#B.unarm(party, full, { 1 }), 1, "wall: no give past a full convoy")
+    -- back: each item the convoy still holds, to its holder
+    local after = {
+        { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },
+        { charId = 3, items = { w(0x6C, 3, { kind = "heal" }) } }, { charId = 4, items = { w(0x4B, 30, { staff = true }) } },
+    }
+    local convoy = { w(0x15, 20), w(0x02, 35), w(0x38, 35), w(0x02, 10) }
+    local back = B.rearm(acts, after, convoy)
+    said = {}
+    for _, a in ipairs(back) do said[#said + 1] = string.format("%s %d 0x%X/%d", a.act, a.unit, a.item, a.uses) end
+    check(table.concat(said, ","), "take 3 0x15/20,take 3 0x2/35,take 4 0x38/35",
+          "rearm: each put-away weapon back to its holder, the same item at the same uses")
+    -- a weapon spent elsewhere (not in the convoy at its uses) is not taken
+    check(#B.rearm(acts, after, { w(0x02, 34) }), 0, "rearm: only the item at its uses")
+end
+
+-- Bot.growthRecord: each unit fielded at the start, its level/exp then and at the end, its kills;
+-- a benched unit is left out, and a promotion in between is said
+do
+    local start = { { charId = 3, onField = true, level = 4, exp = 50, promoted = false },
+                    { charId = 5, onField = false, level = 1, exp = 0, promoted = false },
+                    { charId = 7, onField = true, level = 10, exp = 90, promoted = false } }
+    local finish = { { charId = 3, onField = true, level = 5, exp = 20, promoted = false },
+                     { charId = 7, onField = true, level = 1, exp = 0, promoted = true } }
+    local g = B.growthRecord(start, finish, { ["3"] = 2 })
+    check(#g, 2, "growth: the fielded units only")
+    check(g[1].charId == 3 and g[1].level_start == 4 and g[1].exp_start == 50
+          and g[1].level_end == 5 and g[1].exp_end == 20 and g[1].kills == 2, true,
+          "growth: level and exp at both ends, and the kills")
+    check(g[2].kills, 0, "growth: no kill reads 0")
+    check(g[2].promoted_end, true, "growth: a promotion in the attempt is said")
 end
 
 if fails > 0 then

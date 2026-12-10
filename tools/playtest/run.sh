@@ -97,6 +97,11 @@
 #                           showing cut (harness.lua INSPECT.skippedPhase) and rewound, then
 #                           played in full; the log sets the two boards, frames and dice
 #                           side by side (#764: may a plan be judged by the game's own phase).
+#                           PT_PLAYOUT (default on): each decision's finalist plans are also
+#                           played through the game's own enemy phase, cut and rewound, with
+#                           Planner.PLAYOUT_DICE dice each, and the pick goes by the deaths
+#                           met there, then the rank (#764, ADR 0512). all: every judged plan
+#                           is played too; 0 or off: the rank alone picks (Planner.playoutMode).
 #   sightprobe           -- what sight.lua reads at ch01's start (retail: the Prologue), logged
 #                           for a check by eye: danger grid, objective, reach, a forecast
 #   berserkprobe         -- PT_VANILLA=1: the judged enemy phase plays the berserk phase
@@ -374,6 +379,7 @@ PLAYTEST_REPLY = os.getenv("PT_REPLY") or ""
 PLAYTEST_USEPRICE = os.getenv("PT_USEPRICE") or ""
 PLAYTEST_SHADOW = os.getenv("PT_SHADOW") or ""
 PLAYTEST_SKIPCHECK = os.getenv("PT_SKIPCHECK") or ""
+PLAYTEST_PLAYOUT = os.getenv("PT_PLAYOUT") or ""
 PLAYTEST_SIMDIR = "$(simdir "$ROMHASH")"
 PLAYTEST_VANILLA = "${PT_VANILLA:-0}"
 PLAYTEST_ROMHASH = "$ROMHASH"
