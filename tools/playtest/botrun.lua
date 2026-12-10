@@ -171,6 +171,94 @@ local Goals = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. 
 -- board.lua: the one tile key (exploreLog's sets)
 local Board = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
 
+-- The Dance record (army-growth): every Dance an attempt made, with what the refreshed unit did
+-- with its second act, so the effect is read from the BOTRUN record without a rerun.
+-- dances = { { turn, dancer = charId, refreshed = charId, second_act = "strike"|"visit"|"chest"|
+-- "talk"|"seize"|"staff"|"wait"|... (the act's own name; nil: it never acted again), killed =
+-- the second act felled an enemy, boss = its target is the boss } }. `pending` ([refreshed charId]
+-- = its entry) is the caller's, kept between acts; `fell` the units the act removed from the
+-- field; `before` the board's units by id as the act found them. -> the entry the act wrote, or nil.
+function M.noteDance(dances, pending, turn, action, fell, before)
+    if action.act == "dance" then
+        local e = { turn = turn, dancer = action.unit, refreshed = action.target }
+        dances[#dances + 1] = e
+        pending[action.target] = e
+        return e
+    end
+    local e = pending[action.unit]
+    if not e then return nil end
+    pending[action.unit] = nil
+    e.second_act = action.act == "attack" and "strike" or action.act
+    e.killed = false
+    for _, d in ipairs(fell or {}) do
+        if d.faction == "red" then e.killed = true end
+    end
+    local target = action.targetId and before and before[action.targetId]
+    e.boss = target ~= nil and target.isBoss == true
+    return e
+end
+
+-- The Summon record (army growth): every Summon an attempt made, with what the enemy phase did to
+-- the Phantom. summons = { { turn, summoner = charId, tile = {x, y}, phantom_id, phantom_survived_phase
+-- (nil until the enemy phase has played), enemies_that_attacked_it = how many enemies struck it } }.
+-- noteSummon(summons, turn, action, board): the player's act, `board` read after it (the Phantom
+-- stands on the act's tile) -> the entry, or nil.
+function M.noteSummon(summons, turn, action, board)
+    if action.act ~= "summon" then return nil end
+    local e = { turn = turn, summoner = action.unit,
+                tile = { x = action.summonAt.x, y = action.summonAt.y },
+                enemies_that_attacked_it = 0 }
+    for _, u in ipairs(board and board.units or {}) do
+        if u.onField and u.faction == "blue" and u.x == e.tile.x and u.y == e.tile.y
+                and u.charId ~= action.unit then
+            e.phantom_id = u.id
+        end
+    end
+    summons[#summons + 1] = e
+    return e
+end
+-- noteSummonPhase(summons, turn, acts, now): the enemy phase after turn `turn` played, `acts` its
+-- enemy acts (harness endPhase's: each with `.battles`, { actor, target }) and `now` the board
+-- after it: the entries of that turn learn who struck the Phantom (each enemy once) and whether
+-- it stands. -> the entries it settled.
+function M.noteSummonPhase(summons, turn, acts, now)
+    local settled = {}
+    for _, e in ipairs(summons) do
+        if e.turn == turn and e.phantom_survived_phase == nil and e.phantom_id then
+            local struck = {}
+            for _, a in ipairs(acts or {}) do
+                for _, b in ipairs(a.battles or {}) do
+                    if b.target and b.target.id == e.phantom_id and b.actor
+                            and b.actor.id == a.id and b.actor.id ~= e.phantom_id then
+                        struck[a.id] = true
+                    end
+                end
+            end
+            local n = 0
+            for _ in pairs(struck) do n = n + 1 end
+            e.enemies_that_attacked_it = n
+            e.phantom_survived_phase = false
+            for _, u in ipairs(now and now.units or {}) do
+                if u.id == e.phantom_id and u.onField and not u.dead then
+                    e.phantom_survived_phase = true
+                end
+            end
+            settled[#settled + 1] = e
+        end
+    end
+    return settled
+end
+
+-- Whether the team pick fielded a unit that refreshes an ally (a pick unit's `refresher`, read
+-- off the game's class attributes by the roster): its charId, else false. nil pick (no prep
+-- screen): false.
+function M.dancerFielded(pick)
+    for _, p in ipairs(pick and pick.units or {}) do
+        if p.refresher and p.why ~= "benched" then return p.charId end
+    end
+    return false
+end
+
 -- The spoiling thefts (t.spoils, ADR 0379) whose item the army has not got back: a drop the game
 -- gave a player unit later (`drops`: { from = the dropper's charId, fromId = its unit id, item,
 -- turn }; only a player unit gets one, INSPECT.watchDrops) of the same item from the same thief
@@ -925,7 +1013,9 @@ function M.run(api)
                   dice_advanced = api.info.dice_advanced,
                   bench = api.bench,
                   claims_played = played, claims_unplayed = unplayed, deaths = {}, kills = {},
+                  kills_enemy_phase = {},
                   deployed = {}, bot_faults = {}, watch_faults = {}, thefts = {}, drops = {},
+                  dances = {}, dancer_fielded = M.dancerFielded(api.info.team), summons = {},
                   -- unsplit: the counter kills the judged phases left unsplit (sight's
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
                   -- (the planner's, ADR 0415); unjoined: per decision, the most Talked
@@ -1031,13 +1121,21 @@ function M.run(api)
     -- half is read at the NEXT player phase's first fresh plan, so it also holds what the enemy
     -- phase did (on a Rout chapter the objective is the nearest enemy, and an enemy walking in is
     -- a new low); the trace's `near` names the ids, so a reader tells "objective" from the rest.
+    -- The next turn a turn event fires, for the two stuck rules. A skirmish fires none: the game
+    -- returns from its phase-switch events (RunPhaseSwitchEvents), though the story map's own
+    -- list is still in the ROM and offers an enemy-phase event every turn, so reading it would
+    -- hold a skirmish's stuck rules off forever (turn 999 and counting).
+    local function turnEventAhead(sight, turn)
+        if api.info.skirmish then return nil end
+        return sight.nextTurnEvent(turn)
+    end
     local lows, quiet, eventsQuiet = {}, 0, 0   -- goal id -> least turns read; the phases in a row
     -- whether waiting is the play, so no quiet count may end or hurry the run: a turn event still
     -- to fire may change the board, and a Survive or Defend chapter's wait IS the play (the
     -- objective counts turns down). The one reading the `stuck` abort and the planner's `idle`
     -- (ADR 0439) both take, so the two cannot drift.
     local function waitIsPlay(sight, turn)
-        return sight.nextTurnEvent(turn) or (sight.objective and sight.objective.turnsLeft)
+        return turnEventAhead(sight, turn) or (sight.objective and sight.objective.turnsLeft)
     end
     local curPhase, prevPhase                   -- { turn, events = set, read }; prev awaits its reading
     local goalQuiet = {}                        -- goal id -> readings in a row without a new low of its own
@@ -1109,6 +1207,12 @@ function M.run(api)
     end
     local startFrame = api.frames()
     local startCosts = api.costs and api.costs() or {}
+    -- the army's growth over the attempt (army growth): the trainees the campaign chose and the
+    -- level curve they are behind (prep.lua M.trainees), and each fielded unit's level and
+    -- experience at the start, read again at the end (Bot.growthRecord)
+    rec.trainees = style.trainees
+    local growthStart = api.growth and api.growth() or nil
+    rec.steered = 0
     local turn = 0
     -- each budget's anomaly, once one is recorded (kind -> the anomaly): a decision a budget
     -- left one phase deep shows in the record, not only in the sum (#570: 32 calls ran out
@@ -1475,6 +1579,11 @@ function M.run(api)
             if d.faction == "red" and d.killer then
                 local k = tostring(d.killer)
                 rec.kills[k] = (rec.kills[k] or 0) + 1
+                -- those outside our phase too: a counter's kill, which a skirmish's wall
+                -- (Bot.unarm) is to leave to the trainees
+                if phase ~= "player" then
+                    rec.kills_enemy_phase[k] = (rec.kills_enemy_phase[k] or 0) + 1
+                end
                 if d.ours then explore.fell(d.charId) end
             end
         end
@@ -1506,6 +1615,7 @@ function M.run(api)
                 end
             end
         end
+        if growthStart then rec.exp = Bot.growthRecord(growthStart, api.growth(), rec.kills) end
         local party = {}
         local ok, list = pcall(api.party or function() return {} end)
         for _, c in ipairs(ok and list or {}) do party[c] = true end
@@ -1677,7 +1787,8 @@ function M.run(api)
                 diag.ref, outcome, why))
             return false, why, nil
         end
-        api.emit(M.PREFIX .. Json.encode(rec))
+        -- a skirmish is no chapter attempt: campaign.lua writes its SKIRMISH line
+        if not api.info.skirmish then api.emit(M.PREFIX .. Json.encode(rec)) end
         -- what this attempt showed, for campaign.lua's retry (Timeline, #765): handed back with
         -- the record, never printed in its line (the trace holds every event it is read from)
         rec.timeline = seenLine.result()
@@ -1705,6 +1816,7 @@ function M.run(api)
         -- the plan that last moved each blue unit this turn (unit slot -> plan): kept beside an
         -- enemy-phase death's grade (record's `mover_predicted`)
         local movers = {}
+        local pendingDance = {}   -- [refreshed charId] = its entry in rec.dances (M.noteDance)
         -- each red unit's tile at every phase start, for a bait loop; the turn of the last
         -- seize skip recorded (one a turn)
         local tiles, baited, skipTurn = {}, {}, nil
@@ -1825,7 +1937,7 @@ function M.run(api)
             local h = M.boardHash(Bot, board, sight.objective, style.memory)
             local stalled = false
             if seen[h] and not (waitUntil and turn < waitUntil) then
-                waitUntil = sight.nextTurnEvent(turn)
+                waitUntil = turnEventAhead(sight, turn)
                 if not waitUntil then
                     -- the first repeat is a stall: the planner must change the board (its
                     -- opts.stalled); a board that comes round again after that is stuck
@@ -1987,6 +2099,13 @@ function M.run(api)
                         local replan = playing and why
                         local opts = memo()
                         opts.at = deciding.at   -- where the planner is, for a timeout's record
+                        -- PT_PLAYOUT (#764, ADR 0512): the finalists played through the game's
+                        -- own enemy phase; the decision's index seeds their dice
+                        if api.playout then
+                            opts.playout = function(p, seed, ids) return api.playout(sight, p, seed, ids) end
+                            opts.playoutSeed = rec.plans.made + 1
+                            opts.playoutAll = api.playoutAll
+                        end
                         if replan then
                             -- the plan in hand, from the act it did not play: judged again on
                             -- this board beside the new ones (Planner.plan's opts.rest)
@@ -2022,11 +2141,29 @@ function M.run(api)
                         stalled = false   -- one changed act is the change; the rest plans freely
                         rec.plans.made = rec.plans.made + 1
                         cost = cost or {}
+                        -- the trainees' experience credit changed the rank's pick (planner.lua)
+                        if cost.steered then rec.steered = rec.steered + 1 end
                         rec.plans.phases = rec.plans.phases + (cost.phases or 0)
                         rec.plans.averaged = rec.plans.averaged + (cost.averaged or 0)
                         rec.plans.unsplit = rec.plans.unsplit + (cost.unsplit or 0)
                         rec.plans.floored = rec.plans.floored + (cost.floored or 0)
                         rec.plans.unjoined = rec.plans.unjoined + (cost.unjoined or 0)
+                        if cost.playout then
+                            -- the playout judge's decisions, finalists played, picks it changed,
+                            -- the ones that failed, and its CPU (ADR 0512)
+                            local po = rec.playout or { decisions = 0, plans = 0, changed = 0,
+                                                        failed = 0, cpu_s = 0 }
+                            po.decisions = po.decisions + 1
+                            po.plans = po.plans + cost.playout.plans
+                            po.changed = po.changed + (cost.playout.changed and 1 or 0)
+                            po.failed = po.failed + (cost.playout.failed and 1 or 0)
+                            po.cpu_s = po.cpu_s + cost.playout.cpu_s
+                            rec.playout = po
+                            if cost.playout.failed then
+                                api.log("plan: playout failed, the rank's pick stands: "
+                                    .. cost.playout.failed)
+                            end
+                        end
                         rec.plans.area_positional = rec.plans.area_positional + (cost.area_positional or 0)
                         rec.plans.area_truncated = rec.plans.area_truncated + (cost.area_truncated or 0)
                         for k, v in pairs(cost.look or {}) do
@@ -2118,6 +2255,7 @@ function M.run(api)
                                 ref = plan and plan.ref, audit = plan and plan.audit,
                                 judged = plan and plan.judged, kind = plan and plan.kind,
                                 rank = plan and plan.rank, fallback = plan and plan.fallback,
+                                playout = plan and plan.playout,
                                 protected = plan and plan.protected,
                                 considered = plan and plan.considered,
                                 gentle = plan and plan.gentle,
@@ -2281,6 +2419,10 @@ function M.run(api)
                 end
                 actNow = action   -- what stamp() reads on this board, in record() or changes()
                 record(fell, "player", playing, action, nil, after)
+                if not trapped then
+                    M.noteDance(rec.dances, pendingDance, turn, action, fell, byId(board))
+                    M.noteSummon(rec.summons, turn, action, after)
+                end
                 trace({ t = "act", phase = "player", unit = action.unit, id = action.unitId,
                         from = from and { x = from.x, y = from.y },
                         to = trapped and actor and { x = actor.x, y = actor.y } or action.move,
@@ -2323,6 +2465,7 @@ function M.run(api)
             changes(before)
             trace({ t = "phase", phase = "enemy", units = M.snapshot(before) })
             local phase, deaths, acts = api.endPhase()
+            if #rec.summons > 0 then M.noteSummonPhase(rec.summons, turn, acts, api.board()) end
             -- who acted in it: an arrival among them landed in this enemy phase, not the next
             -- player phase the board is read on (arrivals_seen's turn)
             actedIn = { turn = turn, ids = {} }

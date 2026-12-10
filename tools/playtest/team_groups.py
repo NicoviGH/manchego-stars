@@ -47,9 +47,10 @@ GROUPS = {
                 'CLASS_PUPIL_T2'),
 }
 
+# Two thieves: a map's chests may lie on opposite sides, which one thief cannot reach in time.
 # Hero sits with axes (Gerik's and Garcia's hand axes, 0007); Assassin with thieves (Colm's line).
 MAXIMA = {'flier': 2, 'healer': 2, 'mounted': 3, 'armour': 1, 'archer': 1, 'axe': 2,
-          'thief': 1, 'sword': 2, 'dancer': 1}
+          'thief': 2, 'sword': 2, 'dancer': 1}
 
 
 def class_group():

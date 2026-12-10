@@ -283,6 +283,49 @@ function Board.leanAt(mem, SYM, base, slot)
     }
 end
 
+-- include/bmunit.h: CA_PROMOTED, a class (or character) attribute
+Board.CA_PROMOTED = 1 << 8
+-- CA_CRITBONUS: the class adds to its crit rate (ComputeBattleUnitCritRate)
+Board.CA_CRITBONUS = 1 << 6
+-- CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit), read off the character's
+-- and the class's attributes ORed (UNIT_CATTRIBUTES)
+Board.CA_CANTO = 1 << 1
+-- CA_SUMMON: the class command Summon (bmmenu.c SummonCommandUsability), which also asks
+-- gSummonConfig (classchg-data.c) for the unit's character
+Board.CA_SUMMON = 1 << 27
+Board.EXP_NONE = 0xFF   -- struct Unit +09 exp at a level cap: the unit gains no more (UNIT_EXP_DISABLED)
+
+-- struct CharacterData +1C growthHP, +1D Pow, +1E Skl, +1F Spd, +20 Def (bmunit.h); struct Unit
+-- +28 ranks[8], one per weapon type (sword, lance, axe, bow, staff, anima, light, dark)
+Board.CHAR_GROWTHS, Board.COMBAT_GROWTHS = 0x1C, 5
+Board.UNIT_RANKS, Board.RANK_TYPES, Board.STAFF_RANK = 0x28, 8, 4
+
+-- How far the unit at `addr` has grown and can grow: { exp (+09, 0xFF when it gains no more),
+-- promoted (CA_PROMOTED on its character or class, UNIT_CATTRIBUTES), expLevel, combatGrowth,
+-- fights, heals }. expLevel is the game's own GetUnitExpLevel (bmbattle.c): the level, plus 20
+-- for a promoted unit, the level the game weighs experience by. combatGrowth is the sum of its
+-- character's HP, Pow, Skl, Spd and Def growths: a player unit levels by its character's
+-- growths alone (bmbattle.c CheckBattleUnitLevelUp reads pCharacterData->growth*; a class's
+-- growths only autolevel). fights: a rank in some weapon type other than the staff; heals: a
+-- staff rank. The trainee rule (prep.lua M.trainees) and the records read it.
+function Board.growth(mem, addr)
+    local level = mem.u8(addr + 0x08)
+    local ch = mem.u32(addr)
+    local attrs = mem.u32(ch + 0x28) | mem.u32(mem.u32(addr + 0x04) + 0x28)
+    local promoted = (attrs & Board.CA_PROMOTED) ~= 0
+    local combat = 0
+    for k = 0, Board.COMBAT_GROWTHS - 1 do combat = combat + mem.u8(ch + Board.CHAR_GROWTHS + k) end
+    local fights, heals = false, false
+    for k = 0, Board.RANK_TYPES - 1 do
+        if mem.u8(addr + Board.UNIT_RANKS + k) > 0 then
+            if k == Board.STAFF_RANK then heals = true else fights = true end
+        end
+    end
+    return { level = level, exp = mem.u8(addr + 0x09), promoted = promoted,
+             expLevel = level + (promoted and 20 or 0), combatGrowth = combat,
+             fights = fights, heals = heals }
+end
+
 -- The bag of the unit at `addr`: { { id, uses }... }, empty slots left out.
 function Board.items(mem, addr)
     local items = {}
@@ -461,6 +504,16 @@ function Board.occupied(mem, SYM, x, y)
         end
     end
     return false
+end
+
+-- Where a Canto unit's second move goes once its act has played: `canto` (the planner's tile,
+-- chosen before the act) if no unit stands there now, else nil -- the unit ends where it
+-- stands. An act's own event can fill the tile after the plan was made (a village's door
+-- hands over a recruit beside it, vanilla Ch12 s4003 turn 8: the A on the occupied tile was an
+-- illegal input and ended the run). Not asked of the planner: it cannot see the event's unit.
+function Board.cantoTile(mem, SYM, canto)
+    if canto and not Board.occupied(mem, SYM, canto.x, canto.y) then return canto end
+    return nil
 end
 
 -- The first unit with `charId` in the `count` slots from `base`, LEAN, or nil. The one owner
@@ -721,9 +774,11 @@ function Board.bind(mem, SYM)
         hits = function() return Board.hits(mem, SYM) end,
         isBoss = function(addr) return Board.isBoss(mem, addr) end,
         items = function(addr) return Board.items(mem, addr) end,
+        growth = function(addr) return Board.growth(mem, addr) end,
         convoyItems = function() return Board.convoyItems(mem, SYM) end,
         convoyFault = function() return Board.convoyFault(mem, SYM) end,
         occupied = function(x, y) return Board.occupied(mem, SYM, x, y) end,
+        cantoTile = function(canto) return Board.cantoTile(mem, SYM, canto) end,
         battle = function() return Board.battle(mem, SYM) end,
         itemUser = function() return Board.itemUser(mem, SYM) end,
         distance = Board.distance, weaponFor = Board.weaponFor, inMap = Board.inMap, place = Board.place,
@@ -740,7 +795,7 @@ function Board.bind(mem, SYM)
         US_UNDER_A_ROOF = Board.US_UNDER_A_ROOF, US_NOT_DEPLOYED = Board.US_NOT_DEPLOYED,
         US_HAS_MOVED = Board.US_HAS_MOVED, US_DROP_ITEM = Board.US_DROP_ITEM, US_BIT9 = Board.US_BIT9,
         US_BIT8 = Board.US_BIT8, TERRAIN_ROOF = Board.TERRAIN_ROOF, unroofed = Board.unroofed,
-        US_UNSELECTABLE = Board.US_UNSELECTABLE,
+        US_UNSELECTABLE = Board.US_UNSELECTABLE, CA_CANTO = Board.CA_CANTO, CA_SUMMON = Board.CA_SUMMON,
         US_RESCUING = Board.US_RESCUING, US_RESCUED = Board.US_RESCUED, UNIT_RESCUE = Board.UNIT_RESCUE,
         ITEMDATA_STRIDE = Board.ITEMDATA_STRIDE, UNIT_ITEMS = Board.UNIT_ITEMS,
         ITEM_COUNT = Board.ITEM_COUNT, CONVOY_ITEM_COUNT = Board.CONVOY_ITEM_COUNT, copy = Board.copy,

@@ -63,6 +63,11 @@ class Table(unittest.TestCase):
     def test_every_capped_group_exists(self):
         self.assertLessEqual(set(tg.MAXIMA), set(tg.GROUPS))
 
+    def test_two_thieves_may_be_fielded(self):
+        # a map's chests may lie on both sides: one thief cannot open both
+        # sets in time, and the pick's own scoring decides whether a second one is wanted
+        self.assertEqual(tg.env()['maxima']['thief'], 2)
+
     def test_env_carries_decomp_ids(self):
         env = tg.env()
         self.assertEqual(env['groups'][str(0x05)], 'mounted')       # CLASS_CAVALIER

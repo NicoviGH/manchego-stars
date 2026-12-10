@@ -16,6 +16,8 @@
 --   PLAYTEST_USEPRICE -- "off" | gold: what a plan pays per weapon use (#642, Bot.RARE_USE)
 --   PLAYTEST_SHADOW   -- a PT_USEPRICE value: each decision's shadow plan at it (#642, botrun)
 --   PLAYTEST_SKIPCHECK -- "1": each enemy phase also played cut and rewound (#764, skippedPhase)
+--   PLAYTEST_PLAYOUT  -- unset|"1": each decision's finalists played through the real phase
+--                        (#764, playout); "all": every judged plan; "0"|"off": the rank alone
 --                        (api.reply)
 --   PLAYTEST_DIAG     -- a diagnostic replay (PT_DIAG, JSON; INSPECT.diag, botrun.lua's api.diag)
 --   PLAYTEST_PINNED   -- a pinned decision state to load and read (PT_PINNED; api.check_pinned)
@@ -281,6 +283,11 @@ INSPECT.finishReads = {
     chapter = chapter,
     menuUp = function() return procActive(SYM.gProcScr_SaveMenuPostChapter) end,
     menuByte = function() return ru8(SYM.gPlaySt + Controller.SAVE_MENU_TYPE_OFFSET) end,
+    -- a skirmish (INSPECT.skirmishAt: its chapter index, set by botApi) ends back on the world
+    -- map with its index unchanged (Controller.won)
+    skirmishBack = function(start)
+        return INSPECT.skirmishAt == start and procActive(SYM.ProcScr_WorldMapMain)
+    end,
 }
 function INSPECT.chapterWon(start) return Controller.chapterWon(start, INSPECT.finishReads) end
 function INSPECT.gameFinished() return Controller.readFinished(INSPECT.finishReads) end
@@ -694,6 +701,8 @@ local function observeTarget(observation)
     elseif routines == SYM.gSelectInfo_Rescue then kind = "rescue"
     elseif routines == SYM.gSelectInfo_Drop then kind = "drop"
     elseif routines == SYM.gSelectInfo_Heal then kind = "heal"
+    elseif routines == SYM.gSelectInfo_Dance then kind = "dance"
+    elseif routines == SYM.gSelectInfo_Summon then kind = "summon"
     elseif routines == SYM.gSelectInfo_Trade then kind = "trade"
     else kind = string.format("0x%08X", routines) end
     observation.target = {
@@ -1513,6 +1522,7 @@ INSPECT.awaitActed = function(actorAddr, stopWhen, canto, talk)
         return acted() or controllerState() == "unit_selected"
     end, TUNE.combatFrames, talk and "talk" or true)
     if done and not acted() then
+        canto = BOARD.cantoTile(canto)   -- the act's own event may have filled the planned tile
         if canto and not cursorTo(canto.x, canto.y) then return false end
         if not guardedInput("confirm_move", "A", canto
                 and string.format("Canto moves the unit to (%d,%d)", canto.x, canto.y)
@@ -1802,8 +1812,10 @@ end
 -- (MuProc.fast_walk_b, mu.c), A and Start held as a player rushing the phase holds them, and a
 -- battle sent from its rounds straight to its end script, so none is shown. The game's logic
 -- runs whole; only its showing is cut. The caller saves the state before and loads it after,
--- and owns the keys and the dice count. -> { board, frames }, or { ended = why }.
-function INSPECT.skippedPhase(startedIn)
+-- and owns the keys and the dice count. `done` (optional, the playout's): asked each frame, its
+-- true ends the phase there; by default it ends when the player has the map again.
+-- -> { board, frames }, or { ended = why }.
+function INSPECT.skippedPhase(startedIn, done)
     local byName = INSPECT.procByName()
     local mu, frame0 = byName.ProcScr_Mu, emu:currentFrame()
     local battle, battleEnd = byName.ProcScr_MapAnimBattle, byName.ProcScr_MapAnimEnd
@@ -1812,7 +1824,8 @@ function INSPECT.skippedPhase(startedIn)
         if gameOverActive() then return { ended = "gameover" } end
         if INSPECT.chapterWon(startedIn) then return { ended = "won" } end
         local state = controllerState()
-        if faction() == 0 and not menuOpen() and state == "player_map_idle" then
+        if done and done() then return { frames = emu:currentFrame() - frame0 } end
+        if not done and faction() == 0 and not menuOpen() and state == "player_map_idle" then
             return { board = BOARD.read(), frames = emu:currentFrame() - frame0 }
         end
         for _, p in ipairs(PROCS.live()) do
@@ -1856,6 +1869,69 @@ function INSPECT.skipCheck(startedIn)
     if not okDraws then return { ended = "raised: " .. tostring(draws) } end
     res.draws = draws
     return res
+end
+
+-- The playout judge (#764, PT_PLAYOUT, ADR 0512): one staged plan (`plan`, sight.enemyPhase's
+-- shape) played through the game's own red phase with dice `seed`. A decision runs inside a
+-- sandbox (sight.batch): sight.liveStage stages the plan in one nested in it and hands back the
+-- RAM writes that make the board the staged one (its player phase ended as the End command ends
+-- it). Then the game as it really stands (Sight.realState: the outermost sandbox's save) is
+-- loaded, the writes made, the phase switch's turn events skipped (RunPhaseSwitchEvents returns
+-- 0 at once: no arrival the player has not seen plays, as none plays in a judged phase), and the
+-- red phase run cut (INSPECT.skippedPhase) until the faction leaves red, the game is over or the
+-- chapter won. The state the call found is loaded back after, whatever happened: the decision's
+-- sandbox goes on as it stood, the nested stage's own game writes gone with it. `ids` are the
+-- units whose death is read after the phase (unit ids). Its frames are counted as a sandbox's,
+-- the log stamps held still. -> { dead = { [id] = true }, gameover, won, frames }, or
+-- { ended = why } (a phase that wedged, timed out or raised: its own words, never a reading).
+function INSPECT.playout(sight, plan, seed, ids)
+    local inner, at, stampWas = emu:saveStateBuffer(), emu:currentFrame(), INSPECT.sandboxAt
+    local brk, skipped, from
+    local ok, res = pcall(function()
+        local runs = sight.liveStage(plan, seed, sight.ram())
+        local real = sight.realState()
+        if real then emu:loadStateBuffer(real) end
+        INSPECT.sandboxAt, from = at, emu:currentFrame()
+        for _, r in ipairs(runs) do
+            for i = 1, #r.bytes do emu:write8(r.addr + i - 1, r.bytes:byte(i)) end
+        end
+        brk = emu:setBreakpoint(function()
+            skipped = true
+            emu:writeRegister("r0", 0)
+            emu:writeRegister("pc", PROCS.raw:readRegister("lr") & ~1)
+        end, SYM.RunPhaseSwitchEvents & ~1)
+        local startedIn = INSPECT.startChapter()
+        local red = false
+        return INSPECT.skippedPhase(startedIn, function()
+            if brk and skipped then emu:clearBreakpoint(brk); brk = nil end
+            local f = faction()
+            if f == 0x80 then red = true end
+            return red and f ~= 0x80
+        end)
+    end)
+    if brk then emu:clearBreakpoint(brk) end
+    emu:clearKey(K.A); emu:clearKey(K.START)
+    local out
+    if not ok then
+        out = { ended = "raised: " .. tostring(res) }
+    elseif res.ended and res.ended ~= "gameover" and res.ended ~= "won" then
+        out = { ended = res.ended }
+    else
+        out = { dead = {}, gameover = res.ended == "gameover", won = res.ended == "won",
+                frames = emu:currentFrame() - from }
+        for _, id in ipairs(ids) do
+            local addr = ru32(SYM.gUnitLookup + id * 4)
+            if addr == 0 or ru32(addr) == 0 or ru8(addr + 0x13) == 0
+                    or (ru32(addr + 0x0C) & BOARD.US_DEAD) ~= 0 then
+                out.dead[id] = true
+            end
+        end
+    end
+    local ran = from and emu:currentFrame() - from or 0
+    emu:loadStateBuffer(inner)
+    INSPECT.sandboxAt = stampWas
+    INSPECT.sandboxFrames = INSPECT.sandboxFrames + ran
+    return out
 end
 
 -- Where `a` and `b` (BOARD.read's) differ: unit by unit, its HP, tile, death and items.
@@ -2947,6 +3023,73 @@ scenarios.goodberry = function()
     result("PASS", "Goodberry item menu captured (see screenshots)")
 end
 
+-- The promotion menu (classchg-menuselect.c): the rows are the classes of ProcPromoSel.jid[]
+-- (+2C, three u16), the menu's grandparent proc. Reads each row's ClassData off the game
+-- (GetClassData) and the unit's weapon ranks (struct Unit +28), asks `pick` (Bot.pickBranch) for
+-- the row and walks the menu there (the caller's A commits it). Returns true, { charId, from_class, options =
+-- the rows' class ids, chosen = the class id taken, rule_reason } or nil.
+INSPECT.chooseBranch = function(unit, from, pick)
+    local obs = observeController()
+    local menu = obs.menu
+    local rows = menu and #menu.items or 0
+    local addr = anyMenuProc()
+    local sel = addr and ru32(ru32(addr + 0x14) + 0x14)
+    local ids, options = {}, {}
+    if rows > 0 and sel then
+        for i = 1, math.min(rows, 3) do ids[i] = ru16(sel + 0x2C + (i - 1) * 2) end
+        INSPECT.gameCalls(function(call)
+            for i, id in ipairs(ids) do
+                local c = call(SYM.GetClassData, { id })
+                local o = { class = id, mov = ru8(c + 0x12), attrs = ru32(c + 0x28), caps = {},
+                            ranks = {}, gains = 0 }
+                for k = 0x14, 0x18 do o.caps[#o.caps + 1] = ru8(c + k) end
+                for k = 0x22, 0x27 do o.gains = o.gains + ru8(c + k) end
+                for t = 0, 7 do o.ranks[t + 1] = ru8(c + 0x2C + t) end
+                options[i] = o
+            end
+        end)
+    end
+    local ranks = {}
+    for t = 0, 7 do ranks[t + 1] = ru8(unit.addr + 0x28 + t) end
+    local row, why = 1, "no class data read"
+    if pick and #options > 0 then row, why = pick({ ranks = ranks }, options) end
+    local walked, wwhy = INSPECT.walkMenuRow(row - 1, observeController(), "promotion")
+    if not walked then return nil, wwhy end
+    return true, { charId = unit.charId, from_class = from, options = ids, chosen = ids[row] or false,
+                   rule_reason = why }
+end
+
+-- The walk half of pickMenuRow: the LIVE cursor to row `want` (0-based), landing asserted.
+-- Returns true, or nil, why.
+INSPECT.walkMenuRow = function(want, observation, what)
+    local rows = observation.menu and #observation.menu.items or 0
+    if want < 0 or want >= rows then
+        return nil, string.format("%s row %d is not in the live menu of %d rows", what, want, rows)
+    end
+    -- Walk off the LIVE cursor and stop when it ARRIVES, rather than pressing a fixed
+    -- count: a fixed count reaches the wanted row only if the menu opened on row 0, which
+    -- nothing guarantees, and FE8 menus WRAP -- so being wrong picks a different lead and
+    -- passes anyway.
+    for _ = 1, rows do
+        local at = observeController()
+        if at.menu and at.menu.current == want then break end
+        if not guardedInput("menu_next", "DOWN", what .. " menu selection moves",
+            function(after, before)
+                return after.menu ~= nil and before.menu ~= nil
+                    and after.menu.current ~= before.menu.current
+            end, 60) then
+            return nil, "could not walk the " .. what .. " menu to the chosen row"
+        end
+    end
+    local landed = observeController()
+    if not (landed.menu and landed.menu.current == want) then
+        shot(what .. "-menu-walk-lost")
+        return nil, string.format("%s menu walk landed on row %s of %d, not row %d",
+            what, tostring(landed.menu and landed.menu.current), rows, want)
+    end
+    return true
+end
+
 -- A choice menu: commit row `want` -- "default" (the highlighted row), "last" (the final row)
 -- or a NUMBER (that row of the LIVE menu, 0-based). `what` names the menu in the trace: our
 -- ch01 lead menu (ADR 0062) or vanilla's Ch8 route split (MenuDef_RouteSplit). Returns the row
@@ -2957,30 +3100,8 @@ INSPECT.pickMenuRow = function(want, observation, what)
     local rows = observation.menu and #observation.menu.items or 0
     if want == "last" then want = rows - 1 end
     if type(want) == "number" then
-        if want < 0 or want >= rows then
-            return nil, string.format("%s row %d is not in the live menu of %d rows", what, want, rows)
-        end
-        -- Walk off the LIVE cursor and stop when it ARRIVES, rather than pressing a fixed
-        -- count: a fixed count reaches the wanted row only if the menu opened on row 0, which
-        -- nothing guarantees, and FE8 menus WRAP -- so being wrong picks a different lead and
-        -- passes anyway.
-        for _ = 1, rows do
-            local at = observeController()
-            if at.menu and at.menu.current == want then break end
-            if not guardedInput("menu_next", "DOWN", what .. " menu selection moves",
-                function(after, before)
-                    return after.menu ~= nil and before.menu ~= nil
-                        and after.menu.current ~= before.menu.current
-                end, 60) then
-                return nil, "could not walk the " .. what .. " menu to the chosen row"
-            end
-        end
-        local landed = observeController()
-        if not (landed.menu and landed.menu.current == want) then
-            shot(what .. "-menu-walk-lost")
-            return nil, string.format("%s menu walk landed on row %s of %d, not row %d",
-                what, tostring(landed.menu and landed.menu.current), rows, want)
-        end
+        local ok, why = INSPECT.walkMenuRow(want, observation, what)
+        if not ok then return nil, why end
     end
     local committing = observeController().menu
     local picked = committing and committing.current or want
@@ -3563,6 +3684,8 @@ INSPECT.sightApi = function()
             end,
             write16 = function(a, v) emu:write16(a, v) end,
             write32 = function(a, v) emu:write32(a, v) end,
+            -- `n` bytes of memory from `a`, as a string (sight's M.ram: the playout's stage)
+            range = function(a, n) return emu:readRange(a, n) end,
             -- `fn` runs each time the CPU reaches `addr`, before its first instruction (the
             -- game's rolls, caught by sight.lua's `played`). mGBA steps the CPU one
             -- instruction at a time while any is set, so they are cleared after the call.
@@ -3980,6 +4103,18 @@ do
 end
 
 -- Botrun's api over this harness. `info.game` is "ours" or "vanilla".
+-- Every unit in the blue array, { charId, onField, level, exp, promoted, expLevel } (Board.growth):
+-- botrun's and a skirmish's growth record read it before and after.
+INSPECT.blueGrowth = function()
+    local out = {}
+    for _, u in BOARD.each("blue") do
+        local g = BOARD.growth(u.addr)
+        g.charId, g.onField, g.dead = u.charId, u.onField and not u.dead, u.dead or nil
+        out[#out + 1] = g
+    end
+    return out
+end
+
 INSPECT.botApi = function(game)
     -- the entries `list` gained since the last look at it
     local function unread(list)
@@ -3993,6 +4128,12 @@ INSPECT.botApi = function(game)
     local sightApi = INSPECT.sightApi()
     local Sight = INSPECT.Sight
     local start = INSPECT.startChapter()
+    -- a skirmish (GetBattleMapKind): its win is the world map back (Controller.won); its record
+    -- is the campaign's SKIRMISH line, never a BOTRUN line (botrun's info.skirmish)
+    local skirmish = SYM.GetBattleMapKind ~= nil and INSPECT.gameCalls(function(call)
+        return call(SYM.GetBattleMapKind, {})
+    end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
+    INSPECT.skirmishAt = skirmish and start or nil
     local function won() return INSPECT.chapterWon(start) end
     local lost = INSPECT.chapterLost
     local function decode(s, default)
@@ -4002,11 +4143,13 @@ INSPECT.botApi = function(game)
     local style = decode(PLAYTEST_STYLE, { aggression = "careful", deploy = {}, claims = {} })
     local api = {
         Bot = BOT, Json = Json, Planner = INSPECT.Planner,
+        -- every blue unit's growth (Bot.growthRecord): charId, onField, and Board.growth
+        growth = INSPECT.blueGrowth,
         info = { game = game, rom_hash = PLAYTEST_ROMHASH, chapter = start,
                  mode = TUNE.difficultyName[TUNE.difficultyWant],
                  seed = tonumber(PLAYTEST_SEED) or 1,
                  -- the bot hash and suite version montecarlo.py ran it under (botrun's record)
-                 instrument = INSPECT.instrument() },
+                 instrument = INSPECT.instrument(), skirmish = skirmish or nil },
         style = style,
         claims = decode(PLAYTEST_CLAIMS, {}),
         -- an experiment's benched units (PT_BENCH, JSON charIds; montecarlo.py `pilot
@@ -4097,8 +4240,8 @@ INSPECT.botApi = function(game)
             api.info.trace = api.diag
                 and string.format("diag-%s-%d-a%d-r%d-%s.jsonl", game, api.info.chapter,
                                   api.info.attempt or 1, api.diag.ref, api.diag.mode)
-                or string.format("trace-%s-%d-a%d.jsonl", game, api.info.chapter,
-                                 api.info.attempt or 1)
+                or string.format("%s-%s-%d-a%d.jsonl", api.info.skirmish and "skirmish" or "trace",
+                                 game, api.info.chapter, api.info.attempt or 1)
             traceFile = assert(io.open(PLAYTEST_SHOTDIR .. "/" .. api.info.trace, "w"))
         end
         traceFile:write(Json.encode(ev), "\n")
@@ -4115,6 +4258,13 @@ INSPECT.botApi = function(game)
     api.usePrice = (PLAYTEST_USEPRICE ~= nil and PLAYTEST_USEPRICE ~= "") and PLAYTEST_USEPRICE or nil
     -- PT_SHADOW (#642): each decision also plans at this weapon-use price, judged, never played
     api.shadow = (PLAYTEST_SHADOW ~= nil and PLAYTEST_SHADOW ~= "") and PLAYTEST_SHADOW or nil
+    -- The playout judge (#764, ADR 0512), on unless PT_PLAYOUT=0|off (Planner.playoutMode): each
+    -- decision's finalists are also played through the game's own enemy phase (INSPECT.playout),
+    -- and the pick goes by the deaths they meet there; "all": every judged plan is played too,
+    -- the pick still among the finalists
+    local playoutMode = INSPECT.Planner.playoutMode(PLAYTEST_PLAYOUT)
+    api.playout = playoutMode and INSPECT.playout or nil
+    api.playoutAll = playoutMode == "all" or nil
     api.dice = function() return Sight.dice(sightApi) end
     -- The game's state at the pinned decision, kept beside the trace: a board fixture (T084).
     -- The board that decision read goes beside it (.json): what a fresh emulator's load of the
@@ -4188,6 +4338,17 @@ INSPECT.botApi = function(game)
             INSPECT.talkLog[#INSPECT.talkLog + 1] = { turn = turn(), unit = a.unit, target = a.target,
                 asked = INSPECT.talkQuestions > asked, spent = goldBefore - INSPECT.partyGold() }
             return acted
+        elseif a.act == "summon" then
+            -- the Summon command opens the tile selector over the free tiles beside the unit
+            -- (bmtarget.c MakeTargetListForSummon); stepped to the Phantom's tile, then A, and
+            -- the summon's animation plays. The Summoner is spent (no Canto)
+            if not selectSemantic("summon", "Summon opens its tile selector", function(after)
+                return controllerState(after) == "target_selection"
+                    and after.target and after.target.kind == "summon"
+            end, 300) then return false end
+            return INSPECT.stepThen(nil, a.summonAt, function()
+                return INSPECT.commitTarget(u.addr, function() return won() or lost() end, "summon")
+            end)
         elseif a.act == "rescue" or a.act == "drop" then
             -- the command's own selector (RescueEffect, DropEffect), stepped to the unit or the
             -- tile, then A; the act's animation plays, and Canto (playerphase.c) moves the unit
@@ -4217,6 +4378,17 @@ INSPECT.botApi = function(game)
             if not selectSemantic(cmd, "the " .. a.act .. " command starts the tile's event",
                 function(after) return after.menu == nil end, 120) then return false end
             return INSPECT.awaitActed(u.addr, function() return won() or lost() end, a.canto)
+        elseif a.act == "dance" then
+            -- Dance (or Play) opens the refresh selector over the adjacent allies that have
+            -- acted (bmtarget.c MakeTargetListForRefresh); a Dance Ring in the bag would open
+            -- the item list first, which is not driven
+            if not selectSemantic("dance", "Dance opens the refresh selector", function(after)
+                return controllerState(after) == "target_selection"
+                    and after.target and after.target.kind == "dance"
+            end, 300) then return false end
+            return INSPECT.stepThen(a.targetId, nil, function()
+                return INSPECT.commitTarget(u.addr, function() return won() or lost() end, "dance")
+            end)
         elseif a.act == "staff" then
             return INSPECT.chooseStaff(u.addr, a.slot, a.targetId, function() return won() or lost() end)
         elseif a.act == "item" then
@@ -4310,6 +4482,8 @@ INSPECT.CAMPAIGN = {
     -- GMapNodeData stride 0x20, armory +0C, vendor +10, x +18, y +1A.
     NODES = 0x1C, NODE_OPEN = 1, GM_IX = 0x08, GM_IY = 0x0C, GM_LORD = 0x11, GM_NODES = 0x30,
     GM_NODE_STRIDE = 4,
+    -- GMapData units[8] +10, 4 bytes each; the monster bands are units[4..6]
+    GM_UNITS = 0x10, GM_UNIT_STRIDE = 4, GM_MONSTERS = 4, GM_MONSTERS_N = 3,
     NODE_STRIDE = 0x20, NODE_SHOP = { armory = 0x0C, vendor = 0x10 }, NODE_X = 0x18, NODE_Y = 0x1A,
     SHOP_LIST_MAX = 20,                         -- bmshop.h SHOP_ITEMS_MAX_AMT + 1
     -- bmitem.h ItemData +07 weaponType, +08 attributes; IA_WEAPON. The type is a name only so
@@ -4328,7 +4502,8 @@ INSPECT.CAMPAIGN = {
 -- the items the engine tests by id or attribute while carried -- the Member Card (eventinfo.c),
 -- the Silver Card (bmshop.c), the Delphi and Hoplon Shields (IA_NEGATE_FLYING / _CRIT).
 INSPECT.BAG = {
-    ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
+    ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_MIGHT = 0x15, ITEM_HIT = 0x16,
+    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
     ITEM_USE_EFFECT = 0x1E,
     IA_STAFF = 4, BMST_TMP_ITEM = 0x2C,
     CHAR_NUMBER = 0x04,                         -- CharacterData +04 number (bmunit.h)
@@ -4350,6 +4525,9 @@ INSPECT.BAG = {
             [0x88] = "seal", [0x8A] = "seal", [0x97] = "seal", [0x98] = "seal", [0x99] = "seal",
             [0xC1] = "seal" },
 }
+-- include/types.h BmSt +04 gameStateBits, BM_FLAG_PREPSCREEN: GetItemPurchasePrice (bmshop.c) adds
+-- half again while it is set; the world-map shop that sells is read without it.
+INSPECT.SHOP = { GAMESTATE_BITS = 0x04, PREPSCREEN_FLAG = 1 << 4 }
 INSPECT.bagLog = {}
 -- every Talk the bot made: { turn, unit, target (charIds), asked (a yes/no question was
 -- answered Yes), spent (the party's gold it took) }, for the run's record (#679)
@@ -4375,6 +4553,19 @@ INSPECT.worldMap = function()
         end
     end
     return wm
+end
+
+-- The monster bands on the world map: gGMData.units[4..6] (worldmap.h WM_MONS_UID_ENTRY, a
+-- GMUnit of 4 bytes from +10: state, location (its node), id (its class)), each one with an id:
+-- { { node, classId } }, in slot order.
+INSPECT.monsters = function()
+    local C, out = INSPECT.CAMPAIGN, {}
+    for i = C.GM_MONSTERS, C.GM_MONSTERS + C.GM_MONSTERS_N - 1 do
+        local u = SYM.gGMData + C.GM_UNITS + i * C.GM_UNIT_STRIDE
+        local id = ru16(u + 2)
+        if id ~= 0 then out[#out + 1] = { node = ru8(u + 1), classId = id } end
+    end
+    return out
 end
 
 -- Run game functions in sight.lua's sandbox (keep = false: everything is loaded back) or kept
@@ -4431,6 +4622,8 @@ INSPECT.itemFacts = function(id)
         facts.type = C.WEAPON_TYPES[ru8(data + C.ITEM_TYPE)]
         facts.rank = ru8(data + K.ITEM_RANK)
         facts.maxUses = ru8(data + K.ITEM_MAX_USES)
+        facts.might, facts.hit, facts.crit = ru8(data + K.ITEM_MIGHT), ru8(data + K.ITEM_HIT),
+            ru8(data + K.ITEM_CRIT)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
         local eff = ru32(data + K.ITEM_EFFECTIVE)
         facts.effective = eff ~= 0 and eff or nil
@@ -4467,6 +4660,8 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     local data = SYM.gItemData + item.id * BOARD.ITEMDATA_STRIDE
     local value = item.id | (item.uses << 8)
     f.uses = item.uses
+    local healed = call(SYM.GetUnitItemHealAmount, { unitAddr, value })
+    f.heal = healed > 0 and healed or nil
     if f.kind == "weapon" then
         local check = f.staff and SYM.CanUnitUseStaff or SYM.CanUnitUseWeapon
         f.usable = call(check, { unitAddr, value }) ~= 0
@@ -4489,7 +4684,7 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
         f.kind = "key"
     elseif K.PASSIVE[item.id] then
         f.kind = "passive"
-    elseif call(SYM.GetUnitItemHealAmount, { unitAddr, value }) > 0 then
+    elseif f.heal then
         f.kind = "heal"
     elseif ru8(data + K.ITEM_USE_EFFECT) == 0 then
         f.kind = "money"
@@ -4588,7 +4783,8 @@ INSPECT.campaignApi = function(game)
                     seen[it] = true
                     local e = INSPECT.itemFacts(it)
                     list[#list + 1] = { item = it, type = e.type, kind = e.kind, vulnerary = e.vulnerary,
-                                        maxUses = e.maxUses, shop = shop }
+                                        maxUses = e.maxUses, shop = shop, staff = e.staff,
+                                        might = e.might, hit = e.hit, crit = e.crit }
                 end
             end
         end
@@ -4669,10 +4865,17 @@ INSPECT.campaignApi = function(game)
         INSPECT.gameCalls(function(call)
             -- which lock each stock item opens for each buyer (Bot.shop's keys, #711)
             local opens = lockReads(call)
+            -- the price the world-map shop charges (a Silver Card's half stays the game's): the
+            -- prep screen's flag is cleared for these reads, and the sandbox loads it back
+            local bits = SYM.gBmSt + INSPECT.SHOP.GAMESTATE_BITS
+            emu:write8(bits, ru8(bits) & ~INSPECT.SHOP.PREPSCREEN_FLAG)
             for _, s in ipairs(list) do
                 local item = call(SYM.MakeNewItem, { s.item })
-                s.price, s.opens = {}, {}
+                s.price, s.opens, s.heal = {}, {}, {}
                 for _, u in ipairs(buyers) do
+                    -- the HP it heals this buyer (a staff's depends on the buyer's Pow)
+                    local h = call(SYM.GetUnitItemHealAmount, { u.addr, item })
+                    s.heal[u.charId] = h > 0 and h or nil
                     s.price[u.charId] = call(SYM.GetItemPurchasePrice, { u.addr, item })
                     s.opens[u.charId] = opens(u.addr, { id = s.item, uses = item >> 8 })
                 end
@@ -4686,8 +4889,18 @@ INSPECT.campaignApi = function(game)
         return INSPECT.gameCalls(function(call)
             local out = {}
             for _, u in ipairs(us) do
+                -- whether the class or character refreshes an ally (CA_DANCE | CA_PLAY, the
+                -- game's attributes: UNIT_CATTRIBUTES), for the team pick
+                local character, class = ru32(u.addr), ru32(u.addr + 4)
+                local attrs = (character ~= 0 and ru32(character + 0x28) or 0)
+                    | (class ~= 0 and ru32(class + 0x28) or 0)
+                local g = BOARD.growth(u.addr)
                 local e = { id = u.id, charId = u.charId, classId = u.classId, level = u.level,
                             canUse = {}, items = {},
+                            refresher = (attrs & INSPECT.Sight.CA_REFRESHER) ~= 0,
+                            -- how far it has grown (prep.lua M.trainees)
+                            exp = g.exp, promoted = g.promoted, expLevel = g.expLevel,
+                            combatGrowth = g.combatGrowth, fights = g.fights, heals = g.heals,
                             forced = call(SYM.IsCharacterForceDeployed, { u.charId }) ~= 0 }
                 -- the stock's items at their new uses, as the shop would hand them: the game's
                 -- own can-use for a weapon or a staff
@@ -4745,13 +4958,30 @@ INSPECT.campaignApi = function(game)
         for _, d in ipairs(demands) do d.rep = nil end
         return { demands = demands, answers = answers, strength = strength }
     end
+    -- Every unit of the party, alive or dead, with how far it has grown and whether the game
+    -- forces it (INSPECT.blueGrowth; campaign.lua's skirmish rule reads it on the world map)
+    api.growth = function()
+        local list = INSPECT.blueGrowth()
+        INSPECT.gameCalls(function(call)
+            for _, g in ipairs(list) do
+                g.forced = call(SYM.IsCharacterForceDeployed, { g.charId }) ~= 0
+            end
+        end)
+        return list
+    end
     -- The team caps (team_groups.py, carried in PT_CAMPAIGN): class id -> group, and maxima.
     api.teamGroups = function() return cfg.groups or {}, cfg.maxima or {} end
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
     -- own L and A; it never enters any other node.
-    api.arrive = function(route)
+    -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
+    -- monster bands it shows (INSPECT.monsters); a node it answers is walked to instead of the
+    -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
+    -- node the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
+    -- lord standing, is given up: `skirmish` is asked again with the other bands and why
+    -- (skirmish(bands, refused)), and the next chapter's arrival says it (`skirmishRefused`).
+    api.arrive = function(route, skirmish)
         for _, last in ipairs(cfg.last or {}) do
             if played == last then return "end" end
         end
@@ -4777,10 +5007,25 @@ INSPECT.campaignApi = function(game)
                 log(string.format("campaign: WARNING chapter %d's start record predates the "
                     .. "carried team; it resumes with none", played))
             end
+            -- unarmed: the weapons a skirmish's wall put away before this start, which its prep
+            -- gives back (campaign.lua M.startRecord)
             return { chapter = played, carried = saved.carried or {},
-                     carriedUnknown = saved.carried == nil, bots = saved.bots }
+                     carriedUnknown = saved.carried == nil, bots = saved.bots,
+                     unarmed = saved.unarmed }
         end
         local stalled = INSPECT.watch("arrive")
+        -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the
+        -- scene prompts' message trail)
+        local bandsAsked, walking, refused, cycled = false, nil, nil, 0
+        -- written off: band nodes whose walk was refused; `selected`: the last A on a band's node
+        -- and where the lord stood then
+        local writtenOff, selected = {}, nil
+        -- the walk to the band chosen is refused: write it off, and ask again among the rest
+        local function giveUp(why)
+            refused = why
+            log("campaign: skirmish given up: " .. why)
+            writtenOff[walking], walking, bandsAsked, selected = true, nil, false, nil
+        end
         -- the last three distinct messages decoded before a prompt opened, ids and first lines:
         -- a scene's question is among them (GetStringFromIndex's sActiveMsg). Its Yes/No labels
         -- can decode before the choice proc is seen (E_16's first prompt logged 0x843 "Yes"), so
@@ -4806,6 +5051,12 @@ INSPECT.campaignApi = function(game)
                 return nil, "parked on an unclassified wait (see the inspect snapshot)"
             end
             local ch = chapter()
+            if walking and ch ~= played and (state == "prep_main" or state == "player_map_idle") then
+                -- the band's battle: never a chapter start (`played` is the story's)
+                log(string.format("campaign: skirmish at node %d starts on chapter %d's map (%s)",
+                    walking, ch, state))
+                return { chapter = ch, skirmish = { node = walking } }
+            end
             if ch ~= played and (state == "prep_main"
                     or (state == "player_map_idle" and inChapter(ch))) then
                 if played == nil then
@@ -4816,23 +5067,55 @@ INSPECT.campaignApi = function(game)
                 local first = played == nil
                 played = ch
                 log(string.format("campaign: chapter %d starts (%s)", ch, state))
-                return { chapter = ch, bots = first and {} or nil }
+                return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
-                local target = INSPECT.gameCalls(function(call)
+                local wm = obs.world_map
+                if walking and selected and selected.node == walking
+                        and wm.lord_node == selected.lord then
+                    -- A on the band's node left the lord where it stood: another band in the
+                    -- way stops the walk (run trs5: a band on node 4 between the lord and node 6)
+                    giveUp(string.format("the lord does not move to node %d", walking))
+                end
+                if skirmish and not bandsAsked then
+                    bandsAsked = true
+                    -- only a band on an open node (GM_NODE_STATE_VALID): the cursor's L cycle
+                    -- visits those alone (worldmap_main.c sub_80B955C), so no other can be
+                    -- walked to (run trs4: a band on node 6, never on the cycle)
+                    local open, bands, said = {}, {}, {}
+                    for _, n in ipairs(INSPECT.worldMap().open) do open[n] = true end
+                    for _, b in ipairs(INSPECT.monsters()) do
+                        said[#said + 1] = string.format("node %d class 0x%X%s", b.node, b.classId,
+                            open[b.node] and "" or " (not open)")
+                        if open[b.node] and not writtenOff[b.node] then bands[#bands + 1] = b end
+                    end
+                    log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
+                        #said > 0 and (": " .. table.concat(said, ", ")) or ""))
+                    -- asked again after a refusal even with no band left: it writes that one off
+                    if #bands > 0 or refused then walking, cycled = skirmish(bands, refused), 0 end
+                end
+                local target = walking or INSPECT.gameCalls(function(call)
                     return call(SYM.GetNextUnclearedNode, { SYM.gGMData })
                 end)
                 if target >= 0x80 then return nil, "the world map has no next story node" end
-                local wm = obs.world_map
                 local ok
                 if wm.cursor_node ~= target then
+                    cycled = cycled + 1
+                    if walking and cycled > INSPECT.CAMPAIGN.NODES then
+                        giveUp(string.format("node %d is not on the cursor's cycle", walking))
+                    end
                     ok = guardedInput("wm_next_node", "L", "the cursor moves to another open node",
                         function(after)
                             return after.world_map == nil or after.world_map.cursor_node ~= wm.cursor_node
                         end, 120)
                 else
-                    ok = guardedInput("wm_select", "A", "A on the story node walks or enters",
+                    if walking then selected = { node = walking, lord = wm.lord_node } end
+                    ok = guardedInput("wm_select", "A", "A on the node walks or enters",
                         function(after) return controllerState(after) ~= "world_map_idle" end, 120)
+                    if not ok and walking then
+                        giveUp(string.format("the game refused the walk to node %d", walking))
+                        ok = true
+                    end
                 end
                 if not ok then return nil, "the world map refused its input (see the trace)" end
             elseif state == "generic_menu" and game == "ours" then
@@ -5191,10 +5474,10 @@ INSPECT.campaignApi = function(game)
     api.give, api.take = INSPECT.giveToConvoy, INSPECT.takeFromConvoy
 
     -- Use a seal or a booster as the player does: the unit's Item command, the item's row, Use.
-    -- A branched promotion takes the first class the game's menu offers, and every prompt after
-    -- it a yes; done when the map is back and the unit holds one fewer of the item at those uses
+    -- A branched promotion takes the row `pick` (Bot.pickBranch) chooses from the classes the
+    -- game's menu offers, read off the game's class data, and every prompt after it a yes; done when the map is back and the unit holds one fewer of the item at those uses
     -- (a booster's one use is spent) and, for a seal (act.seal), its class has changed.
-    api.use = function(a)
+    api.use = function(a, pick)
         local u = BOARD.find("blue", a.unit)
         local slot = u and INSPECT.slotOf(u.addr, a.item, a.uses)
         if not slot then
@@ -5203,6 +5486,7 @@ INSPECT.campaignApi = function(game)
         local before = INSPECT.countItem(BOARD.items(u.addr), a.item, a.uses)
         local function classOf() return ru8(ru32(u.addr + 4) + 4) end
         local class = classOf()
+        local promotion   -- the branch menu's record, when the seal opens one
         local function spent()
             return INSPECT.countItem(BOARD.items(u.addr), a.item, a.uses) < before
                 and (not a.seal or classOf() ~= class)
@@ -5222,7 +5506,8 @@ INSPECT.campaignApi = function(game)
             if state == "player_map_idle" and spent() then
                 log(string.format("supply: 0x%02X uses item 0x%X (%s; class 0x%02X to 0x%02X)", a.unit,
                     a.item, a.why or "", class, classOf()))
-                return true
+                if promotion then promotion.level = u.level end
+                return true, promotion
             -- a Canto unit is handed back its move after the seal (playerphase.c
             -- PlayPhaseForceActiveUnitCanto; vanilla Ch14's start, Cormag's Elysian Whip, on
             -- the scout lap of 2026-11-14 from campaign 4006: class 0x1F to 0x21, then player_range_idle, and B does not
@@ -5235,8 +5520,13 @@ INSPECT.campaignApi = function(game)
             elseif state == "yes_no_choice" then
                 ok = INSPECT.answerYes("the item's prompt takes Yes")
             elseif state == "generic_menu" then
-                ok = guardedInput("select_current_menu_item", "A", "the first class is chosen",
-                    function(after) return controllerState(after) ~= "generic_menu" end, 120)
+                if promotion then
+                    -- the branch is chosen: this is its confirmation (Menu_PromoSubConfirm)
+                    ok = guardedInput("select_current_menu_item", "A", "the class is confirmed",
+                        function(after) return controllerState(after) ~= "generic_menu" end, 120)
+                else
+                    ok, promotion = INSPECT.chooseBranch(u, class, pick)
+                end
             else
                 yield()
             end
@@ -5484,7 +5774,7 @@ end
 
 -- staffprobe (#674): the judged enemy phase plays an enemy's status staff. On the retail
 -- Prologue the enemy nearest Eirika (charId 1) is handed a Berserk staff (constants/items.h
--- 0x53) and the staff rank to use it (struct Unit +0x28 ranks[], ITYPE_STAFF 4), and Eirika is
+-- 0x53) and the staff rank to use it (struct Unit +0x28 ranks[], Board.STAFF_RANK), and Eirika is
 -- stood beside it. The game's own AI then decides the staff (cp_staff.c AiStaffSleepBerserk).
 -- With its Power at Eirika's Resistance + 4, its hit is an even-ish chance
 -- (GetOffensiveStaffAccuracy): sight.enemyPhase must split on it, one way at the hit's chance,
@@ -5515,7 +5805,7 @@ scenarios.staffprobe = function()
     local ITEMS = BOARD.UNIT_ITEMS
     local slot = 0
     while slot < 4 and sapi.mem.u16(caster.addr + ITEMS + slot * 2) ~= 0 do slot = slot + 1 end
-    -- struct Unit +14 pow, +15 skl, +18 res, +28 ranks[] (ITYPE_STAFF 4); constants/items.h
+    -- struct Unit +14 pow, +15 skl, +18 res, +28 ranks[] (Board.STAFF_RANK); constants/items.h
     local POW, SKL, RES, STAFF_RANK = 0x14, 0x15, 0x18, 0x28 + 4
     local BERSERK = 0x53   -- ITEM_STAFF_BERSERK
     sapi.write8(caster.addr + STAFF_RANK, 251)

@@ -112,6 +112,7 @@ local function fakeGame(o)
                 likeliestLeft = Sight.likeliestLeft,
                 nextTurnEvent = function(turn)
                     g.eventAsks = (g.eventAsks or 0) + 1
+                    if o.eventEveryTurn then return turn end
                     return o.eventTurn and o.eventTurn > turn and o.eventTurn or nil
                 end,
             }
@@ -334,6 +335,8 @@ do
     check(r.turns, 2, "on turn 2")
     check(r.clean, nil, "with no owed list the clear is not judged")
     check(r.kills["1"], 1, "A's kill is counted")
+    check(type(r.kills_enemy_phase), "table", "the enemy phase kills are tallied apart")
+    check(next(r.kills_enemy_phase or {}), nil, "a player phase kill is no enemy phase kill")
     check(r.deployed[1], 1, "A was deployed")
     check(r.seed, 7, "the seed is recorded")
     check(g.seeded, 7, "and handed to the game")
@@ -688,6 +691,18 @@ do
     -- a turn event fires at the phase change, so turn 4's board already shows what it did
     check(r.turns, 4, "but only once turn 4's event has had its turn, not at the first repeat (2)")
     check(g.eventAsks, 2, "the game's turn-event check is asked at the repeat and after the event")
+end
+
+-- A skirmish fires no turn event (RunPhaseSwitchEvents returns at once), so the story map's list,
+-- which offers an event on every turn, must not hold the stuck rules off: the try ends `stuck`
+-- and the campaign stop reloads it. The same board in a chapter keeps waiting for the event.
+do
+    local g = fakeGame { move = 0, eventEveryTurn = true, units = standoff() }
+    g.api.info.skirmish = true
+    local _, _, r = Botrun.run(g.api)   -- a skirmish writes no BOTRUN line: campaign.lua's record
+    check(r.outcome, "stuck", "a skirmish whose board repeats ends stuck, whatever the map's events list")
+    check(r.turns, 2, "at the first repeat, not turn 999")
+    check(g.eventAsks, nil, "no turn event is asked for in a skirmish")
 end
 
 -- A remembered reinforcement arrival is part of what decide reads: the turns to it change the
@@ -3802,6 +3817,68 @@ do
     check(#Botrun.gatesMissing({ min = 6, item = 0x10 }, 6), 0, "gatesMissing: 6 of 6 gets it")
     check(#Botrun.gatesMissing(false, 0), 0, "gatesMissing: no gate")
     check(#Botrun.gatesMissing({ min = 6 }, nil), 0, "gatesMissing: no count read")
+end
+
+-- The Dance record (army-growth): a Dance is kept with the refreshed unit's next act, so the
+-- BOTRUN record shows who danced for whom and what the second act did.
+do
+    local dances, pending = {}, {}
+    local d = Botrun.noteDance(dances, pending, 4, { act = "dance", unit = 0x15, target = 0x01 },
+                               {}, {})
+    check(#dances, 1, "dance record: the Dance is written")
+    check(d.dancer .. ">" .. d.refreshed .. "@" .. d.turn, "21>1@4", "dance record: who, for whom, when")
+    check(d.second_act, nil, "dance record: no second act yet")
+    -- another unit's act is no second act of the refreshed one
+    check(Botrun.noteDance(dances, pending, 4, { act = "wait", unit = 0x02 }, {}, {}), nil,
+          "dance record: another unit's act is not recorded")
+    local boss = { id = 0x81, isBoss = true }
+    local e = Botrun.noteDance(dances, pending, 4,
+        { act = "attack", unit = 0x01, targetId = 0x81 }, { { faction = "red", id = 0x81 } },
+        { [0x81] = boss })
+    check(e == d and e.second_act .. tostring(e.killed) .. tostring(e.boss), "striketruetrue",
+          "dance record: the refreshed strike that killed the boss")
+    check(Botrun.noteDance(dances, pending, 4, { act = "wait", unit = 0x01 }, {}, {}), nil,
+          "dance record: only the first act after the Dance is its second")
+    -- a refreshed unit that waits
+    Botrun.noteDance(dances, pending, 5, { act = "dance", unit = 0x15, target = 0x02 }, {}, {})
+    e = Botrun.noteDance(dances, pending, 5, { act = "wait", unit = 0x02 }, {}, {})
+    check(e.second_act .. tostring(e.killed) .. tostring(e.boss), "waitfalsefalse",
+          "dance record: a refreshed wait")
+    check(Botrun.dancerFielded({ units = { { charId = 0x15, refresher = true, why = "dance" } } }),
+          0x15, "dancer fielded: the pick fielded one")
+    check(Botrun.dancerFielded({ units = { { charId = 0x15, refresher = true, why = "benched" } } }),
+          false, "dancer fielded: benched is not fielded")
+    check(Botrun.dancerFielded(nil), false, "dancer fielded: no pick, none")
+end
+
+
+-- The Summon record (army growth): the act is kept with what the enemy phase did to the Phantom.
+do
+    local summons = {}
+    local act = { act = "summon", unit = 0x3E, summonAt = { x = 3, y = 2 } }
+    check(Botrun.noteSummon(summons, 4, { act = "wait", unit = 1 }, {}), nil, "summon record: only a Summon")
+    local after = { units = { { id = 0x07, x = 3, y = 2, onField = true, faction = "blue", charId = 0x7E },
+                              { id = 0x01, x = 2, y = 2, onField = true, faction = "blue", charId = 0x3E } } }
+    local e = Botrun.noteSummon(summons, 4, act, after)
+    check(#summons .. ":" .. e.summoner .. ":" .. e.tile.x .. "," .. e.tile.y .. ":" .. e.phantom_id,
+          "1:62:3,2:7", "summon record: who, where, the Phantom's id")
+    check(e.phantom_survived_phase, nil, "summon record: the phase has not played")
+    -- two enemies strike it (one twice) and a third strikes a unit of the party; it is gone after
+    local acts = {
+        { id = 0x81, battles = { { actor = { id = 0x81 }, target = { id = 0x07 } },
+                                 { actor = { id = 0x81 }, target = { id = 0x07 } } } },
+        { id = 0x82, battles = { { actor = { id = 0x82 }, target = { id = 0x07 } } } },
+        { id = 0x83, battles = { { actor = { id = 0x83 }, target = { id = 0x01 } } } },
+    }
+    local settled = Botrun.noteSummonPhase(summons, 4, acts, { units = { after.units[2] } })
+    check(#settled .. ":" .. e.enemies_that_attacked_it .. ":" .. tostring(e.phantom_survived_phase),
+          "1:2:false", "summon record: two enemies struck it, it fell")
+    -- another turn's Summon is not settled by this phase; one the Phantom outlived reads true
+    Botrun.noteSummon(summons, 5, act, after)
+    check(#Botrun.noteSummonPhase(summons, 4, {}, after), 0, "summon record: settled once")
+    Botrun.noteSummonPhase(summons, 5, {}, after)
+    check(tostring(summons[2].phantom_survived_phase) .. ":" .. summons[2].enemies_that_attacked_it,
+          "true:0", "summon record: unstruck and standing")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

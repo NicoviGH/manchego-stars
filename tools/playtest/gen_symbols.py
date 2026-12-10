@@ -181,6 +181,8 @@ WANTED = [
     'TargetSelection_Loop',     # exact target-selector input callback
     'gSelectInfo_Attack',       # distinguishes attack targets from other selectors
     'gSelectInfo_Talk',         # distinguishes Talk targets from other selectors
+    'gSelectInfo_Summon',       # the Summon command's tile selector (bmmenu.c SummonCommandEffect)
+    'gSelectInfo_Dance',        # the Dance/Play command's ally selector (bmmenu.c ItemMenu_Select1stCommand)
     'gSelectInfo_Heal',         # distinguishes a healing staff's targets (bmitemuse.c)
     'gSelectInfo_Rescue',       # the Rescue command's unit selector (bmmenu.c RescueEffect)
     'gSelectInfo_Drop',         # the Drop command's tile selector (bmmenu.c DropEffect)
@@ -293,6 +295,12 @@ WANTED = [
     'NextRN',                   # every random number the game draws (rng.c): PT_SKIPCHECK counts them
     'NextRN_100', 'NextRN_N', 'Roll1RN', 'Roll2RN',  # NextRN's wrappers: PT_SKIPCHECK's callers (rng.c)
     'SetLCGRNValue',            # the function after them in rng.c: where PT_SKIPCHECK's rng.c ends
+    # The playout judge (#764, PT_PLAYOUT): a staged plan's player phase ended as the End command
+    # ends it (bmmenu.c CommandEffectEndPlayerPhase), and the phase switch's turn events skipped
+    'EndPlayerPhaseSideWindows', 'Proc_EndEach', 'RunPhaseSwitchEvents',
+    # the work RAM a staged plan is read off and written back to: its ends, the linker's (each
+    # START shares its address with the region's first variable, which this table refuses)
+    'EWRAM_END', 'IWRAM_END',
     # An enemy's decision: the enemy phase's per-unit setup and its decision itself (cp_decide.c
     # CpDecide_Main's loop body, AiDecideMain).
     'RefreshEntityBmMaps',      # the unit, fog and hidden maps, rebuilt from the unit structs
@@ -355,6 +363,11 @@ WANTED = [
     'ChestCommandUsability',    # Chest: a key or lockpick and CanUnitUseChestKeyItem (bmmenu.c)
     # A kept act is played on the game's word (sight.legal): the rest of the unit menu's checks.
     'TalkCommandUsability',     # Talk: MakeTalkTargetList finds a partner, not Silenced (bmmenu.c)
+    'SummonCommandUsability',   # Summon: CA_SUMMON, a free tile beside, no Phantom standing (bmmenu.c)
+    'GenerateSummonUnitDef',    # the Summon's Phantom, made as the game makes it (mapanim_summon.c)
+    'gSummonConfig',            # the summoners' characters and the Phantom each calls (classchg-data.c)
+    'DanceCommandUsability',    # Dance: an adjacent ally that has acted (bmmenu.c sub_80230F0)
+    'PlayCommandUsability',     # Play, the same list for CA_PLAY (bmmenu.c)
     'DoorCommandUsability',     # Door: a key and a door beside the unit (bmmenu.c)
     'UnitActionMenu_CanSeize',  # Seize: CanUnitSeize on the Seize tile (bmmenu.c)
     'RescueUsability',          # Rescue: an adjacent ally CanUnitRescue carries (bmmenu.c)
@@ -403,6 +416,7 @@ WANTED = [
     'gWMNodeData',              # struct GMapNodeData[] (stride 0x20): armory +0C, vendor +10,
                                 # secretShop +14, x +18, y +1A
     'GetNextUnclearedNode',     # the node of the next story chapter (worldmap_path.c)
+    'GetBattleMapKind',         # story, dungeon or skirmish: a skirmish is a Rout (worldmap_path.c)
     'MakeNewItem',              # an item at full uses, as the shop makes its stock (bmitem.c)
     'IsCharacterForceDeployed', # the prep screen's forced-unit check (prep_unitselect.c)
     # campaign.lua's convoy (the party plan's PR 2): the Supply screen's own container calls.

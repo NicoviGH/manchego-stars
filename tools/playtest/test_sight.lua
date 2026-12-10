@@ -1250,13 +1250,13 @@ do
     local _, reds = src:gsub("[^n] s%.seenRed%(e%)", "")
     check(reds, 2, "playsAsSeen: keySources and holders read s.seenRed")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
-    check(plays, 3, "playsAsSeen: decides, the army's reply and the danger lift ask plays")
+    check(plays, 4, "playsAsSeen: decides, the army's reply, the danger lift and the live stage ask plays")
     local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
     check(lifts, 1, "knows: the one danger reader (dangerGrid) places the ghosts, then lifts the fog")
     -- #713: every sandbox that places ghosts is ghostly (placeGhosts asserts it at run time):
     -- the danger and threat reads and both judged phases
     local _, ghostlies = src:gsub("sandbox%(ghostly%(function", "")
-    check(ghostlies, 4, "ghostly: danger, threat, enemyPhase and nextPhase")
+    check(ghostlies, 5, "ghostly: danger, threat, enemyPhase, nextPhase and liveStage")
     local _, places = src:gsub("placeGhosts%(units%(%)%)", "")
     check(places, 2, "placeGhosts: dangerGrid and stagePhase (after our units stand)")
     local _, readers = src:gsub("call%(S%.GenerateDangerZoneRange", "")
@@ -2401,6 +2401,64 @@ do
     joined, unjoined = Sight.joinTalked(api, call, S, byId, { joined = { [0x81] = true } })
     check(next(joined) == nil and unjoined == 1 and byId[0x81] == e, true,
           "joinTalked: no slot, she stays as she was and is counted unjoined")
+end
+
+
+-- summonPhantoms (army growth, the Summon act): the plan's Summon played as the game plays it: the
+-- summoner active, the tile in gActionData (+13, +14), GenerateSummonUnitDef loads the Phantom
+-- into the first free blue slot, and it stands on its tile with the HP the game gave it. The
+-- summoner pointer, the action's tile and the slot are kept first (the call's writes are not
+-- journaled). A summoner gSummonConfig does not name, or no free slot, summons nothing.
+do
+    local m = fakeMem()
+    local S = { gBmMapUnit = 0x100, gActiveUnit = 0x110, gActionData = 0x120, gUnitLookup = 0x2000,
+                gSummonConfig = 0x300, GenerateSummonUnitDef = 0x0800CCCC }
+    m.w32(0x100, 0x200)
+    for y = 0, 15 do m.w32(0x200 + y * 4, 0x1000 + y * 0x20) end
+    local function at(x, y) return 0x1000 + y * 0x20 + x end
+    local SIZE = 0x48
+    local function slotOf(id) return 0x5000 + id * SIZE end
+    for id = 0x01, 0x3F do
+        m.w32(S.gUnitLookup + id * 4, slotOf(id)); m.w8(slotOf(id) + 0x0B, id)
+    end
+    m.w32(slotOf(0x01), 0x08AA0000)   -- the summoner's slot is loaded; 0x02 is the first free one
+    for id = 3, 0x3F do m.w32(slotOf(id), 0x08AA0000 + id) end
+    m.w8(0x300, 0x10); m.w8(0x301, 0x3E)   -- gSummonConfig row 0: summoner 0x10 calls Phantom 0x3E
+    local kept, calls = {}, {}
+    local api = { mem = m, SYM = S,
+                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys },
+                  write8 = m.w8, write32 = m.w32,
+                  keep16 = function(a, n) kept[#kept + 1] = string.format("%X:%d", a, n) end }
+    api.board = function()
+        local u = { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E, level = 7 }
+        return { units = { u } }
+    end
+    local call = function(fn)
+        calls[#calls + 1] = string.format("%X", fn)
+        local to = slotOf(2)
+        m.w32(to, 0x08AA0099)
+        m.w8(to + 0x13, 1)   -- a Phantom's one HP
+    end
+    local summoner = { id = 0x01, addr = slotOf(1), faction = "blue", charId = 0x10 }
+    check(Sight.summonChars(m, S)[0x3E], true, "summonChars: the config's summon characters")
+    check(Sight.summonChars(m, S)[0x10], nil, "summonChars: never the summoner")
+    local byId = { [0x01] = summoner }
+    check(Sight.summonOf(m, S, 0x10), 0x3E, "summonOf: the Phantom a summoner calls")
+    check(Sight.summonOf(m, S, 0x11), nil, "summonOf: a character gSummonConfig does not name")
+    local out = Sight.summonPhantoms(api, call, S, byId, { summons = { { id = 0x01, x = 3, y = 2 } } })
+    local ph = out[0x01]
+    check(ph and string.format("%d|%X|%d|%d,%d|%d", ph.id, ph.charId, ph.hp, ph.x, ph.y, ph.level),
+          "2|3E|1|3,2|7", "summonPhantoms: the Phantom the game loaded, stood on its tile")
+    check(calls[1], "800CCCC", "summonPhantoms: the game's own GenerateSummonUnitDef")
+    check(table.concat(kept, ","), "5090:36,110:2,132:2", "summonPhantoms: slot, summoner and tile kept first")
+    check(m.u8(S.gActionData + 0x13) .. "," .. m.u8(S.gActionData + 0x14) .. "|" .. m.u32(S.gActiveUnit)
+          .. "|" .. m.u8(at(3, 2)) .. "|" .. tostring(byId[0x02] ~= nil),
+          "3,2|20552|2|true", "summonPhantoms: the tile in gActionData, the summoner active, the map cell, byId")
+    calls = {}
+    byId = { [0x01] = { id = 0x01, addr = slotOf(1), faction = "blue", charId = 0x11 } }
+    check(next(Sight.summonPhantoms(api, call, S, byId, { summons = { { id = 0x01, x = 3, y = 2 } } })),
+          nil, "summonPhantoms: a character the config does not name summons nothing")
+    check(#calls, 0, "summonPhantoms: and the game is not called")
 end
 
 -- the closings key reads our units as the AI's targets only for the second look, which runs only
@@ -4561,9 +4619,9 @@ end
 -- #709: both reds' phases begin with the heal: stagePhase (enemyPhase's, and nextPhase's first) after
 -- the plan's reds HP is written, and nextPhase's second after the army's reply, before it plays.
 do
-    local stage = sightSrc:match("local function stagePhase%(call, scratch, plan%).-\n    end\n")
+    local stage = sightSrc:match("local function stagePhase%(call, scratch, plan, live%).-\n    end\n")
     local hpThenHeal = "M%.stageRedHp%(api, byId, joined, plan%.reds%)"
-        .. ".-healFaction%(call, byId, \"red\"%)"
+        .. ".-if not live then healFaction%(call, byId, \"red\"%) end"
     check(stage ~= nil and stage:find(hpThenHeal) ~= nil, true,
           "healFaction: the staged phase heals the reds after the plan's HP is written")
     -- a joined recruit's wear is staged under her blue id too (#766 review): the call is given
@@ -5074,6 +5132,39 @@ do
     -- the judged phase is staged through it
     check(sightSrc:find("M%.areaWake%(api, call, scratch, byId, plan%.waits or {}, seen%.area%)") ~= nil, true,
           "stagePhase: the plan's waits run the Misc events' AI changes before the phase")
+end
+
+-- M.ramDiff (the playout's live stage, ADR 0512): the runs of changed bytes that turn RAM `a`
+-- into `b`, by address; a block the same in both is skipped whole.
+do
+    local spans = { { at = 0x1000, size = 256 }, { at = 0x5000, size = 64 } }
+    local function ram(edits)
+        local out = { spans = spans }
+        for _, r in ipairs(spans) do
+            local bytes = {}
+            for i = 1, r.size do bytes[i] = "\0" end
+            for addr, v in pairs(edits) do
+                if addr >= r.at and addr < r.at + r.size then bytes[addr - r.at + 1] = string.char(v) end
+            end
+            out[r.at] = table.concat(bytes)
+        end
+        return out
+    end
+    local a = ram({})
+    local b = ram({ [0x1005] = 1, [0x1006] = 2, [0x1008] = 3, [0x103F] = 4, [0x1040] = 5, [0x5000] = 9 })
+    local got = {}
+    for _, r in ipairs(Sight.ramDiff(a, b)) do
+        local v = {}
+        for i = 1, #r.bytes do v[i] = r.bytes:byte(i) end
+        got[#got + 1] = string.format("%X:%s", r.addr, table.concat(v, "."))
+    end
+    check(table.concat(got, " "), "1005:1.2 1008:3 103F:4.5 5000:9",
+          "ramDiff: runs by address, across a block's end, in every span")
+    check(#Sight.ramDiff(a, a), 0, "ramDiff: the same RAM, no writes")
+    local spansOf = Sight.ramSpans({ EWRAM_END = Sight.EWRAM_SIZE + 2, IWRAM_END = Sight.IWRAM_SIZE + 3 })
+    check(spansOf[1].at .. "," .. spansOf[1].size .. "," .. spansOf[2].at .. "," .. spansOf[2].size,
+          "2," .. Sight.EWRAM_SIZE .. ",3," .. (Sight.IWRAM_SIZE - Sight.STACKS),
+          "ramSpans: the GBA's sizes up to the linker's ends, IWRAM's stacks left out")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

@@ -68,6 +68,13 @@ class Records(unittest.TestCase):
         self.assertEqual([r['attempt'] for r in got], [2, 3])
         self.assertEqual(mc.parse_lines(text, mc.CAMPAIGN), [{'outcome': 'played'}])
 
+    def test_a_skirmish_line_is_no_botrun_record(self):
+        # a skirmish (army growth) is never a chapter attempt: its line is read on its own
+        text = '\n'.join(['[f9] SKIRMISH {"node": 9, "outcome": "won"}',
+                          '[f10] BOTRUN {"attempt": 1, "outcome": "won"}'])
+        self.assertEqual(mc.parse_lines(text, mc.SKIRMISH), [{'node': 9, 'outcome': 'won'}])
+        self.assertEqual([r['attempt'] for r in mc.parse_lines(text, mc.BOTRUN)], [1])
+
     def test_a_v2_record_reads_as_its_v1(self):
         # the plan's contract: parsers ignore fields they do not know, so v1 records still parse;
         # a v2 line says what v1 says and more (T018: its graded causes)
@@ -459,6 +466,16 @@ class Workers(unittest.TestCase):
         self.assertTrue(mc.end_line(dict(rec, bot_commit='abc123def456')).endswith('[bot abc123def456]'))
         self.assertTrue(mc.end_line(rec).endswith('[bot unrecorded]'))
 
+    def test_the_shops_record_reaches_the_attempts_botrun_record(self):
+        # the chapter line's prep[].shop (gold before/after, reserve, each purchase with its
+        # price and why) goes on that attempt's BOTRUN record, so a lap reads the shopping
+        shop = {'gold_before': 9000, 'gold_after': 4000, 'reserve': 2000, 'sold': [],
+                'bought': [{'item': 17, 'price': 1500, 'for_charId': 1, 'why': 'upgrade'}]}
+        line = {'chapter': 9, 'attempts': 1, 'prep': [{'attempt': 1, 'buys': [], 'shop': shop}]}
+        recs = mc.records_of({}, 'BOTRUN {"outcome": "won", "chapter": 9, "attempt": 1}\n'
+                             'CAMPAIGN ' + json.dumps(line), '/tmp/w', '/nonexistent.log')
+        self.assertEqual(recs[0]['shop'], shop)
+
     def test_a_campaign_run_sh_cut_short_ends_crashed_in_its_words(self):
         # #665: run.sh's wall net cut 19 of 20 laps mid-chapter; campaign.lua never wrote its
         # end, so resume printed and counted nothing and the lap looked finished
@@ -508,13 +525,15 @@ class Workers(unittest.TestCase):
                 'CAMPAIGN {"chapter": 15, "attempts": 2, "prep": ['
                 '{"attempt": 1, "supply": [{"act": "take", "unit": 11, "item": 46}], "buys": []},'
                 '{"attempt": 2, "supply": [], "buys": [{"unit": 1, "item": 1}],'
-                ' "short": {"chests": 1}}]}\n'
+                ' "short": {"chests": 1}, "promotions": [{"charId": 26, "chosen": 52}]}]}\n'
                 'CAMPAIGN {"outcome": "played"}')
         recs = mc.records_of({}, text, '/tmp/w', '/x.log')
         self.assertEqual([r.get('supply') for r in recs[:2]],
                          [[{'act': 'take', 'unit': 11, 'item': 46}], []])
         self.assertEqual([r.get('buys') for r in recs[:2]], [[], [{'unit': 1, 'item': 1}]])
         self.assertEqual([r.get('short') for r in recs[:2]], [{}, {'chests': 1}])
+        # each seal's promotion (Bot.pickBranch's record) rides on its attempt's record
+        self.assertEqual([r.get('promotions') for r in recs[:2]], [[], [{'charId': 26, 'chosen': 52}]])
         self.assertNotIn('supply', recs[2])
         self.assertNotIn('prep', recs[2])
 
@@ -1652,6 +1671,10 @@ class Suite(unittest.TestCase):
         one = mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem2', chapter=6, last=7,
                               instrument='b0t+v2')
         self.assertEqual((one[0]['campaign']['from'], one[0]['campaign']['last']), (6, [7]))
+        stop = mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem6', chapter=6, start_only=7,
+                               instrument='b0t+v2')
+        self.assertEqual(stop[0]['campaign']['start_only'], 7, 'stops at that start, unplayed')
+        self.assertNotIn('start_only', one[0]['campaign'], 'no stop unless asked')
         with self.assertRaisesRegex(ValueError, 'already exists'):
             mc.resume_tasks(store, env, ['cs-s4001'], pins, 'mem1')
         with self.assertRaisesRegex(ValueError, 'no saved start at chapter index 3'):
