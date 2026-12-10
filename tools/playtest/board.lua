@@ -285,6 +285,14 @@ end
 
 -- include/bmunit.h: CA_PROMOTED, a class (or character) attribute
 Board.CA_PROMOTED = 1 << 8
+-- CA_CRITBONUS: the class adds to its crit rate (ComputeBattleUnitCritRate)
+Board.CA_CRITBONUS = 1 << 6
+-- CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit), read off the character's
+-- and the class's attributes ORed (UNIT_CATTRIBUTES)
+Board.CA_CANTO = 1 << 1
+-- CA_SUMMON: the class command Summon (bmmenu.c SummonCommandUsability), which also asks
+-- gSummonConfig (classchg-data.c) for the unit's character
+Board.CA_SUMMON = 1 << 27
 Board.EXP_NONE = 0xFF   -- struct Unit +09 exp at a level cap: the unit gains no more (UNIT_EXP_DISABLED)
 
 -- struct CharacterData +1C growthHP, +1D Pow, +1E Skl, +1F Spd, +20 Def (bmunit.h); struct Unit
@@ -787,7 +795,7 @@ function Board.bind(mem, SYM)
         US_UNDER_A_ROOF = Board.US_UNDER_A_ROOF, US_NOT_DEPLOYED = Board.US_NOT_DEPLOYED,
         US_HAS_MOVED = Board.US_HAS_MOVED, US_DROP_ITEM = Board.US_DROP_ITEM, US_BIT9 = Board.US_BIT9,
         US_BIT8 = Board.US_BIT8, TERRAIN_ROOF = Board.TERRAIN_ROOF, unroofed = Board.unroofed,
-        US_UNSELECTABLE = Board.US_UNSELECTABLE,
+        US_UNSELECTABLE = Board.US_UNSELECTABLE, CA_CANTO = Board.CA_CANTO, CA_SUMMON = Board.CA_SUMMON,
         US_RESCUING = Board.US_RESCUING, US_RESCUED = Board.US_RESCUED, UNIT_RESCUE = Board.UNIT_RESCUE,
         ITEMDATA_STRIDE = Board.ITEMDATA_STRIDE, UNIT_ITEMS = Board.UNIT_ITEMS,
         ITEM_COUNT = Board.ITEM_COUNT, CONVOY_ITEM_COUNT = Board.CONVOY_ITEM_COUNT, copy = Board.copy,

@@ -68,9 +68,8 @@ covered 96 attempts.
 - **Reach.** 8 of 10 greens start within 2 to 7 tiles of the army. Most dying greens were within
   5 tiles of a player unit when their last turn began. So reach alone does not explain the
   deaths.
-- **Graded?** The laps' bot (`feat/764-playout-judge`, `feat/764-army`) does not count the gate
-  toward clean. `origin/main` does since 3f32c5fb (PR #821, ADR 0510): `gates_missing` spoils
-  `clean`. The planner's pricing of the gate (ADR 0508) stays parked. ADR 0482's "Ch19's greens
+- **Graded?** The laps ran without it; main grades it since 3f32c5fb (ADR 0510), and the
+  army-growth bot landed with it (#824): `gates_missing` spoils `clean`. The planner's pricing of the gate (ADR 0508) stays parked. ADR 0482's "Ch19's greens
   gate nothing" is wrong for this count gate.
 - **Guides.** No guide note in `docs/research/` mentions the Light Brand or keeping greens alive
   here. Guides hold chokepoints by Mansel for 13 turns (0017, 0020).

@@ -15,8 +15,9 @@ This is on unless `PT_PLAYOUT=0` or `off` is set, which leaves the rank alone to
 bot did. `PT_PLAYOUT=all` also plays every judged plan, but the pick is still made among the
 finalists. `Planner.playoutMode` owns the reading of the switch.
 
-**Measured** (the #764 laps; judge-on s4002's Ch20 to Ch21x is the replay `r9v`, since its first resume `r9z` ran without the judge; vanilla, campaigns s4002, s4003, s4005 and s4007, played from Ch8 to
-the end of the game with bot c0417618; 96 chapter runs played under both settings):
+**Measured** (the #764 laps; judge-on s4002's Ch20 to Ch21x is the replay `r9v`, since its first
+resume `r9z` ran without the judge; vanilla, campaigns s4002, s4003, s4005 and s4007, played from
+Ch8 to the end of the game with bot c0417618; 96 chapter runs played under both settings):
 
 | | judge off | judge on |
 |---|---|---|

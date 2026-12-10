@@ -379,15 +379,9 @@ M.ITEM_GOLD = 0x77   -- include/constants/items.h: a chest of gold puts nothing 
 -- gSelectInfo_Barrier (vanilla E_16, campaign 4006, turn 5: a crash). Fortify heals in
 -- an area with no target selection (SetStaffUseAction): not one of them.
 M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
--- include/bmunit.h CA_CANTO: a second move after an act (playerphase.c TryMakeCantoUnit),
--- read off the character's and the class's attributes ORed (UNIT_CATTRIBUTES)
-M.CA_CANTO = 1 << 1
 -- include/bmunit.h CA_DANCE / CA_PLAY (CA_REFRESHER): the class commands that refresh an adjacent
 -- ally who has acted (bmmenu.c DanceCommandUsability, PlayCommandUsability)
 M.CA_DANCE, M.CA_REFRESHER = 1 << 4, (1 << 4) | (1 << 5)
--- include/bmunit.h CA_SUMMON: the class command Summon (bmmenu.c SummonCommandUsability), which
--- also asks gSummonConfig (classchg-data.c) for the unit's character
-M.CA_SUMMON = 1 << 27
 -- Whether the army's reply may strike a red `d` tiles from the striker's tile: one standing in
 -- fog (`fogged`, its US_BIT9) only from within the striker's fog view range `view`
 -- (GetUnitFogViewRange): bmtarget.c lists no unit on a fogged tile, and the striker's own
@@ -6087,7 +6081,7 @@ function M.new(outer)
         if seen.canto[k] then return seen.canto[k] end
         local out = {}
         -- a unit with no character or class is no unit to move (and movOf reads the class)
-        if (attrsOf(u.addr) & M.CA_CANTO) ~= 0
+        if (attrsOf(u.addr) & Board.CA_CANTO) ~= 0
                 and (mem.u32(u.addr + UNIT_STATE) & Board.US_HAS_MOVED) == 0 then
             local mov = movOf(u)
             out = sandbox(function(call)
@@ -6132,7 +6126,7 @@ function M.new(outer)
     -- gSummonConfig names (SummonCommandUsability asks both), read from the game's own tables
     -- and never from a name
     function s.summoner(u)
-        return (attrsOf(u.addr) & M.CA_SUMMON) ~= 0 and M.summonOf(mem, S, u.charId) ~= nil
+        return (attrsOf(u.addr) & Board.CA_SUMMON) ~= 0 and M.summonOf(mem, S, u.charId) ~= nil
     end
 
     -- the characters that are summons (M.summonChars), once: { [charId] = true }

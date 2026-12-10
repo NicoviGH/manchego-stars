@@ -5774,7 +5774,7 @@ end
 
 -- staffprobe (#674): the judged enemy phase plays an enemy's status staff. On the retail
 -- Prologue the enemy nearest Eirika (charId 1) is handed a Berserk staff (constants/items.h
--- 0x53) and the staff rank to use it (struct Unit +0x28 ranks[], ITYPE_STAFF 4), and Eirika is
+-- 0x53) and the staff rank to use it (struct Unit +0x28 ranks[], Board.STAFF_RANK), and Eirika is
 -- stood beside it. The game's own AI then decides the staff (cp_staff.c AiStaffSleepBerserk).
 -- With its Power at Eirika's Resistance + 4, its hit is an even-ish chance
 -- (GetOffensiveStaffAccuracy): sight.enemyPhase must split on it, one way at the hit's chance,
@@ -5805,7 +5805,7 @@ scenarios.staffprobe = function()
     local ITEMS = BOARD.UNIT_ITEMS
     local slot = 0
     while slot < 4 and sapi.mem.u16(caster.addr + ITEMS + slot * 2) ~= 0 do slot = slot + 1 end
-    -- struct Unit +14 pow, +15 skl, +18 res, +28 ranks[] (ITYPE_STAFF 4); constants/items.h
+    -- struct Unit +14 pow, +15 skl, +18 res, +28 ranks[] (Board.STAFF_RANK); constants/items.h
     local POW, SKL, RES, STAFF_RANK = 0x14, 0x15, 0x18, 0x28 + 4
     local BERSERK = 0x53   -- ITEM_STAFF_BERSERK
     sapi.write8(caster.addr + STAFF_RANK, 251)

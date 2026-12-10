@@ -70,9 +70,9 @@ Taking the better setting per campaign and chapter, Ch19 is still never clean, a
   deaths, missing only (4,11) and (3,12).
 - **The Light Brand:** the ending gives it only while 6 of the 10 green allies live
   (`CHECK_OTHERS`). That was reached in 0 of 96. The fifth green death, after which 6 cannot be
-  reached, came on turn 2 in 79 attempts. **The harness does not grade this gate**
-  (`sight.aliveChecks` cannot read the count; ADR 0482's "Ch19's greens gate nothing" is wrong
-  for it). The lap page adds the gate itself.
+  reached, came on turn 2 in 79 attempts. **The laps' bot did not grade this gate**
+  (ADR 0482's "Ch19's greens gate nothing" is wrong for it); main grades it since 3f32c5fb
+  (ADR 0510).
 - **Guides** (0017, 0020): two thieves, armour on the west and south-west chokepoints, hold by
   Mansel for 13 turns, Torches. The bot advances instead of holding.
 

@@ -168,21 +168,16 @@ function M.team(t)
     local function answers(u, id)
         return (t.answers[u.charId] or {})[id] == true
     end
-    local function settle(u)
-        for _, d in ipairs(t.demands) do
-            if answers(u, d.id) and left[d.id] > 0 then left[d.id] = left[d.id] - 1 end
-        end
-    end
     -- A forced unit is fielded for the map's rule, not for a Talk: when another unit can talk the
     -- recruit over, the forced one does not count as the talker and that unit still takes its
     -- seat in the covering below (Ch9: the lord covered the Talk and the dedicated talker was
     -- benched on strength; the recruit joined in 13 of 35 attempts with him fielded, 1 of 24
     -- without). With no other talker the forced unit covers it, as before.
-    local function settleForced(u)
+    local function settle(u, forced)
         for _, d in ipairs(t.demands) do
             if answers(u, d.id) and left[d.id] > 0 then
                 local other = false
-                if d.kind == "talk" then
+                if forced and d.kind == "talk" then
                     for _, c in ipairs(roster) do
                         if c ~= u and not c.forced and answers(c, d.id) then other = true end
                     end
@@ -209,7 +204,7 @@ function M.team(t)
     for _, u in ipairs(roster) do
         if u.forced and not taken[u.charId] then
             take(u, { why = "forced" })
-            settleForced(u)
+            settle(u, true)
         end
     end
     for _, charId in ipairs(t.style.deploy or {}) do
@@ -526,6 +521,7 @@ end
 -- own cost (`spent`, at the price the purse paid: the Vulneraries and weapons it had to
 -- replace), bought once more. Gold above it is the hoard. Read off the spend, not a count of
 -- units: a fielded unit that still holds its Vulnerary adds nothing.
+-- The reserve's single owner (what the essentials cost): a later reserve adds to it here.
 function M.reserve(spent)
     return spent
 end
@@ -1113,9 +1109,7 @@ end
 -- either (a healer's rank buys range and the Warp staves); 12 for a crit bonus (CA_CRITBONUS),
 -- 16 for Canto, 24 for Summon (CA_SUMMON). The highest value wins; a tie keeps the first row the
 -- game lists. reason = the winner's biggest margin over the next row, for the record.
-M.CA_CRITBONUS, M.CA_CANTO, M.CA_SUMMON = 1 << 6, 1 << 1, 1 << 27
 local RANK_AT = { 1, 31, 71, 121, 181, 251 }   -- the exp each rank, E to S, starts at (bmitem.h)
-local ITYPE_STAFF = 4
 local function rankLevel(exp)
     local lv = 0
     for i, at in ipairs(RANK_AT) do if (exp or 0) >= at then lv = i end end
@@ -1129,14 +1123,14 @@ local function branchValue(unit, o)
     parts.caps = caps
     parts.gains = 8 * (o.gains or 0)
     local attrs = o.attrs or 0
-    parts.skill = (attrs & M.CA_CRITBONUS ~= 0 and 12 or 0) + (attrs & M.CA_CANTO ~= 0 and 16 or 0)
-        + (attrs & M.CA_SUMMON ~= 0 and 24 or 0)
+    parts.skill = (attrs & Board.CA_CRITBONUS ~= 0 and 12 or 0) + (attrs & Board.CA_CANTO ~= 0 and 16 or 0)
+        + (attrs & Board.CA_SUMMON ~= 0 and 24 or 0)
     local w = 0
-    for t = 1, 8 do
+    for t = 1, Board.RANK_TYPES do
         local lv = rankLevel(o.ranks and o.ranks[t])
         if lv > 0 then
             local held = rankLevel(unit.ranks and unit.ranks[t]) > 0
-            w = w + lv * (held and 12 or 2) * ((t - 1) == ITYPE_STAFF and 3 or 1)
+            w = w + lv * (held and 12 or 2) * ((t - 1) == Board.STAFF_RANK and 3 or 1)
         end
     end
     parts.weapons = w

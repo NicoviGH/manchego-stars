@@ -176,8 +176,8 @@
 --   first listed) gets, of those units, the one answering the most open demands (ties: a
 --   carried unit, then the earlier joiner = slot order). A demand nobody fitting answers is
 --   passed over. Then the unit that refreshes an ally (a roster entry's `refresher`, the
---   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then fill: the highest strength on the biggest demand (largest need, first
---   listed), same ties. Everything after the forced units obeys `maxima`: a full group benches
+--   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then fill: the
+--   highest strength on the biggest demand (largest need, first listed), same ties. Everything after the forced units obeys `maxima`: a full group benches
 --   the later joiner, even if a slot stays empty.
 --   reason = { why = "forced"|"claim"|"covers"|"dance"|"fill", demands = {ids} (covers),
 --   carried = bool }. No transfer rule is decided yet, so `give` is always empty.
