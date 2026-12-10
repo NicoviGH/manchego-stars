@@ -483,7 +483,7 @@ end
 
 -- Every village and chest the run saw open, and what became of it (#510 step 9): the record of
 -- how the planner's goals (goals.lua) played out.
---   open(list, turn, usable)  one read of sight.explorable(); a tile gone from it that we did
+--   open(list, turn, usable, unseen)  one read of sight.explorable(); a tile gone from it that we did
 --                      not visit was closed by someone else (a pillage, an event). usable(t):
 --                      whether a unit could use it now (the game's own check)
 --   offered(list)      a plan's `explore`: each offer's standing chance to die
@@ -498,13 +498,16 @@ end
 --   leftOpen()         bot faults: each tile never explored that a unit could still use at the
 --                      last read, { kind = "left_open", x, y, tile, offers }. ch03's chest behind
 --                      a door went unopened in every attempt, silently, as "unreached"
---   closedBy(x, y, charId, loot)  an act of another side's unit named the tile (a pick:
---                      a pillage, or a thief's chest), and the item it gained doing so
+--   closedBy(x, y, charId, loot, phase, classId, unitId, seen)  an act of another side's unit named
+--                      the tile (a pick: a pillage, or a thief's chest), and the item it gained
+--                      doing so; `seen` false when the closer stood in fog (a player saw nothing)
 --   dropped(d)         the game gave a player unit a fallen unit's item (api.drops: its own
 --                      BATTLE_HandleItemDrop), d = { from, to, item }
 --   fell(charId)       a unit of another side fell to a player unit
 --   joined(party)      the game's party at the end, by charId: a chest whose thief is in it
 --                      came to us with the thief (vanilla Ch3's Colm; Nicolas, 2026-10-30)
+--   lost(), looted()   the decisions' reads: only what a player saw (tile in sight, thief seen);
+--                      summary(), missing() and the rest are the game's truth, the referee's
 --   looted()           each chest another side emptied and kept the item of, not won back:
 --                      { x, y, charId, item } (Goals.looters' read, #767)
 --   dropMissed()       the drop watch's faults: each chest a thief emptied whose thief then
@@ -553,7 +556,7 @@ function M.exploreLog()
     local log, tiles, order = {}, {}, {}
     local drops, felled = {}, {}
     local key = Board.tileKey
-    function log.open(list, turn, usable)
+    function log.open(list, turn, usable, unseen)
         local now = {}
         for _, t in ipairs(list) do
             local k = key(t.x, t.y)
@@ -567,6 +570,12 @@ function M.exploreLog()
         for _, k in ipairs(order) do
             local e = tiles[k]
             if not now[k] and not e.by and not e.closed then e.closed = turn end
+            -- ADR 0389 / 0386: what a player knows. A tile gone is known once it stands in sight (`unseen`: the
+            -- "x,y" tiles the fog hides now, nil without fog). The ledger below keeps the game's
+            -- truth for the grade; only lost() and looted(), the decisions' reads, ask this
+            if (e.closed or e.closedBy) and not e.by and not (unseen and unseen[k]) then
+                e.known = true
+            end
         end
     end
     function log.offered(list)
@@ -593,12 +602,13 @@ function M.exploreLog()
         end
         return out
     end
-    -- the "x,y" tiles closed before we took them (a pillage, an event), each to its kind: a
-    -- reward that needs one is lost (goals.lua)
+    -- the "x,y" tiles closed before we took them (a pillage, an event) and that a player has seen
+    -- gone (e.known; ADR 0389, 0386: the decision once read the game's truth here), each to its kind: a reward that needs one is lost (goals.lua). A decision's
+    -- read: summary() and missing() keep the game's truth, the referee's
     function log.lost()
         local out = {}
         for k, e in pairs(tiles) do
-            if not e.by and (e.closed or e.closedBy) then out[k] = e.kind end
+            if not e.by and e.known and (e.closed or e.closedBy) then out[k] = e.kind end
         end
         return out
     end
@@ -613,11 +623,14 @@ function M.exploreLog()
         end
         return out
     end
-    -- `phase`: the enemy phase (its turn) the closer took it in; `classId`: the closer's class
-    function log.closedBy(x, y, charId, loot, phase, classId)
+    -- `phase`: the enemy phase (its turn) the closer took it in; `classId`: the closer's class;
+    -- `unitId`: its slot; `seen`: it stood in sight when it did (not false), else a player never
+    -- saw who took it, nor what
+    function log.closedBy(x, y, charId, loot, phase, classId, unitId, seen)
         local e = tiles[key(x, y)]
         if e and not e.by then
             e.closedBy, e.loot, e.closedPhase, e.closerClass = charId, loot, phase, classId
+            e.closerId, e.closerSeen = unitId, seen ~= false
         end
     end
     function log.dropped(d) drops[#drops + 1] = d end
@@ -653,8 +666,12 @@ function M.exploreLog()
         local out = {}
         for _, k in ipairs(order) do
             local e = tiles[k]
-            if e.kind == "chest" and not e.by and e.closedBy and e.loot and not wonBack(e) then
-                out[#out + 1] = { x = e.x, y = e.y, charId = e.closedBy, item = e.loot }
+            -- a decision's read: a player knows the thief and its loot only when the tile is in
+            -- sight and the thief was seen taking it (e.known, e.closerSeen)
+            if e.kind == "chest" and not e.by and e.known and e.closerSeen and e.closedBy
+                    and e.loot and not wonBack(e) then
+                out[#out + 1] = { x = e.x, y = e.y, charId = e.closedBy, item = e.loot,
+                                  unitId = e.closerId }
             end
         end
         return out
@@ -2003,13 +2020,18 @@ function M.run(api)
             end
             if sight.explorable then
                 -- whether any unit could use each tile now: every unit can act at phase start
+                local unseen
+                if sight.fogChapter and sight.fogChapter() and sight.unseen then
+                    unseen = {}
+                    for _, t in ipairs(sight.unseen()) do unseen[Board.tileKey(t.x, t.y)] = true end
+                end
                 explore.open(sight.explorable(), turn, function(t)
                     for _, u in ipairs(board.units) do
                         if u.faction == "blue" and u.onField
                             and sight.canExplore(u, t.x, t.y, t.kind) then return true end
                     end
                     return false
-                end)
+                end, unseen)
             end
             trace({ t = "phase", phase = "player", units = M.snapshot(board) })
             playerPhases = playerPhases + 1
@@ -2484,7 +2506,7 @@ function M.run(api)
                         end
                     end
                     explore.closedBy(a.tile.x, a.tile.y, a.charId, loot, turn,
-                                     b and b.classId)
+                                     b and b.classId, a.id, n ~= nil and not n.fogged)
                 end
                 -- our unit's counter: what it learnt against the plan's read of that strike
                 -- (the committed plan's phase, its strike by this enemy on that unit), read at

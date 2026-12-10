@@ -447,14 +447,16 @@ end
 
 -- A character's walk (M.routes' steps) by its charId and class, from the latest attempt that
 -- showed it walk, or nil: a unit's slot id is not the same over attempts, its character is
--- (#766's stage job: where a recruit walks after he appears). Second answer: the first board
--- turn it arrived on that attempt, the one its steps count from; nil for a unit there at the
--- start (its steps count from turn 0).
-function M.routeOf(memory, charId, classId)
+-- (#766's stage job: where a recruit walks after he appears). `key` (a Board.memoryKey) narrows it
+-- to that one unit when given: two thieves of one character and class walk different routes (ADR
+-- 0483). Second answer: the first board turn it arrived on that attempt, the one its steps count
+-- from; nil for a unit there at the start (its steps count from turn 0).
+function M.routeOf(memory, charId, classId, key)
     local out, arrival
     for _, tl in ipairs(attempts(memory)) do
         for _, u in ipairs(tl.units or {}) do
-            local r = u.charId == charId and u.classId == classId and M.routes(memory)[u.key]
+            local r = u.charId == charId and u.classId == classId and (key == nil or u.key == key)
+                and M.routes(memory)[u.key]
             if r and #r.steps > 0 then out, arrival = r.steps, u.arrival end
         end
     end

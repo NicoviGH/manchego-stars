@@ -3672,10 +3672,11 @@ end
 -- there, no stake, talkers or opener, so the stage job (sendStagers) sends the nearest free
 -- striker after it (never a lord), and its kill is the planner's (the loot goal it takes).
 -- Due while it holds the item: once it falls, escapes or gives the item on, it is no release.
--- Read on the board now: it moves, so the release is where it stands this decision.
+-- Read on the board now: it moves, so the release is where the player may place it this
+-- decision (Goals.looters' `at`: its tile in sight, else the last place it was seen).
 function M.lootersOf(ctx, out)
     for _, l in ipairs(Goals.looters(ctx.board, ctx)) do
-        out[#out + 1] = M.redRelease(ctx, l.unit, "loot:" .. l.unit.id)
+        out[#out + 1] = M.redRelease(ctx, l.at, "loot:" .. l.unit.id)
     end
 end
 

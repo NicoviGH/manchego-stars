@@ -3236,8 +3236,9 @@ do
         opt = opt or {}
         local L = blue(0x01, 0, 0, 0, { charId = 0x01, weapons = { { slot = 0, min = 1, max = 1 } } })
         local K = blue(0x02, 1, 6, 3, { charId = 0x0E, weapons = { { slot = 0, min = 1, max = 1 } } })
-        local T = red(0x83, 4, 4, { charId = 0x64, state = opt.flag == false and 0 or Board.US_DROP_ITEM,
-                                    items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } })
+        local T = red(0x83, 4, 4, { charId = 0x64, state = 0,
+                                    items = opt.flag == false and { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 20 } }
+                                        or { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } })
         local E = red(0x81, 9, 9, { isBoss = true, minRange = false })
         local o = {
             objective = { kind = "boss", gameOver = { 0x01 } },
@@ -3261,9 +3262,27 @@ do
     check(r and r.need .. " " .. r.x .. "," .. r.y, "1 4,4", "looter: a thief holding a chest's item is a release")
     local g = ctx.exploreGoal[0x02]
     check(g and tostring(g.stage) .. " " .. g.x .. "," .. g.y, "true 4,4", "looter: the free striker is sent to it")
-    check(release(case({ flag = false })), nil, "looter: one the game will not make drop it is none")
+    check(release(case({ flag = false })), nil, "looter: one seen without the item last is none")
     ctx = case({ lordOnly = true })
     check(release(ctx) ~= nil and ctx.exploreGoal[0x01] == nil, true, "looter: the lord is never sent")
+end
+
+-- test_lootersOf_places_a_looter_where_it_was_seen: a looter in fog is a release at the tile a
+-- player saw it last (Goals.looters' `at`, sight.ghostOf), not the tile it stands on.
+do
+    local T = red(0x83, 30, 30, { charId = 0x64, fogged = true, items = { { id = 0x6C, uses = 1 } } })
+    local ctx = { board = { units = { T } }, turn = 4, actors = {}, looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C } },
+                  sight = { ghostOf = function() return { x = 7, y = 8 } end } }
+    local out = {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "7,8", "lootersOf: a fogged looter's release is its last-seen tile")
+    ctx.looterRead, ctx.sight = nil, {}
+    out = {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "3,12", "lootersOf: never seen, the chest it emptied")
+    T.fogged, ctx.looterRead, out = false, nil, {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "30,30", "lootersOf: in sight, its tile")
 end
 
 -- test_a_red_holding_a_tiles_way_gets_a_striker (#767): C opens the chest at (3,0), and the
@@ -7576,8 +7595,8 @@ end
 -- that downs it, and the record counts the chest won back (botrun's won_back). D can kill X (20 HP,
 -- holding the (0,9) chest's item 0x6C last) from (0,0) or the bigger Y (40 HP) from (0,4). With
 -- the chest named looted by X's character, D kills X; with none named, the bigger kill. A thief
--- that no longer holds the item (it is not its last), or one the game will not make drop it (no
--- US_DROP_ITEM), is no loot goal.
+-- that no longer holds the item (it is not its last), or a unit other than the one seen to take
+-- it (unitId), is no loot goal.
 do
     local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
     local function target(looted, xo)
@@ -7609,7 +7628,10 @@ do
     check(near ~= nil, true, "loot: the progress read measures the way to the looter")
     check(target(nil), 0x82, "loot: with no chest looted, D takes the bigger kill")
     check(target(looted), 0x81, "loot: D kills the looter that holds the chest's item")
-    check(target(looted, { state = 0 }), 0x82, "loot: not a looter the game will not make drop it")
+    check(target(looted, { items = { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 30 } } }), 0x82,
+          "loot: not one seen without the item last")
+    check(target({ { x = 0, y = 9, charId = 0x40, item = 0x6C, unitId = 0x99 } }), 0x82,
+          "loot: not another unit of the looter's character")
     check(target(looted, { items = { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 30 } } }), 0x82,
           "loot: nor one whose last item is another")
 end

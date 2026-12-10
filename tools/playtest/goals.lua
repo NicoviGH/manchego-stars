@@ -104,7 +104,7 @@ local M = {}
 -- timeline.lua, beside this file: what a retry remembers losing, and when (#765)
 local Timeline = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/timeline.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "timeline.lua"))
--- board.lua, beside it: the game's unit-state bits (a looter's US_DROP_ITEM, M.looters)
+-- board.lua, beside it: tileKey and the board's shapes
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
 
@@ -177,17 +177,37 @@ function M.isRecruit(ctx, id)
         or (ctx.recruitTalkers or {})[id] and true or false
 end
 
+-- Where the player may place red unit `u` that emptied chest `l` (M.looters' `at`).
+function M.seenAt(u, l, ctx)
+    if not u.fogged then return { x = u.x, y = u.y } end
+    local sight = ctx.sight or {}
+    if sight.knows and sight.knows(u) then
+        local t = { charId = u.charId, classId = u.classId, key = sight.keyOf and sight.keyOf(u) }
+        local route, from = M.routeOf(t, ctx.style and ctx.style.memory, ctx)
+        local st = route and M.stepAt(route, ctx.turn - from)
+        if st then return { x = st.x, y = st.y } end
+    end
+    local g = sight.ghostOf and sight.ghostOf(u)
+    if g then return { x = g.x, y = g.y } end
+    return { x = l.x, y = l.y }
+end
+
 -- The looters still holding what they took from a chest (#767, R6's Ch16 witnesses): for each
 -- chest an enemy emptied (ctx.looted, botrun's exploreLog.looted: { x, y, charId, item }, none
--- won back yet), the red on `board` that holds it as the game will give it back: alive, of that
--- character, marked US_DROP_ITEM, and that item its last (popup.c's chest loot sets the flag and
--- UnitAddItem puts the item last; bmmind.c gives the last item to the blue unit that downs it).
--- -> { { unit, chest = { x, y }, item } }, in ctx.looted's order. A thief that has given the
+-- won back yet), the red on `board` that holds it as the game will give it back: alive, the one
+-- seen to take it (ctx.looted's unitId), and that item its last (UnitAddItem puts it last;
+-- bmmind.c gives the last item to the blue unit that downs it) when its bag is in sight.
+-- -> { { unit, chest = { x, y }, item, at = { x, y }, key } }, in ctx.looted's order. A thief that has given the
 -- item on (traded, used up) or escaped holds nothing and is none. One goal a unit: its fall gives
 -- one item, so a second chest it emptied of the same item waits for the first's drop. Never a
 -- recruit, owed or Talkable (ctx.recruits, ctx.looseRecruits, ctx.recruitTalkers: vanilla
 -- Ch3's Colm, whose join is the chest's way back), nor a boss (Bot.blockersOf's reasons). Read
 -- once per board (ctx.looterRead): Goals.closings, M.list and Bot.lootersOf all ask it.
+-- `at` is where the player may place it, never its true tile in fog (ADR 0389: only what the
+-- player sees decides; ADR 0455: a fogged enemy plays from its last-seen tile; ADR 0376
+-- decision 3 and ADR 0386: a retry knows only what an earlier attempt showed on screen): its tile while in sight; else where a retry remembers it on this turn (M.routeOf,
+-- the earlier attempt's own walk); else where this attempt last saw it (sight.ghostOf); else the
+-- chest it emptied, the last place anyone saw it. `key` is its memory key, for M.routeOf.
 function M.looters(board, ctx)
     local r = ctx.looterRead
     if r and r.board == board then return r.out end
@@ -196,10 +216,17 @@ function M.looters(board, ctx)
     for _, l in ipairs(ctx.looted or {}) do
         for _, u in ipairs(board and board.units or {}) do
             local last = u.items and u.items[#u.items]
+            -- ADR 0389 (the old read of the drop flag and true bag broke it): the thief the player
+            -- saw take the item (l.unitId, botrun's closedBy; the character
+            -- alone from a record that names none) holds it until seen not to: an enemy in sight
+            -- shows its bag, one in fog is taken to keep it. The game's drop flag is no read
+            -- (a player cannot see it); popup.c sets it on the thief that looted
+            local holds = u.fogged or (last and last.id == l.item)
             if u.faction == "red" and not u.dead and not taken[u.id] and u.charId == l.charId
-                    and last and last.id == l.item and (u.state or 0) & Board.US_DROP_ITEM ~= 0
-                    and not spared(u) then
-                out[#out + 1] = { unit = u, chest = { x = l.x, y = l.y }, item = l.item }
+                    and (l.unitId == nil or l.unitId == u.id) and holds and not spared(u) then
+                out[#out + 1] = { unit = u, chest = { x = l.x, y = l.y }, item = l.item,
+                                  at = M.seenAt(u, l, ctx), key = ctx.sight and ctx.sight.keyOf
+                                      and ctx.sight.keyOf(u) or nil }
                 taken[u.id] = true
                 break
             end
@@ -216,7 +243,11 @@ function M.closings(sight, style, ctx, board)
         local watch = {}
         for id in pairs(ctx.recruitTalkers or {}) do watch[id] = true end
         -- a looter that holds a chest's item (M.looters): when it escapes with it, and its way
-        for _, l in ipairs(M.looters(board, ctx)) do watch[l.unit.id] = true end
+        -- (ADR 0389, 0455: one in fog is not simulated: it would play from its true tile, which no player knows;
+        -- its goal's path is a retry's remembered walk, Goals.list's runOn)
+        for _, l in ipairs(M.looters(board, ctx)) do
+            if not l.unit.fogged then watch[l.unit.id] = true end
+        end
         -- style.waves: no caller sets it since the guide's claims stopped playing (ADR 0464); it
         -- is the slot #569's remembered waves would fill
         out, paths, by = sight.closings(nil, style.waves, watch)
@@ -384,6 +415,30 @@ function M.openTiles(sight, style, ctx, closings, closers, held)
     return out
 end
 
+-- The route an earlier attempt saw unit `t` walk (Timeline.routeOf; by `t.key`, its memory key,
+-- when it has one: vanilla Ch16's two thieves share a character and class) and the board turn
+-- it came on in THIS attempt (ctx.appeared; 0 for one there at the start): nil when there is no
+-- route or the unit has not come yet. The one owner of "what a retry remembers of its walk".
+function M.routeOf(t, memory, ctx)
+    local route, arrival
+    if memory and t.charId then
+        route, arrival = Timeline.routeOf(memory, t.charId, t.classId, t.key)
+    end
+    local from = route and (arrival == nil and 0 or ctx.appeared and ctx.appeared(t.charId, t.classId))
+    if from and ctx.turn then return route, from end
+    return nil
+end
+
+-- Where a route (M.routeOf) has the unit `rel` turns after it came: its latest step at or
+-- before then, or nil when it was first seen later (a turn the fog hid reads the tile before).
+function M.stepAt(route, rel)
+    local at
+    for _, st in ipairs(route) do
+        if st.after <= rel then at = st end
+    end
+    return at
+end
+
 -- A recruit's path (sight.closings' second answer: where he stands after each enemy phase, as
 -- far as the forecast plays) run on with where an earlier attempt saw him walk (Timeline.routeOf,
 -- #766's stage job: Ch14's Rennac leaves 9 turns after he appears, past the forecast's 8
@@ -395,10 +450,8 @@ end
 -- before it (a phase the fog hid). A unit that came in the earlier attempt but not yet in this
 -- one, or that no attempt saw walk, keeps the forecast.
 local function runOn(path, closes, t, memory, ctx)
-    local route, arrival = nil, nil
-    if memory and t.charId then route, arrival = Timeline.routeOf(memory, t.charId, t.classId) end
-    local from = route and (arrival == nil and 0 or ctx.appeared and ctx.appeared(t.charId, t.classId))
-    if not (from and ctx.turn) then return path end
+    local route, from = M.routeOf(t, memory, ctx)
+    if not route then return path end
     path = path or {}
     local last = closes and closes - 1 or route[#route].after - (ctx.turn - from)
     if last <= #path then return path end
@@ -406,9 +459,8 @@ local function runOn(path, closes, t, memory, ctx)
     for k, v in ipairs(path) do out[k] = v end
     for k = #path + 1, last do
         local at = out[k - 1] or { x = t.x, y = t.y }
-        for _, st in ipairs(route) do
-            if st.after <= ctx.turn + k - from then at = { x = st.x, y = st.y } end
-        end
+        local st = M.stepAt(route, ctx.turn + k - from)
+        if st then at = { x = st.x, y = st.y } end
         out[k] = at
     end
     return out
@@ -487,10 +539,16 @@ function M.list(board, sight, style, ctx)
     local held = {}
     for _, l in ipairs(M.looters(board, ctx)) do
         local u = l.unit
+        -- met where it stands in sight, else where it was last seen; a retry's remembered walk
+        -- runs the path on past the forecast (runOn: where the thief will be)
+        local closes = r.closings["unit:" .. u.id]
         held[#held + 1] = { id = M.LOOT .. ":" .. key(l.chest.x, l.chest.y), kind = M.LOOT,
-                            unitId = u.id, charId = u.charId, tile = { x = u.x, y = u.y },
+                            unitId = u.id, charId = u.charId, tile = { x = l.at.x, y = l.at.y },
                             chest = l.chest, gold = 0, takerUnits = takers(function() return true end),
-                            closes = r.closings["unit:" .. u.id], path = r.paths[u.id] }
+                            closes = closes,
+                            path = runOn(r.paths[u.id], closes, { charId = u.charId,
+                                classId = u.classId, key = l.key, x = l.at.x, y = l.at.y },
+                                style.memory, ctx) }
     end
     for _, g in ipairs(M.openTiles(sight, style, ctx, r.closings, r.closers, held)) do
         g.takerUnits = takers(function(u)

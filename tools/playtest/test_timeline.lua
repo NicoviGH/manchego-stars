@@ -232,6 +232,14 @@ do
     check(r and #r .. " " .. r[2].after .. " " .. r[2].x, "2 2 3", "routeOf: the latest attempt's walk")
     check(Timeline.routeOf(mem, 0x80, 6), nil, "routeOf: another class is another unit")
     check(Timeline.routeOf(nil, 0x80, 5), nil, "routeOf: no memory, no route")
+    -- two units of one character and class (vanilla Ch16's thieves): the key names one's walk
+    local two = { attempts = { { units = {
+        { key = "a", charId = 0x64, classId = 13, arrival = 1, track = { { turn = 1, phase = "player", x = 1, y = 1 } } },
+        { key = "b", charId = 0x64, classId = 13, arrival = 2, track = { { turn = 2, phase = "player", x = 9, y = 9 } } } } } } }
+    local ra, arrA = Timeline.routeOf(two, 0x64, 13, "a")
+    check(ra and ra[1].x .. " " .. arrA, "1 1", "routeOf: by key, the first thief's walk")
+    check((Timeline.routeOf(two, 0x64, 13)[1].x), 9, "routeOf: no key, the latest of its character")
+    check(Timeline.routeOf(two, 0x64, 13, "zz"), nil, "routeOf: an unknown key is none")
 end
 
 -- releases: an act by our army that brought reds, its front (its own turn's reds, foes only) and what
