@@ -96,7 +96,9 @@
 -- rank = what plans are compared by (M.outranks): { admitted, idle (opts.idle only: 1 for a plan
 -- that does not advance the level, 0 for one that does; ADR 0439),
 -- forfeits (how many ledger goals it closes for good, every owed recruit with no feasible row it
--- risks, and every spoiling theft: Goals.forfeited, ADR 0475), complete (its chance to end the
+-- risks, and every spoiling theft: Goals.forfeited, ADR 0475), fell_recruit (the summed chance the
+-- plan's own blows, our strike or our counter, fell an owed recruit: a forfeit that leaves her
+-- alive, to be Talked later, outranks one our units cause), complete (its chance to end the
 -- chapter), progress (the turns it cuts from each unit's way to its goal, summed), behind
 -- (whole turns short of the most progress judged), green_die (allied greens' summed death
 -- chance), value (the judged score), game_over (the chance a unit whose death ends the game
@@ -375,7 +377,7 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- reached the Civilians (#510 comments 6780781911, 6781704202); a first attempt cannot know
 -- what the fog hides, a retry can (PR B). Last the largest death chance, the summed one, more
 -- HP left, and the acts as a stable key.
-local ADMITTED = { { "forfeits", 1 }, { "complete", -1 }, { "behind", 1 },
+local ADMITTED = { { "forfeits", 1 }, { "fell_recruit", 1 }, { "complete", -1 }, { "behind", 1 },
                    { "green_die", 1 }, { "progress", -1 }, { "value", -1 } }
 -- Whether readings `near` (goal id -> turns) set a new low against `best` (the army's best so
 -- far, same ids; Goals.nearer, botrun's own test): some goal strictly nearer than ever. A goal
@@ -950,6 +952,9 @@ function M.playoutRow(st, gameOver, play)
         ids[#ids + 1] = pr.id
         ends[pr.id] = gameOver[pr.charId] or nil
     end
+    -- an owed recruit the plan leaves unTalked (st.pending): its death is a death, as the rank
+    -- prices it (Goals.worth: one W.death), though it is no protected unit
+    for _, pr in ipairs(st.pending or {}) do ids[#ids + 1] = pr.id end
     local row = { st = st, over = 0, deaths = 0, dice = {} }
     for k = 1, M.PLAYOUT_DICE do
         local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
@@ -3228,6 +3233,12 @@ function M.plan(Bot, board, sight, style, opts)
                 killed[id] = true
             end
         end
+        -- the owed recruits our own blows fell (strike and counter): two plans that forfeit alike
+        -- differ when one leaves her alive to be Talked later and the other kills her
+        local fellRecruit = 0
+        for id in pairs(owed) do
+            fellRecruit = fellRecruit + (st.recruitHit[id] or 0) + (felled[id] or 0)
+        end
         st.forfeited = Goals.forfeited(ledger, goals, { win = winOf(st, fell), took = st.took,
                                                        killed = killed,
                                                        lost = lost, owed = owed,
@@ -3250,7 +3261,7 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
         local won = winOf(st, fell)
-        local rank = { admitted = true, forfeits = #st.forfeited, complete = won,
+        local rank = { admitted = true, forfeits = #st.forfeited, fell_recruit = fellRecruit, complete = won,
                        progress = gain, green_die = greenDie, value = judged, game_over = 0,
                        max_exceed = 0, sum_exceed = 0, max_die = 0, sum_die = 0, hp_left = 0,
                        key = table.concat(st.keys, " ") }
@@ -3298,6 +3309,16 @@ function M.plan(Bot, board, sight, style, opts)
         -- as any blue (#766: vanilla Ch10's Amelia was Talked over by plans that read her no
         -- death; the replan just after read 0.65 to 0.95, and she died)
         for _, r in ipairs(recruited) do protect(r, r.hp) end
+        -- the owed recruits the plan leaves unTalked and not already protected: the playout
+        -- judge counts their death (M.playoutRow), the rank's forfeit having priced it as lost[]
+        st.pending = {}
+        local taken = {}
+        for _, r in ipairs(recruited) do taken[r.id] = true end
+        for _, g in ipairs(greens) do
+            if not gameOver[g.charId] and not taken[g.id] and (st.recruits[g.id] or st.loose[g.id]) then
+                st.pending[#st.pending + 1] = { id = g.id, charId = g.charId }
+            end
+        end
         rank.game_over = overAll
         st.rank = rank
         admit(st)

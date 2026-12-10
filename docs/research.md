@@ -7,7 +7,7 @@
 > **This file is GENERATED.** Each record is one file under `docs/research/`; add or
 > edit one, then regenerate: `python3 tools/gen_decisions_index.py`.
 
-25 records. Search the titles and tags here, then open the ones you need.
+27 records. Search the titles and tags here, then open the ones you need.
 
 **Contents:** [Playtesting bots](#playtesting-bots) · [FE8: between battles](#fe8-between-battles) · [FE8: building the party](#fe8-building-the-party) · [FE8: whom guides field, by chapter](#fe8-whom-guides-field-by-chapter)
 
@@ -23,6 +23,7 @@
 | `0023` | [A model-simulated expert panel reviewed step 9's bot and verdict: keep the ROM sandbox, rank survival first, measure...](research/0023-step9-advisory-panel-on-the-bot-and-its-verdict.md) | 2026-11-01 | #510 | panel, review, planner, risk-cap, verdict, endpoint, equivalence, human-calibration, retry-memory |
 | `0024` | [A model-simulated panel, on Nicolas's instruction, decided admitted plans rank progress before the judged score: 14...](research/0024-a-panel-decided-progress-before-the-judged-score.md) | 2026-11-02 | #510 #564 #565 | panel, planner, rank, value, progress, fallback-sacrifice, paired-comparison |
 | `0025` | [Bot decision logic that generalises scores outcomes and keeps a hard no for what the game forbids: utility AI,...](research/0025-bot-decisions-as-orderings-of-outcomes.md) | 2026-11-08 | #510 | planner, style, utility-ai, goap, htn, chance-constraint, risk-cap, rules |
+| `0026` | [The #764 laps: what blocks the bot's clean run of vanilla FE8 (Ch9, Ch19, Ch21, Ch21x), and how it plays against the...](research/0026-the-764-laps-what-blocks-a-clean-run-of-vanilla-fe8.md) | 2026-12-09 | #764 #510 | laps, playout-judge, ch9, ch19, ch21, ch21x, amelia, light-brand, chests, keys, thieves, stalled-boss, shopping, promotion, dancer, training, over-cap |
 
 ---
 
@@ -47,6 +48,7 @@
 | `0009` | [FE8 promotion branches players pick, mostly for movement](research/0009-fe8-promotion-branches-players-pick-mostly-for-movement.md) | 2026-10-27 | #510 | promotion, branches, classes, seals |
 | `0010` | [FE8 EXP habits: feed growing units, Seth softens, the Tower of Valni to catch up](research/0010-fe8-exp-habits-feed-growing-units-seth-softens-the-tower-of-valni-to-c.md) | 2026-10-27 | #510 | exp, kills, training, tower-of-valni, seth |
 | `0011` | [FE8 party building: the strongest cross-source patterns and the contested points](research/0011-fe8-party-building-the-strongest-cross-source-patterns-and-the-contest.md) | 2026-10-27 | #510 | summary, contested, team-building |
+| `0027` | [Which units carried the bot's vanilla FE8 runs: kills, deaths, joins and roles by phase, per unit and campaign (#764...](research/0027-which-units-carried-the-bot-s-vanilla-fe8-runs.md) | 2026-12-09 | #764 #510 | army, units, kills, deaths, recruits, roles, seth, carriers, dead-weight, manchego-stars-reference |
 
 ---
 
