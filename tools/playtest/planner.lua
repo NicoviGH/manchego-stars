@@ -136,6 +136,8 @@
 -- nearest = the progress record's near half (botrun's rec.progress), sorted by id: { id, turns }
 -- for "objective" (its nearest unit's turns) and each feasible or stalled visit, chest or
 -- recruit row of the ledger (its best taker's turns), in ctx.turnsTo turns,
+-- march = one row a unit sent to a goal that can act (M.marchRecord): why its turns to it did or
+-- did not shrink,
 -- winFell = the judged phase's chance our counter ends the chapter, lookWin = the lookahead's
 -- second phase's win (#641, M.secondRead's `won`) when it read one: { won, gain (what it adds to
 -- the rank's value, never to `judged`), worth (goalWorth's rows with it) }, talks = the charIds any
@@ -460,6 +462,62 @@ function M.rebase(ranks, ok)
         if (not ok or ok(i)) and (not best or M.outranks(r, ranks[best])) then best = i end
     end
     return best
+end
+
+-- The march record (best.march, botrun's trace `march`): for each unit sent to a goal
+-- (`assigned`, the decision's: { u, tile, turns, beside }), why its turns to it did or did not
+-- shrink. A chest opener's turns stayed flat for several turns on end (vanilla Ch19, #764) and
+-- the trace could not say whether no plan marched it, the rank put the march behind, or no tile
+-- of its move set is nearer. One row a unit that can act:
+--   id, turns (its turns to the goal now),
+--   played (its own progress, turns cut, in the plan played),
+--   best = the judged plan that cuts the most of its turns (the better rank on a tie): { own,
+--          admitted, max_die, behind (M.rebase's), ahead (how many judged plans outrank it; 0 is
+--          the played one), played (it is) },
+--   tiles = the most turns cut from any tile of its move set (ctx.moveTiles), nil when the
+--           played plan already cut some. `tiles` above `best.own` is a generator gap; `best`
+--           above `played` is the rank's choice.
+-- No new judged read: each plan's per-unit shares were taken in its own judge (st.ownProgress).
+-- The one scan, `tiles`, is a turnsTo per tile of the move set, once per unit the played plan
+-- leaves no nearer (memoised by turnsFor's key; the stalled march is what the row exists for).
+function M.marchRecord(assigned, ctx, judged, played, turnsTo, progress)
+    local out, mine = {}, {}
+    progress(played, mine)
+    for _, a in ipairs(assigned) do
+        local u = a.u
+        local tiles = ctx.moveTiles and ctx.moveTiles(u) or {}
+        if #tiles > 0 then
+            local bestSt, own
+            for _, j in ipairs(judged) do
+                local o = j.st.ownProgress and j.st.ownProgress[u.id] or 0
+                if not bestSt or o > own + M.DUST
+                    or (o > own - M.DUST and M.outranks(j.st.rank, bestSt.rank)) then
+                    bestSt, own = j.st, o
+                end
+            end
+            local row = { id = u.id, turns = a.turns, played = mine[u.id] or 0 }
+            if bestSt then
+                local ahead = 0
+                for _, j in ipairs(judged) do
+                    if M.outranks(j.st.rank, bestSt.rank) then ahead = ahead + 1 end
+                end
+                local r = bestSt.rank
+                row.best = { own = own, admitted = r.admitted, max_die = r.max_die,
+                             behind = r.behind, ahead = ahead, played = bestSt == played or nil }
+            end
+            if row.played <= M.DUST then
+                local most = 0
+                for _, t in ipairs(tiles) do
+                    local n = turnsTo(u, a.tile, { x = t.x, y = t.y, acted = true }, a.beside)
+                    if n and a.turns - n > most then most = a.turns - n end
+                end
+                row.tiles = most
+            end
+            out[#out + 1] = row
+        end
+    end
+    table.sort(out, function(x, y) return x.id < y.id end)
+    return out
 end
 
 -- `act`'s standing exposure for a unit at `hp`, the enemies in `gone` left out: the chance
@@ -1468,13 +1526,16 @@ function M.plan(Bot, board, sight, style, opts)
     -- chance it lives and keeps one, set for a unit a thief robs of its last; ADR 0483): ranked
     -- before the score, a march that hands the thief the key outranked the stay that kept it
     -- (vanilla Ch16 s4005, replay l764a, turn 12: Eirika's stay was a turn behind)
-    local function progress(st)
+    -- `per` (optional): filled { [unit id] = that unit's own share }, the march record's read
+    -- (best.march) of why a unit's turns to its goal did not shrink
+    local function progress(st, per)
         local pos, out = positions(st), 0
         local read = turnsOn(st, pos)
         for _, a in ipairs(assigned) do
             local t = read(a.u, a.tile, pos[a.u.id], a.beside)
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
             if t then out = out + (a.turns - t) * keep end
+            if per then per[a.u.id] = t and (a.turns - t) * keep or 0 end
         end
         return out
     end
@@ -3244,7 +3305,10 @@ function M.plan(Bot, board, sight, style, opts)
                                                        lost = lost, owed = owed,
                                                        stolen = spoiled, reach = reached(st),
                                                        gone = M.GONE, released = released })
-        local gain = progress(st)
+        -- each unit's own share kept on the plan: the march record reads it per candidate, with no
+        -- second read of the turns (best.march)
+        st.ownProgress = {}
+        local gain = progress(st, st.ownProgress)
         -- a skirmish (style.skirmish): the trainees' experience counts as progress
         -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
         st.trainedProgress = M.skirmishProgress(W, style, st.trained)
@@ -4468,6 +4532,7 @@ function M.plan(Bot, board, sight, style, opts)
     local shut = {}
     for _, id in ipairs(best.forfeited) do shut[id] = true end
     best.nearest = nearest   -- the near half of botrun's progress record
+    best.march = M.marchRecord(assigned, ctx, judgedPlans, best, turnsTo, progress)
     best.ledger = {}
     for _, r in ipairs(ledger) do
         best.ledger[#best.ledger + 1] = { id = r.id, kind = r.kind, closes_on = r.closes_on,

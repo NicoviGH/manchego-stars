@@ -12806,6 +12806,49 @@ do
           "progress: the advance is judged where the beam cut the step")
 end
 
+-- The march record (best.march, the plan line's `march`): one row for each unit sent to a goal
+-- that can act. L, sent to the House, steps north: its own progress in the played plan, the
+-- best judged plan's the same (the played one, ahead 0), and no tile scan, since a step was cut.
+do
+    local units, o = lordSentAway(tiles({ 12, 7 }, { 12, 2 }, { 15, 7 }))
+    local _, plan = Planner.plan(B, boardOf(table.unpack(units)), sightOf(o), gifted("careful", 100))
+    local row = plan and plan.march and plan.march[1]
+    check(row and row.id, 0x01, "march: a row for the unit sent to the House")
+    check(row and math.abs(row.played - 1) < 1e-9, true, "march: its own progress in the played plan")
+    check(row and row.best and math.abs(row.best.own - 1) < 1e-9 and row.best.played, true,
+          "march: the best judged plan is the played one")
+    check(row and row.best and row.best.ahead, 0, "march: no judged plan outranks it")
+    check(row and row.tiles, nil, "march: a unit that stepped nearer is not scanned")
+end
+
+-- Planner.marchRecord's reading, with the judged plans given: M, whose played plan cuts nothing,
+-- has a judged plan the rank put second that cuts 2 turns (over the cap: not admitted, 0.4 to
+-- die), and a tile of its move set that cuts 3 (a generator gap: no plan marched it there).
+do
+    local assigned = { { u = { id = 7 }, tile = { x = 5, y = 5 }, turns = 6 } }
+    local ctx = { moveTiles = function() return { { x = 1, y = 1 }, { x = 2, y = 2 } } end }
+    -- a rank with every key M.outranks reads; the played plan's is admitted (it outranks)
+    local function rank(admitted, max_die, key)
+        return { admitted = admitted, max_die = max_die, key = key, behind = 0, fog = 0, sum_die = 0,
+                 hp_left = 0, forfeits = 0, fell_recruit = 0, complete = 0, green_die = 0,
+                 progress = 0, value = 0, first_game_over = 0, idle = 0, first_max_exceed = 0,
+                 first_sum_exceed = 0, game_over = 0, max_exceed = 0, sum_exceed = 0 }
+    end
+    local judged = { { st = { ownProgress = { [7] = 0 }, rank = rank(true, 0, "a") } },
+                     { st = { ownProgress = { [7] = 2 }, rank = rank(false, 0.4, "b") } } }
+    local played = judged[1].st
+    local function progress(st, per) per[7] = 0 end
+    local function turnsTo(_, _, from) return from.x == 2 and 3 or 6 end
+    local row = Planner.marchRecord(assigned, ctx, judged, played, turnsTo, progress)[1]
+    check(row.turns .. "/" .. row.played, "6/0", "marchRecord: turns now, its progress in the played plan")
+    check(row.best.own .. "/" .. tostring(row.best.admitted) .. "/" .. row.best.max_die .. "/" .. row.best.ahead,
+          "2/false/0.4/1", "marchRecord: the best plan for it, over the cap, one plan outranks it")
+    check(row.tiles, 3, "marchRecord: a move-set tile nearer than any plan marched it")
+    ctx.moveTiles = function() return {} end
+    check(#Planner.marchRecord(assigned, ctx, judged, played, turnsTo, progress), 0,
+          "marchRecord: a unit that cannot act has no row")
+end
+
 -- test_no_progressing_step_reassigns_the_goal (FR-016): L, sent to the House, has moves but
 -- none nearer it (a unit in its way north, say). One turn so is a unit in the way: L keeps
 -- the House and the turn is recorded. Blocked since an earlier turn, the House goes to M,

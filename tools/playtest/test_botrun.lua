@@ -3384,6 +3384,7 @@ do
                             targetId = st.target, obstacle = st.obstacle }
                 return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
                             nearest = st.nearest or { { id = "objective", turns = 4 } },
+                            march = { { id = 0x01, turns = 4, played = 0 } },
                             ledger = o.ledger and o.ledger[board.turn],
                             explore = o.explore,
                             tried = o.triedOut and o.triedOut[board.turn] }
@@ -3430,6 +3431,7 @@ do
     local planAt
     for _, e in ipairs(evs) do if e.t == "plan" and not planAt then planAt = e end end
     check(planAt.nearest[1].id, "objective", "progress: the fresh plan's trace line names `nearest`")
+    check(planAt.march and planAt.march[1].id, 0x01, "progress: the trace's plan line carries the march record")
 
     -- (b) a new low resets and is named; a first reading of an id is not progress
     local near = function(o, v) return { nearest = { { id = "objective", turns = o },

@@ -4794,6 +4794,14 @@ function M.candidates(board, sight, style, opts)
     end
     ctx.beside = function(tile) return besideGoal(ctx, tile) end
     ctx.turnsOn = function(walls, pos, gone) return turnsOn(ctx, walls, pos, gone) end
+    -- the tiles `u` may end a move on this decision (none for a unit that cannot act): the march
+    -- record's scan of whether any is nearer a goal (Planner.marchRecord)
+    ctx.moveTiles = function(u)
+        for _, t in ipairs(ctx.actors) do
+            if t.id == u.id then return endTiles(ctx, u) end
+        end
+        return {}
+    end
     ctx.pending = opts and opts.pending
     ctx.owedRecruits = opts and opts.owedRecruits   -- a set of charIds (botrun's owed), Goals.scriptedCloses'
     ctx.recruits, ctx.recruitTalkers, ctx.pendingRecruits, ctx.looseRecruits = recruitsOf(ctx)

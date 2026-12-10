@@ -2266,6 +2266,7 @@ function M.run(api)
                                 worth = plan and plan.goalWorth,
                                 ledger = plan and plan.ledger,
                                 nearest = plan and plan.nearest,
+                                march = plan and plan.march,
                                 lookahead = plan and plan.lookahead,
                                 win_fell = plan and plan.winFell,
                                 look_win = plan and plan.lookWin })
