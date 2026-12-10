@@ -7,7 +7,7 @@
 > **This file is GENERATED.** Each record is one file under `docs/research/`; add or
 > edit one, then regenerate: `python3 tools/gen_decisions_index.py`.
 
-27 records. Search the titles and tags here, then open the ones you need.
+28 records. Search the titles and tags here, then open the ones you need.
 
 **Contents:** [Playtesting bots](#playtesting-bots) · [FE8: between battles](#fe8-between-battles) · [FE8: building the party](#fe8-building-the-party) · [FE8: whom guides field, by chapter](#fe8-whom-guides-field-by-chapter)
 
@@ -24,6 +24,7 @@
 | `0024` | [A model-simulated panel, on Nicolas's instruction, decided admitted plans rank progress before the judged score: 14...](research/0024-a-panel-decided-progress-before-the-judged-score.md) | 2026-11-02 | #510 #564 #565 | panel, planner, rank, value, progress, fallback-sacrifice, paired-comparison |
 | `0025` | [Bot decision logic that generalises scores outcomes and keeps a hard no for what the game forbids: utility AI,...](research/0025-bot-decisions-as-orderings-of-outcomes.md) | 2026-11-08 | #510 | planner, style, utility-ai, goap, htn, chance-constraint, risk-cap, rules |
 | `0026` | [The #764 laps: what blocks the bot's clean run of vanilla FE8 (Ch9, Ch19, Ch21, Ch21x), and how it plays against the...](research/0026-the-764-laps-what-blocks-a-clean-run-of-vanilla-fe8.md) | 2026-12-09 | #764 #510 | laps, playout-judge, ch9, ch19, ch21, ch21x, amelia, light-brand, chests, keys, thieves, stalled-boss, shopping, promotion, dancer, training, over-cap |
+| `0028` | [Why the bot never clears vanilla FE8 Ch19 (Last Hope) clean: the green-count gate, the west chests, and keys the shop...](research/0028-why-the-bot-never-clears-vanilla-fe8-ch19-clean.md) | 2026-12-10 | #764 #510 | ch19, last-hope, light-brand, greens, check-others, chests, keys, thieves, shopping, army-growth, over-cap, healers |
 
 ---
 
