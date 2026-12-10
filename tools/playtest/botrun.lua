@@ -731,6 +731,12 @@ function M.exploreLog()
         end
         return out
     end
+    -- what a player saw taken: the item, false when seen taking none, nil when not seen
+    local function seenItem(e)
+        if not (e.known and e.closerSeen) then return nil end
+        if e.loot then return e.loot end
+        return false
+    end
     function log.summary()
         local out = {}
         for _, k in ipairs(order) do
@@ -757,7 +763,7 @@ function M.exploreLog()
                                   or e.knownTurn - 1) or nil,
                               seen_by = e.known and e.closerSeen and e.closedBy or nil,
                               seen_class = e.known and e.closerSeen and e.closerClass or nil,
-                              seen_item = e.known and e.closerSeen and e.loot or nil,
+                              seen_item = seenItem(e),
                               won_back = wonBack(e) or nil }
         end
         return out

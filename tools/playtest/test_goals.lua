@@ -917,6 +917,12 @@ do
     -- the record saw it take item 0x6C: a bag in sight without it holds nothing; in fog, taken to
     local withItem = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
         closings = { { x = 3, y = 12, phase = 6, closerKey = key, item = 0x6C } } })
+    local gold = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+        closings = { { x = 3, y = 12, phase = 6, closerKey = key, item = false } } })
+    local fogT = { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                   onField = true, fogged = true, items = {} }
+    check(goal(gold, { lost = { ["3,12"] = "chest" } }, fogT), nil,
+          "remembered looter: the record saw it take no item (a gold chest)")
     local bare = { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
                    onField = true, items = { { id = 0x01, uses = 20 } } }
     check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare), nil,

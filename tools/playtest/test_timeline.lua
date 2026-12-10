@@ -305,6 +305,8 @@ do
               closer_class = 9, seen_phase = 2 },
             { x = 5, y = 5, status = "closed", known = true, closed_phase = 2, closed_by = 0x50,
               closer_class = 9, seen_phase = 2, seen_by = 0x50, seen_class = 9, seen_item = 0x6C },
+            { x = 6, y = 6, status = "closed", known = true, closed_phase = 2, closed_by = 0x50,
+              closer_class = 9, seen_phase = 2, seen_by = 0x50, seen_class = 9, seen_item = false },
             { x = 3, y = 3, status = "closed", known = false, closed_phase = 1, closed_by = 0x50,
               closer_class = 9 },
             { x = 4, y = 4, status = "closed", closed_phase = 2, closed_by = 0x50, closer_class = 9 },
@@ -315,7 +317,8 @@ do
     check(c(2) and c(2).phase .. " " .. tostring(c(2).closer), "2 nil", "closing seen gone, thief unseen: the phase it showed, no closer")
     check(c(3), nil, "closing never seen gone: none")
     check(c(5) and c(5).item, 0x6C, "closing seen with its thief: the item it took")
-    check(c(1) and c(1).item, nil, "closing with no item seen: none")
+    check(c(1) and c(1).item, nil, "closing with no seen_item field: unknown")
+    check(c(6) and c(6).item, false, "closing seen taking no item: false, not unknown")
     local mem = { attempts = { tl } }
     check(Timeline.deadlines(mem).closers["5,5"].item, 0x6C, "deadlines: the closer carries the item it took")
     check(c(4) and c(4).phase, 2, "a record filed before `known` is read as it stands")

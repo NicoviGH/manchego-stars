@@ -25,7 +25,7 @@
 --             turn, phase, killer, killerClass, killerKey, killerTile, predicted (the read our
 --             plan gave it, botrun's grade) }
 --   closings  each village or chest another side closed: { x, y, phase (the enemy phase's turn),
---             closer, closerClass, closerKey, item (what its closer took, when seen) }
+--             closer, closerClass, closerKey, item (what its closer took, when seen; false: seen taking none) }
 --   items     what the screen showed change hands: { kind = "theft"|"drop", turn, ... }
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.

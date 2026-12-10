@@ -5177,5 +5177,26 @@ do
     check(Sight.seenTile(m, mapSYM, 2, 1), false, "seenTile: a tile in fog")
 end
 
+-- sight.unseenSet: the tiles the fog hides as a set, nil without fog (one conversion of s.unseen)
+do
+    local m = fakeMem()
+    local base, cell = bmUnitMap(m)
+    base.gPlaySt = 0x2030
+    local SYM = setmetatable(base, { __index = function() return 0x08001000 end })
+    for y = 0, 1 do for x = 0, 2 do m.w8(cell(x, y, "gBmMapFog"), 1) end end
+    m.w8(cell(2, 1, "gBmMapFog"), 0)
+    local function sightWith(vision)
+        m.w8(SYM.gPlaySt + 0x0D, vision)
+        return Sight.new({ cpu = fakeCpu(1), mem = noDefeatRows(SYM, m), write8 = m.w8, write16 = m.w16,
+            write32 = m.w32, SYM = SYM, Board = Board.bind(m, SYM), map = function() return 3, 2 end,
+            chapter = function() return 1 end, turn = function() return 1 end,
+            board = function() return { units = {} } end })
+    end
+    local set = sightWith(3).unseenSet()
+    check(set and set["2,1"] == true and next(set, next(set)) == nil, true,
+          "unseenSet: the one tile the fog map hides, keyed x,y")
+    check(sightWith(0).unseenSet(), nil, "unseenSet: no fog, no set")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

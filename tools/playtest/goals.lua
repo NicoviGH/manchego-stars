@@ -210,7 +210,8 @@ end
 -- closers, named only when that attempt saw it) is looted by the red of key K on the board now,
 -- though this attempt did not see it happen. Its item is the one the record saw taken (`item`,
 -- nil when unseen), never read from the thief; a bag in sight without it holds nothing. A tile
--- this attempt saw closed by an act that took no item (ctx.noLoot) has no looter.
+-- this attempt saw closed by an act that took no item (ctx.noLoot), or the record saw close so
+-- (`item` false: a gold chest), has no looter.
 -- `at` is where the player may place it, never its true tile in fog (ADR 0389: only what the
 -- player sees decides; ADR 0455: a fogged enemy plays from its last-seen tile; ADR 0376
 -- decision 3 and ADR 0386: a retry knows only what an earlier attempt showed on screen): its
@@ -234,7 +235,7 @@ function M.looters(board, ctx)
             local c = closers[k]
             local x, y = k:match("^(%-?%d+),(%-?%d+)$")
             local thief = ctx.lost[k] == "chest" and not noted[k] and not (ctx.noLoot or {})[k]
-                and c and c.key and M.redOf(board, ctx.sight, c)
+                and c and c.key and c.item ~= false and M.redOf(board, ctx.sight, c)
             if thief then
                 entries[#entries + 1] = { x = tonumber(x), y = tonumber(y), charId = c.charId,
                                           unitId = thief.id, item = c.item, remembered = true }

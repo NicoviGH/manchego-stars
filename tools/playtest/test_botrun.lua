@@ -1791,6 +1791,12 @@ do
     check(type(e.seen_phase), "number", "unseen thief: dated by what showed it")
     e = thiefGame(0x41, false, false, nil, true).explore[1]
     check(e.seen_by, 0x82, "seen thief: named")
+    check(e.seen_item, 0x6C, "seen thief: the item it took")
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" } }, 1, nil, {})
+    log.closedBy(1, 1, 0x64, nil, 3, 0x0D, 0x83, true)
+    log.open({}, 4, nil, {})
+    check(log.summary()[1].seen_item, false, "seen gold closing: seen taking no item, not unknown")
     check(e.seen_phase, e.closed_phase, "seen thief: the phase it took it in")
 end
 
