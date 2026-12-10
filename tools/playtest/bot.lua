@@ -4779,6 +4779,9 @@ function M.candidates(board, sight, style, opts)
     -- the chests an enemy emptied and kept the item of (botrun's exploreLog.looted): Goals'
     -- loot goals and the stage job's looter releases (M.lootersOf) read them, #767
     ctx.looted = opts and opts.looted or {}
+    -- the tiles closed that no player has seen gone (botrun's exploreLog.hidden): Goals.openTiles
+    -- keeps them open, as a player's list does until the tile is in sight
+    ctx.hidden = opts and opts.hidden or {}
     ctx.stalled = opts and opts.stalled
     -- the weapon-use price (#642): the gold a use of an unpriced weapon costs, or nil (off:
     -- PT_USEPRICE=off, or a sight that cannot price an item)

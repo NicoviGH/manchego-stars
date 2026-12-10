@@ -238,17 +238,21 @@ function M.recorder()
         end
         local closings = {}
         for _, e in ipairs(rec.explore or {}) do
-            if e.status == "closed" and e.closed_phase then
+            -- a record filed with `known` says what a player saw (ADR 0386): a closing only when
+            -- seen gone, its closer only when seen closing it; an older one is read as it is
+            local phase, by, class = e.closed_phase, e.closed_by, e.closer_class
+            if e.known ~= nil then phase, by, class = e.seen_phase, e.seen_by, e.seen_class end
+            if e.status == "closed" and phase then
                 local closer
-                for _, u in ipairs(units) do
-                    if u.charId == e.closed_by and (not e.closer_class or u.classId == e.closer_class)
-                        and (u.arrival or 0) <= e.closed_phase + 1
-                        and (not u.gone or u.gone.boardTurn > e.closed_phase) then
+                for _, u in ipairs(by and units or {}) do
+                    if u.charId == by and (not class or u.classId == class)
+                        and (u.arrival or 0) <= phase + 1
+                        and (not u.gone or u.gone.boardTurn > phase) then
                         closer = u
                     end
                 end
-                closings[#closings + 1] = { x = e.x, y = e.y, phase = e.closed_phase,
-                                            closer = e.closed_by, closerClass = e.closer_class,
+                closings[#closings + 1] = { x = e.x, y = e.y, phase = phase,
+                                            closer = by, closerClass = class,
                                             closerKey = closer and closer.key or nil }
             end
         end

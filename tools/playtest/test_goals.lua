@@ -880,5 +880,52 @@ do
           "retry: the forecast, then the remembered walk past it, up to its escape")
 end
 
+-- TestARetryRemembersTheLooter (ADR 0376 decision 3, 0386): an earlier attempt saw the unit of
+-- memory key K close the chest at (3,12). On a retry that has seen the chest gone but not its
+-- thief take it, the red of key K is the looter: a loot goal at its tile, with no item read from
+-- it. A village closed (not a chest), a chest an honest sighting already names, and a closing
+-- whose closer the record does not name make none.
+do
+    local Board = dofile(here .. "board.lua")
+    local key = Board.memoryKey(0x70, 0x64, 13, nil)
+    local function goal(memory, ctx, unit)
+        local sight = fakeSight({ prices = { [0x0E] = 600 } })
+        function sight.keyOf(u) return Board.memoryKey(u.id, u.charId, u.classId, nil) end
+        local thief = unit or { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                                onField = true, items = {} }
+        local board = { units = { blue(1, 0, 0), thief }, turn = 8 }
+        ctx.turn, ctx.sight, ctx.style = 8, sight, { memory = memory }
+        return find(Goals.list(board, sight, { memory = memory }, ctx), "loot:3,12")
+    end
+    local memory = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+                                     closings = { { x = 3, y = 12, phase = 6, closerKey = key } } })
+    local g = goal(memory, { lost = { ["3,12"] = "chest" } })
+    check(g and g.unitId, 0x70, "remembered looter: the red of the closer's key is a loot goal")
+    check(g and g.tile.x .. "," .. g.tile.y, "9,9", "remembered looter: at its tile in sight")
+    check(goal(nil, { lost = { ["3,12"] = "chest" } }), nil, "remembered looter: no memory, none")
+    check(goal(memory, { lost = {} }), nil, "remembered looter: the chest not seen gone, none")
+    check(goal(memory, { lost = { ["3,12"] = "visit" } }), nil, "remembered looter: a village is no chest")
+    local unnamed = Fakeline.memory({ closings = { { x = 3, y = 12, phase = 6 } } })
+    check(goal(unnamed, { lost = { ["3,12"] = "chest" } }), nil, "remembered looter: a closer the record does not name")
+    local seen = goal(memory, { lost = { ["3,12"] = "chest" },
+                                looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C, unitId = 0x70 } } },
+                      { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 5, y = 5,
+                        onField = true, items = { { id = 0x6C, uses = 1 } } })
+    check(seen and seen.tile.x, 5, "remembered looter: a sighting this attempt names it once")
+end
+
+-- TestHiddenClosedTileStaysOpen (ADR 0389, 0386): a chest the game no longer lists, that no player
+-- has seen gone (ctx.hidden), is still an open goal, taken by the units that could use it when it
+-- was last listed; the live list is not what a decision reads.
+do
+    local sight = fakeSight({ open = {} })
+    local board = { units = { blue(1, 0, 0), blue(2, 1, 0) }, turn = 4 }
+    local ctx = { turn = 4, hidden = { { x = 3, y = 12, kind = "chest", users = { [2] = true } } } }
+    local g = find(Goals.list(board, sight, {}, ctx), "chest:3,12")
+    check(g ~= nil and g.hidden, true, "hidden: a chest closed in fog is still an open goal")
+    check(g and #g.takerUnits .. " " .. g.takerUnits[1].id, "1 2", "hidden: taken by the units that could use it")
+    check(find(Goals.list(board, sight, {}, { turn = 4 }), "chest:3,12"), nil, "hidden: none, no goal")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

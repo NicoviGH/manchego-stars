@@ -500,12 +500,13 @@ end
 --                      a door went unopened in every attempt, silently, as "unreached"
 --   closedBy(x, y, charId, loot, phase, classId, unitId, seen)  an act of another side's unit named
 --                      the tile (a pick: a pillage, or a thief's chest), and the item it gained
---                      doing so; `seen` false when the closer stood in fog (a player saw nothing)
+--                      doing so; `seen` false when the tile stood in fog (the harness's tileSeen)
 --   dropped(d)         the game gave a player unit a fallen unit's item (api.drops: its own
 --                      BATTLE_HandleItemDrop), d = { from, to, item }
 --   fell(charId)       a unit of another side fell to a player unit
 --   joined(party)      the game's party at the end, by charId: a chest whose thief is in it
 --                      came to us with the thief (vanilla Ch3's Colm; Nicolas, 2026-10-30)
+--   hidden()           the tiles closed that no player has seen gone: still open to a decision
 --   lost(), looted()   the decisions' reads: only what a player saw (tile in sight, thief seen);
 --                      summary(), missing() and the rest are the game's truth, the referee's
 --   looted()           each chest another side emptied and kept the item of, not won back:
@@ -565,7 +566,11 @@ function M.exploreLog()
                 tiles[k] = { x = t.x, y = t.y, kind = t.kind, offers = 0 }
                 order[#order + 1] = k
             end
-            tiles[k].usable = usable ~= nil and usable(t) or false
+            local users = usable ~= nil and usable(t) or false
+            tiles[k].usable = users
+            -- the units that could use it, while it is listed: a player's takers for it once it is
+            -- gone but not seen gone (hidden())
+            if type(users) == "table" then tiles[k].users = users end
         end
         for _, k in ipairs(order) do
             local e = tiles[k]
@@ -574,7 +579,7 @@ function M.exploreLog()
             -- "x,y" tiles the fog hides now, nil without fog). The ledger below keeps the game's
             -- truth for the grade; only lost() and looted(), the decisions' reads, ask this
             if (e.closed or e.closedBy) and not e.by and not (unseen and unseen[k]) then
-                e.known = true
+                if not e.known then e.known, e.knownTurn = true, turn end
             end
         end
     end
@@ -632,6 +637,18 @@ function M.exploreLog()
             e.closedBy, e.loot, e.closedPhase, e.closerClass = charId, loot, phase, classId
             e.closerId, e.closerSeen = unitId, seen ~= false
         end
+    end
+    -- the tiles a decision still takes as open: closed, and no player has seen them gone (not
+    -- lost()): { { x, y, kind, users } }, in the order first seen (Goals.openTiles)
+    function log.hidden()
+        local out = {}
+        for _, k in ipairs(order) do
+            local e = tiles[k]
+            if not e.by and (e.closed or e.closedBy) and not e.known then
+                out[#out + 1] = { x = e.x, y = e.y, kind = e.kind, users = e.users }
+            end
+        end
+        return out
     end
     function log.dropped(d) drops[#drops + 1] = d end
     function log.fell(charId) felled[charId] = true end
@@ -714,6 +731,15 @@ function M.exploreLog()
                               closed_phase = not e.by and (e.closedPhase
                                   or (e.closed and e.closed - 1)) or nil,
                               closer_class = e.closerClass,
+                              -- what a player saw of its closing (ADR 0386: a retry remembers
+                              -- only that): `known` it stood in sight gone; the phase it went
+                              -- in only when its closer was seen, else the one before the
+                              -- player phase that showed it gone; the closer likewise
+                              known = e.known or false,
+                              seen_phase = e.known and ((e.closerSeen and e.closedPhase)
+                                  or e.knownTurn - 1) or nil,
+                              seen_by = e.known and e.closerSeen and e.closedBy or nil,
+                              seen_class = e.known and e.closerSeen and e.closerClass or nil,
                               won_back = wonBack(e) or nil }
         end
         return out
@@ -2026,11 +2052,14 @@ function M.run(api)
                     for _, t in ipairs(sight.unseen()) do unseen[Board.tileKey(t.x, t.y)] = true end
                 end
                 explore.open(sight.explorable(), turn, function(t)
+                    local users, any = {}, false
                     for _, u in ipairs(board.units) do
                         if u.faction == "blue" and u.onField
-                            and sight.canExplore(u, t.x, t.y, t.kind) then return true end
+                            and sight.canExplore(u, t.x, t.y, t.kind) then
+                            users[u.id], any = true, true
+                        end
                     end
-                    return false
+                    return any and users
                 end, unseen)
             end
             trace({ t = "phase", phase = "player", units = M.snapshot(board) })
@@ -2070,6 +2099,7 @@ function M.run(api)
                                      gated = gated,
                                      explored = explore.explored(), lost = explore.lost(),
                                      looted = explore.looted(),
+                                     hidden = explore.hidden(),
                                      unpaid = unpaidNow(),
                                      pending = pendingRecruits(sight),
                                      owedRecruits = owedCharIds(),
@@ -2506,7 +2536,7 @@ function M.run(api)
                         end
                     end
                     explore.closedBy(a.tile.x, a.tile.y, a.charId, loot, turn,
-                                     b and b.classId, a.id, n ~= nil and not n.fogged)
+                                     b and b.classId, a.id, a.tileSeen)
                 end
                 -- our unit's counter: what it learnt against the plan's read of that strike
                 -- (the committed plan's phase, its strike by this enemy on that unit), read at

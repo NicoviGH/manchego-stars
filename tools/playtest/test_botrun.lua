@@ -307,6 +307,18 @@ do
     check(#l == 1 and l[1].unitId, 0x83, "fog: a thief seen taking it is a looter, by its unit")
 end
 
+-- test_hidden_tiles: a tile closed in fog is hidden() until its tile stands in sight
+do
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" } }, 1, function() return { [7] = true } end, {})
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D, 0x83, false)
+    log.open({}, 4, nil, { ["1,1"] = true })
+    local h = log.hidden()
+    check(#h == 1 and h[1].kind .. " " .. tostring(h[1].users[7]), "chest true", "hidden: closed in fog, takers kept")
+    log.open({}, 5, nil, {})
+    check(#log.hidden(), 0, "hidden: none once its tile is in sight")
+end
+
 -- test_explore_left_open: a tile still open at the last player phase that a unit could use
 -- (the game's own check, read then) and that was never explored is a bot fault; one nobody
 -- could use any more (a chest with no opener left, a village destroyed) is not.
@@ -1701,7 +1713,7 @@ end
 -- A meanwhile fights the red at 1,0. `killer` kills the thief in the second enemy phase and,
 -- when blue, the game drops the chest's item to A (api.drops: its BATTLE_HandleItemDrop),
 -- unless `missed` (the drop watch failing to catch it).
-local function thiefGame(killer, missed, stays, joins)
+local function thiefGame(killer, missed, stays, joins, tileSeen)
     local units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 1, 0, 30),
                     unit(0x82, 1, "red", 9, 9, 10), unit(0x41, 0, "green", 8, 9, 10) }
     for _, u in ipairs(units) do u.items = {} end
@@ -1714,7 +1726,8 @@ local function thiefGame(killer, missed, stays, joins)
             if phase == 1 then
                 if not stays then table.remove(tiles, 1) end
                 t.items = { { id = 0x6C, uses = 1 } }
-                return {}, { { id = 0x82, charId = 0x82, act = "pick", tile = { x = 9, y = 8 } } }
+                return {}, { { id = 0x82, charId = 0x82, act = "pick", tile = { x = 9, y = 8 },
+                               tileSeen = tileSeen } }
             elseif phase == 2 and joins then
                 t.faction = "blue"   -- recruited, the chest's item in its bag
                 return {}
@@ -1753,6 +1766,22 @@ do
     check(r.explore[1] and r.explore[1].status, "closed", "still listed: closed by the thief")
     check(r.explore[1] and r.explore[1].closed_by, 0x82, "still listed: by the thief")
 end
+
+-- test_closing_seen_by_the_player: the grade keeps the game's truth (closed_by), the record's
+-- seen_* what a player saw (ADR 0386): a thief that took the chest out of sight (the harness's
+-- tileSeen false) is no seen closer, though the tile is seen gone at the next player phase.
+do
+    local r = thiefGame(0x41, false, false, nil, false)
+    local e = r.explore[1]
+    check(e.closed_by, 0x82, "unseen thief: the grade still names it")
+    check(e.known, true, "unseen thief: the chest is seen gone")
+    check(e.seen_by, nil, "unseen thief: the player never saw who")
+    check(type(e.seen_phase), "number", "unseen thief: dated by what showed it")
+    e = thiefGame(0x41, false, false, nil, true).explore[1]
+    check(e.seen_by, 0x82, "seen thief: named")
+    check(e.seen_phase, e.closed_phase, "seen thief: the phase it took it in")
+end
+
 
 -- test_a_thief_felled_by_ours_with_no_drop_caught_is_a_watch_fault: the game gave the drop
 -- (popup.c marks the thief US_DROP_ITEM), so a miss is the watch's
