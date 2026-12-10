@@ -15,7 +15,7 @@ one with the playout judge off (`l764m`, later `r9m`) and one with it on (`l764j
 attempts a chapter. Both were restarted at Ch8 with the Ch8 chest fixes (8cb0c3a3, c0417618).
 Six read-only subagents (Sonnet) then read every attempt's record. The lead checked their key
 claims against the records and the code, and ran a few replays where a claim needed one. This
-is evidence, not a decision: the decisions are ADR 0510 (the judge is on by default) and the
+is evidence, not a decision: the decisions are ADR 0512 (the judge is on by default) and the
 plan on #764. One error was found and fixed along the way: judge-on s4002's first resume at Ch20
 (`r9z`) ran without the judge, and is replaced by the judged replay `r9v`.
 
