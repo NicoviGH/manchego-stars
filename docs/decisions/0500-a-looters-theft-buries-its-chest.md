@@ -20,7 +20,9 @@ the stolen item, not the chest's. In one (`l808a` a2) the thief outran the strik
 chapter was won with it alive.
 
 The game decides it. `ActionSteal` puts the stolen item in the thief's first empty slot
-(`UnitAddItem`, bmmind.c), after the chest's item, and a US_DROP_ITEM unit drops only its last
+(`UnitAddItem`, bmmind.c), after the chest's item, and a thief the game flagged `US_DROP_ITEM`
+(the referee's read: a decision reads the bag only while it is in sight, ADR 0498's 2026-12-10
+amendment; ADR 0389, 0455, 0399) drops only its last
 item (`GetUnitLastItem`, bmunit.c:1374, read at bmmind.c:649). So a looter's theft loses the
 chest whatever it takes.
 `sight.pilfer` already flags a theft that pushes a *spoiling* item out of the drop slot

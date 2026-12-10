@@ -2395,6 +2395,11 @@ end
 
 local function cell(mem, base, x, y) return mem.u32(mem.u32(base) + y * 4) + x end
 local function grid(mem, base, x, y) return mem.u8(cell(mem, base, x, y)) end
+
+-- Whether a player sees tile (x, y): gBmMapFog is nonzero there (bmmap.c: BmMapFill(gBmMapFog,
+-- !chapterVisionRange) fills every tile 1 without fog, and the refresh marks what a unit sees). The
+-- one read of it: s.unseen's list, and the harness's per-act `tileSeen`.
+function M.seenTile(mem, S, x, y) return grid(mem, S.gBmMapFog, x, y) ~= 0 end
 -- gBmMapUnit's (x, y): set to unit `id` (0 = no unit) by putOn; liftOff clears it only when
 -- `id` is the one there (a sandbox may have stood another unit on it), true when it did.
 function M.putOn(api, x, y, id) api.write8(cell(api.mem, api.SYM.gBmMapUnit, x, y), id) end
@@ -5805,9 +5810,17 @@ function M.new(outer)
         local out = {}
         for y = 0, h - 1 do
             for x = 0, w - 1 do
-                if grid(mem, S.gBmMapFog, x, y) == 0 then out[#out + 1] = { x = x, y = y } end
+                if not M.seenTile(mem, S, x, y) then out[#out + 1] = { x = x, y = y } end
             end
         end
+        return out
+    end
+    -- the unseen tiles as a set { ["x,y"] = true }, nil when the chapter has no fog: the one
+    -- conversion of s.unseen's list (botrun's explore log asks it each player phase)
+    function s.unseenSet()
+        if not s.fogChapter() then return nil end
+        local out = {}
+        for _, t in ipairs(s.unseen()) do out[Board.tileKey(t.x, t.y)] = true end
         return out
     end
 

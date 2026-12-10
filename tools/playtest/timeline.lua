@@ -25,7 +25,7 @@
 --             turn, phase, killer, killerClass, killerKey, killerTile, predicted (the read our
 --             plan gave it, botrun's grade) }
 --   closings  each village or chest another side closed: { x, y, phase (the enemy phase's turn),
---             closer, closerClass, closerKey }
+--             closer, closerClass, closerKey, item (what its closer took, when seen) }
 --   items     what the screen showed change hands: { kind = "theft"|"drop", turn, ... }
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
@@ -241,7 +241,10 @@ function M.recorder()
             -- a record filed with `known` says what a player saw (ADR 0386): a closing only when
             -- seen gone, its closer only when seen closing it; an older one is read as it is
             local phase, by, class = e.closed_phase, e.closed_by, e.closer_class
-            if e.known ~= nil then phase, by, class = e.seen_phase, e.seen_by, e.seen_class end
+            local item
+            if e.known ~= nil then
+                phase, by, class, item = e.seen_phase, e.seen_by, e.seen_class, e.seen_item
+            end
             if e.status == "closed" and phase then
                 local closer
                 for _, u in ipairs(by and units or {}) do
@@ -253,7 +256,7 @@ function M.recorder()
                 end
                 closings[#closings + 1] = { x = e.x, y = e.y, phase = phase,
                                             closer = by, closerClass = class,
-                                            closerKey = closer and closer.key or nil }
+                                            closerKey = closer and closer.key or nil, item = item }
             end
         end
         return { units = units, deaths = deaths, closings = closings, items = items }
@@ -377,8 +380,8 @@ local function losses(memory)
             local u = byKey[c.closerKey]
             out[#out + 1] = { kind = "tile", k = tileKey(c.x, c.y), t = c.phase,
                               from = from(u),
-                              by = u and { charId = u.charId, classId = u.classId, key = u.key }
-                                  or nil }
+                              by = u and { charId = u.charId, classId = u.classId, key = u.key,
+                                           item = c.item } or nil }
         end
         for _, u in ipairs(tl.units or {}) do
             if u.gone and u.gone.how == "left" then

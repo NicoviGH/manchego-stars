@@ -27,9 +27,10 @@ sent a unit after the thief. The planner's `chanceOf` kept a tile only for a loo
   emptied and kept the item of, with the closer's character and the item, until a drop from
   that closer gives it back. It is passed to the bot as `opts.looted` (`ctx.looted`).
 - **`Goals.looters(board, ctx)`** is the one match of a listed chest to the red still holding
-  its item. That red is alive, of the closer's character, marked US_DROP_ITEM, and holds the item
-  as its last (the item the game gives back). A thief that has escaped, or whose last item is
-  another, holds nothing.
+  its item. That red is alive, the unit seen taking the item (`ctx.looted`'s `unitId`), and holds
+  the item as its last (the item the game gives back) wherever its bag is in sight; one in fog is
+  taken to keep it (amended 2026-12-10, below). A thief seen with another item last holds
+  nothing.
   - One goal per unit: its fall gives one item, so a second chest it emptied of the same item
     waits for the first's drop. The record counts the same way: one drop wins back one chest.
   - Never a recruit (owed, loose or Talkable: vanilla Ch3's Colm comes back with his chest when
@@ -77,3 +78,22 @@ sent a unit after the thief. The planner's `chanceOf` kept a tile only for a loo
   under-read.
 - **A thief that steals from a unit** keeps ADR 0475's forfeit and mend. The loot goal is for a
   chest's item only (the record's `won_back` is the chest's).
+
+## Amended 2026-12-10 (#764): the decision side reads what a player saw
+
+The game's `US_DROP_ITEM` flag, a thief's true bag and a chest emptied in fog are the referee's:
+the record's `won_back`, `missing` and the drop watch read them. A decision is held to ADR 0389
+(only what the player sees decides), ADR 0455 (a fogged enemy is placed where it was last
+seen), ADR 0399 (a retry's remembered enemy plays where it stands) and ADR 0376 decision 3 / ADR
+0386 (a retry knows what earlier attempts showed on screen, and only that). The first version of
+`Goals.looters` broke them: it matched the red by the flag and its last item and placed it on
+its true tile. Now:
+
+- `exploreLog.looted()` and `lost()` list a chest only once its tile stood in sight, and a looter
+  only if the harness saw its act in sight (`tileSeen`, gBmMapFog at the act's tile); the unit
+  id comes with it.
+- `Goals.looters` matches that unit, reads its bag only while it is in sight, and places it
+  with `Goals.seenAt` (in sight; a retry's remembered walk; the last sighting; else the chest).
+- A retry adds the looters it remembers: a chest it has seen gone that an earlier attempt saw
+  the unit of memory key K close makes the red of key K the looter.
+

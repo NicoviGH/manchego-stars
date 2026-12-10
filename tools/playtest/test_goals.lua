@@ -758,8 +758,8 @@ do
           "released: no release made, nothing lost")
 end
 
--- TestLooterIsAGoal (#767): a red that holds a looted chest's item last and is marked
--- US_DROP_ITEM (Goals.looters) is a loot goal: at its tile, worth what the chest was (the chest
+-- TestLooterIsAGoal (#767): a red seen taking a looted chest's item, with that item last in its
+-- bag (Goals.looters), is a loot goal: at its tile, worth what the chest was (the chest
 -- prior), met beside it, every blue its taker, closing when the forecast has it escape ("unit:<id>"
 -- of sight.closings, which is asked to watch it). A reward that needed the chest is not voided
 -- while the looter holds it, and needs the loot goal in its place.
@@ -791,6 +791,11 @@ do
     thief.fogged, ctx.goalRead, ctx.looterRead = true, nil, nil
     Goals.list(board, sight, style, ctx)
     check(watched and watched[131], nil, "loot: a looter in fog is not simulated (its true tile)")
+    sight.knows = function() return true end
+    ctx.goalRead, ctx.looterRead = nil, nil
+    Goals.list(board, sight, style, ctx)
+    check(watched and watched[131], true, "loot: a looter in fog that a retry remembers is simulated (ADR 0399)")
+    sight.knows = nil
     thief.fogged, ctx.goalRead, ctx.looterRead = nil, nil, nil
     check(Goals.beside(Goals.LOOT), true, "loot: met beside it")
     local ledger = Goals.ledger(goals, sight, style, ctx, { ["loot:3,12"] = 0.5 })
@@ -907,6 +912,21 @@ do
     check(goal(memory, { lost = { ["3,12"] = "visit" } }), nil, "remembered looter: a village is no chest")
     local unnamed = Fakeline.memory({ closings = { { x = 3, y = 12, phase = 6 } } })
     check(goal(unnamed, { lost = { ["3,12"] = "chest" } }), nil, "remembered looter: a closer the record does not name")
+    check(goal(memory, { lost = { ["3,12"] = "chest" }, noLoot = { ["3,12"] = true } }), nil,
+          "remembered looter: this attempt saw the act take no item")
+    -- the record saw it take item 0x6C: a bag in sight without it holds nothing; in fog, taken to
+    local withItem = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+        closings = { { x = 3, y = 12, phase = 6, closerKey = key, item = 0x6C } } })
+    local bare = { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                   onField = true, items = { { id = 0x01, uses = 20 } } }
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare), nil,
+          "remembered looter: its bag in sight lacks the item")
+    bare.items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } }
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare) ~= nil, true,
+          "remembered looter: its bag in sight holds it")
+    bare.items, bare.fogged = { { id = 0x01, uses = 20 } }, true
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare) ~= nil, true,
+          "remembered looter: in fog, taken to hold it")
     local seen = goal(memory, { lost = { ["3,12"] = "chest" },
                                 looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C, unitId = 0x70 } } },
                       { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 5, y = 5,

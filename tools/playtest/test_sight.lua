@@ -5167,5 +5167,15 @@ do
           "ramSpans: the GBA's sizes up to the linker's ends, IWRAM's stacks left out")
 end
 
+-- Sight.seenTile (the harness's per-act `tileSeen` and s.unseen's list): a tile is seen when
+-- gBmMapFog is nonzero there (bmmap.c)
+do
+    local m = fakeMem()
+    local mapSYM, cell = bmUnitMap(m)
+    m.w8(cell(1, 0, "gBmMapFog"), 1)
+    check(Sight.seenTile(m, mapSYM, 1, 0), true, "seenTile: a tile the fog map marks seen")
+    check(Sight.seenTile(m, mapSYM, 2, 1), false, "seenTile: a tile in fog")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

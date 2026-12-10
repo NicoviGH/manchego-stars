@@ -179,17 +179,18 @@ end
 
 -- Where the player may place red unit `u` that emptied chest `l` (M.looters' `at`).
 function M.seenAt(u, l, ctx)
-    if not u.fogged then return { x = u.x, y = u.y } end
     local sight = ctx.sight or {}
-    if sight.knows and sight.knows(u) then
+    local how, at = Board.placeOf(u, sight)
+    if how == "known" then
+        -- a retry's enemy plays where it stands (ADR 0399), but a goal steers by what it
+        -- remembers of its walk, not by its true tile
         local t = { charId = u.charId, classId = u.classId, key = sight.keyOf and sight.keyOf(u) }
         local route, from = M.routeOf(t, ctx.style and ctx.style.memory, ctx)
         local st = route and M.stepAt(route, ctx.turn - from)
         if st then return { x = st.x, y = st.y } end
+        return { x = l.x, y = l.y }
     end
-    local g = sight.ghostOf and sight.ghostOf(u)
-    if g then return { x = g.x, y = g.y } end
-    return { x = l.x, y = l.y }
+    return at or { x = l.x, y = l.y }
 end
 
 -- The looters still holding what they took from a chest (#767, R6's Ch16 witnesses): for each
@@ -207,8 +208,9 @@ end
 -- A retry adds the looters it remembers (ADR 0376 decision 3, 0386): a chest this attempt has seen
 -- gone (ctx.lost) that an earlier attempt saw a unit of memory key K close (Timeline.deadlines'
 -- closers, named only when that attempt saw it) is looted by the red of key K on the board now,
--- though this attempt did not see it happen. The item is the chest's own, never read from the
--- thief (`item` nil), and the thief is taken to hold it.
+-- though this attempt did not see it happen. Its item is the one the record saw taken (`item`,
+-- nil when unseen), never read from the thief; a bag in sight without it holds nothing. A tile
+-- this attempt saw closed by an act that took no item (ctx.noLoot) has no looter.
 -- `at` is where the player may place it, never its true tile in fog (ADR 0389: only what the
 -- player sees decides; ADR 0455: a fogged enemy plays from its last-seen tile; ADR 0376
 -- decision 3 and ADR 0386: a retry knows only what an earlier attempt showed on screen): its
@@ -231,23 +233,23 @@ function M.looters(board, ctx)
         for _, k in ipairs(Board.sortedKeys(ctx.lost)) do
             local c = closers[k]
             local x, y = k:match("^(%-?%d+),(%-?%d+)$")
-            local thief = ctx.lost[k] == "chest" and not noted[k] and c and c.key
-                and M.redOf(board, ctx.sight, c)
+            local thief = ctx.lost[k] == "chest" and not noted[k] and not (ctx.noLoot or {})[k]
+                and c and c.key and M.redOf(board, ctx.sight, c)
             if thief then
                 entries[#entries + 1] = { x = tonumber(x), y = tonumber(y), charId = c.charId,
-                                          unitId = thief.id, remembered = true }
+                                          unitId = thief.id, item = c.item, remembered = true }
             end
         end
     end
     for _, l in ipairs(entries) do
         for _, u in ipairs(board and board.units or {}) do
             local last = u.items and u.items[#u.items]
-            -- ADR 0389 (the old read of the drop flag and true bag broke it): the thief the player
-            -- saw take the item (l.unitId, botrun's closedBy; the character
-            -- alone from a record that names none) holds it until seen not to: an enemy in sight
-            -- shows its bag, one in fog is taken to keep it. The game's drop flag is no read
-            -- (a player cannot see it); popup.c sets it on the thief that looted
-            local holds = u.fogged or l.remembered or (last and last.id == l.item)
+            -- ADR 0389: the thief the player saw take the item (l.unitId, botrun's closedBy; the
+            -- character alone from a record that names none) holds it until seen not to: an
+            -- enemy in sight shows its bag, one in fog is taken to keep it. The game's drop flag
+            -- is the referee's (popup.c sets it on the thief that looted): a player cannot see it
+            local holds = u.fogged or (l.remembered and l.item == nil)
+                or (last and last.id == l.item)
             if u.faction == "red" and not u.dead and not taken[u.id] and u.charId == l.charId
                     and (l.unitId == nil or l.unitId == u.id) and holds and not spared(u) then
                 out[#out + 1] = { unit = u, chest = { x = l.x, y = l.y }, item = l.item,
@@ -289,12 +291,14 @@ function M.closings(sight, style, ctx, board)
         local watch = {}
         for id in pairs(ctx.recruitTalkers or {}) do watch[id] = true end
         -- a looter that holds a chest's item (M.looters): when it escapes with it, and its way
-        -- (ADR 0399: a fogged enemy a retry remembers plays, sight.closings leaves it where it
-        -- stands. One only this attempt saw in fog is not simulated, ADR 0389, 0455: it would play
-        -- from its true tile, which no player knows; its goal's path is a retry's remembered walk,
-        -- Goals.list's runOn)
+        -- ADR 0399: a fogged enemy a retry remembers plays, so it is watched and sight.closings
+        -- plays it where it stands. One only this attempt saw in fog is not: it would play from
+        -- its true tile, which no player knows (ADR 0389, 0455); its goal's path is then only a
+        -- retry's remembered walk (Goals.list's runOn)
         for _, l in ipairs(M.looters(board, ctx)) do
-            if not l.unit.fogged then watch[l.unit.id] = true end
+            if not l.unit.fogged or (sight.knows and sight.knows(l.unit)) then
+                watch[l.unit.id] = true
+            end
         end
         -- style.waves: no caller sets it since the guide's claims stopped playing (ADR 0464); it
         -- is the slot #569's remembered waves would fill

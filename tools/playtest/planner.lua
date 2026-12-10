@@ -479,7 +479,11 @@ end
 --           above `played` is the rank's choice.
 -- No new judged read: each plan's per-unit shares were taken in its own judge (st.ownProgress).
 -- The one scan, `tiles`, is a turnsTo per tile of the move set, once per unit the played plan
--- leaves no nearer (memoised by turnsFor's key; the stalled march is what the row exists for).
+-- leaves no nearer for ctx.marchFlat[u.id] phases (M.FLAT_SCAN: a unit that waits one phase for
+-- a door is no gap; memoised by turnsFor's key; the stalled march is what the row exists for).
+-- Written only for a caller that keeps ctx.marchFlat (botrun): other plans skip the record and
+-- each plan's own share (st.ownProgress), the cost of one turnsOn read per assigned unit.
+M.FLAT_SCAN = 2
 function M.marchRecord(assigned, ctx, judged, played, turnsTo, progress)
     local out, mine = {}, {}
     progress(played, mine)
@@ -505,7 +509,7 @@ function M.marchRecord(assigned, ctx, judged, played, turnsTo, progress)
                 row.best = { own = own, admitted = r.admitted, max_die = r.max_die,
                              behind = r.behind, ahead = ahead, played = bestSt == played or nil }
             end
-            if row.played <= M.DUST then
+            if row.played <= M.DUST and ((ctx.marchFlat or {})[u.id] or 0) >= M.FLAT_SCAN then
                 local most = 0
                 for _, t in ipairs(tiles) do
                     local n = turnsTo(u, a.tile, { x = t.x, y = t.y, acted = true }, a.beside)
@@ -3307,7 +3311,7 @@ function M.plan(Bot, board, sight, style, opts)
                                                        gone = M.GONE, released = released })
         -- each unit's own share kept on the plan: the march record reads it per candidate, with no
         -- second read of the turns (best.march)
-        st.ownProgress = {}
+        if ctx.marchFlat then st.ownProgress = {} end
         local gain = progress(st, st.ownProgress)
         -- a skirmish (style.skirmish): the trainees' experience counts as progress
         -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
@@ -4532,7 +4536,8 @@ function M.plan(Bot, board, sight, style, opts)
     local shut = {}
     for _, id in ipairs(best.forfeited) do shut[id] = true end
     best.nearest = nearest   -- the near half of botrun's progress record
-    best.march = M.marchRecord(assigned, ctx, judgedPlans, best, turnsTo, progress)
+    best.march = ctx.marchFlat
+        and M.marchRecord(assigned, ctx, judgedPlans, best, turnsTo, progress) or nil
     best.ledger = {}
     for _, r in ipairs(ledger) do
         best.ledger[#best.ledger + 1] = { id = r.id, kind = r.kind, closes_on = r.closes_on,

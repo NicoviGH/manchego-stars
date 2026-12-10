@@ -493,12 +493,12 @@ function M.enemiesOf(board, sight)
         if o and o.boss and u.faction == "red" and u.charId == o.boss then u.isBoss = true end
         if u.onField and u.faction == "red" then
             if not u.fogged then out[#out + 1] = u end
-            local g = u.fogged and sight.ghostOf and sight.ghostOf(u)
-            if g then
+            local how, at = Board.placeOf(u, sight)
+            if how == "ghost" then
                 local copy = Board.copy(u)
-                copy.x, copy.y, copy.ghost = g.x, g.y, true
+                copy.x, copy.y, copy.ghost = at.x, at.y, true
                 threats[#threats + 1] = copy
-            elseif Board.playsAsSeen(u.fogged, u.fogged and sight.knows and sight.knows(u)) then
+            elseif how then
                 threats[#threats + 1] = u
             end
         end
@@ -4002,7 +4002,10 @@ local function exploring(ctx, sent, barred, triedIn)
     -- (an acted unit keeps its tile on the path alone). Not Goals.list's takerUnits (any unit
     -- that opens it, or that an enemy's key would let), nor botrun's reading of a goal's takers:
     -- those ask who could ever take the goal, this who needs no one's key now.
+    -- A tile closed in fog that no player has seen gone (t.hidden) is asked of the units that
+    -- could use it when it was last listed (t.users): the game's menu no longer offers it.
     local function ownOpener(u, t)
+        if t.hidden then return u.acted or (t.users ~= nil and t.users[u.id] == true) end
         return u.acted or ctx.sight.canExplore(u, t.x, t.y, t.kind)
     end
     -- Whether `u` is as sure of opening `t` as an opener: it opens it itself, or a teammate spares
@@ -4782,12 +4785,17 @@ function M.candidates(board, sight, style, opts)
     -- the tiles closed that no player has seen gone (botrun's exploreLog.hidden): Goals.openTiles
     -- keeps them open, as a player's list does until the tile is in sight
     ctx.hidden = opts and opts.hidden or {}
+    -- the tiles seen closed by an act that took no item: no looter for them (Goals.looters)
+    ctx.noLoot = opts and opts.noLoot or {}
     ctx.stalled = opts and opts.stalled
     -- the weapon-use price (#642): the gold a use of an unpriced weapon costs, or nil (off:
     -- PT_USEPRICE=off, or a sight that cannot price an item)
     local knob = opts and opts.usePrice
     if knob ~= "off" and sight.usePrice then ctx.priceUse = tonumber(knob) or M.RARE_USE end
     ctx.quietGoals = opts and opts.quietGoals or {}
+    -- the march record is written only for a caller that keeps one (botrun): { [unit id] = the
+    -- phases its march row was flat }, Planner.marchRecord's scan gate
+    ctx.marchFlat = opts and opts.marchFlat
     -- memoised for the decision (turnsFor's ctx.keyTurns, obstacleTurns' ctx.ways): the planner
     -- asks it per goal, taker and partial plan, and a unit cut off goes through breachFor and
     -- the field again each time

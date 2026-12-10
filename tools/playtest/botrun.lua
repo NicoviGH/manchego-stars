@@ -483,9 +483,10 @@ end
 
 -- Every village and chest the run saw open, and what became of it (#510 step 9): the record of
 -- how the planner's goals (goals.lua) played out.
---   open(list, turn, usable, unseen)  one read of sight.explorable(); a tile gone from it that we did
---                      not visit was closed by someone else (a pillage, an event). usable(t):
---                      whether a unit could use it now (the game's own check)
+--   open(list, turn, usable, unseen)  one read of sight.explorable(); a tile gone from it that we
+--                      did not visit was closed by someone else (a pillage, an event). usable(t):
+--                      the set of our units (unit id -> true) that could use it now (the game's
+--                      own check), false for none. unseen: the "x,y" tiles the fog hides now
 --   offered(list)      a plan's `explore`: each offer's standing chance to die
 --   visited(a, turn)   our Visit or Chest act was played
 --   failed(a, turn)    it was tried and the harness could not drive it (a full inventory's
@@ -506,11 +507,12 @@ end
 --   fell(charId)       a unit of another side fell to a player unit
 --   joined(party)      the game's party at the end, by charId: a chest whose thief is in it
 --                      came to us with the thief (vanilla Ch3's Colm; Nicolas, 2026-10-30)
+--   noLoot()           the tiles a player saw closed by an act that took no item
 --   hidden()           the tiles closed that no player has seen gone: still open to a decision
 --   lost(), looted()   the decisions' reads: only what a player saw (tile in sight, thief seen);
---                      summary(), missing() and the rest are the game's truth, the referee's
---   looted()           each chest another side emptied and kept the item of, not won back:
---                      { x, y, charId, item } (Goals.looters' read, #767)
+--                      summary(), missing() and the rest are the game's truth, the referee's.
+--                      looted(): each chest another side emptied and kept the item of, not won
+--                      back: { x, y, charId, item, unitId } (Goals.looters' read, #767)
 --   dropMissed()       the drop watch's faults: each chest a thief emptied whose thief then
 --                      fell to a player unit with no drop of that item caught. popup.c marks the
 --                      thief US_DROP_ITEM, so the game gave it: the watch missed it.
@@ -575,9 +577,10 @@ function M.exploreLog()
         for _, k in ipairs(order) do
             local e = tiles[k]
             if not now[k] and not e.by and not e.closed then e.closed = turn end
-            -- ADR 0389 / 0386: what a player knows. A tile gone is known once it stands in sight (`unseen`: the
-            -- "x,y" tiles the fog hides now, nil without fog). The ledger below keeps the game's
-            -- truth for the grade; only lost() and looted(), the decisions' reads, ask this
+            -- ADR 0389, 0386: what a player knows. A tile gone is known once it stands in sight
+            -- (`unseen`: the "x,y" tiles the fog hides now, nil without fog). The ledger keeps the
+            -- game's truth for the grade; lost(), looted(), noLoot() and hidden(), the decisions'
+            -- reads, ask this
             if (e.closed or e.closedBy) and not e.by and not (unseen and unseen[k]) then
                 if not e.known then e.known, e.knownTurn = true, turn end
             end
@@ -608,8 +611,8 @@ function M.exploreLog()
         return out
     end
     -- the "x,y" tiles closed before we took them (a pillage, an event) and that a player has seen
-    -- gone (e.known; ADR 0389, 0386: the decision once read the game's truth here), each to its kind: a reward that needs one is lost (goals.lua). A decision's
-    -- read: summary() and missing() keep the game's truth, the referee's
+    -- gone (e.known; ADR 0389, 0386), each to its kind: a reward that needs one is lost
+    -- (goals.lua). A decision's read: summary() and missing() keep the game's truth, the referee's
     function log.lost()
         local out = {}
         for k, e in pairs(tiles) do
@@ -636,6 +639,9 @@ function M.exploreLog()
         if e and not e.by then
             e.closedBy, e.loot, e.closedPhase, e.closerClass = charId, loot, phase, classId
             e.closerId, e.closerSeen = unitId, seen ~= false
+            -- an act a player watched is known at once, from the player phase after it: without
+            -- this a sighting made mid-phase would wait for open()'s next read (a phase later)
+            if e.closerSeen and not e.known then e.known, e.knownTurn = true, (phase or 0) + 1 end
         end
     end
     -- the tiles a decision still takes as open: closed, and no player has seen them gone (not
@@ -646,6 +652,17 @@ function M.exploreLog()
             local e = tiles[k]
             if not e.by and (e.closed or e.closedBy) and not e.known then
                 out[#out + 1] = { x = e.x, y = e.y, kind = e.kind, users = e.users }
+            end
+        end
+        return out
+    end
+    -- the tiles a player saw closed by an act that took no item (a gold chest, a village): no
+    -- looter holds anything for them, though a retry remembers the closer (Goals.looters)
+    function log.noLoot()
+        local out = {}
+        for k, e in pairs(tiles) do
+            if not e.by and e.known and e.closerSeen and e.closedBy and not e.loot then
+                out[k] = true
             end
         end
         return out
@@ -740,6 +757,7 @@ function M.exploreLog()
                                   or e.knownTurn - 1) or nil,
                               seen_by = e.known and e.closerSeen and e.closedBy or nil,
                               seen_class = e.known and e.closerSeen and e.closerClass or nil,
+                              seen_item = e.known and e.closerSeen and e.loot or nil,
                               won_back = wonBack(e) or nil }
         end
         return out
@@ -1181,6 +1199,34 @@ function M.run(api)
         return turnEventAhead(sight, turn) or (sight.objective and sight.objective.turnsLeft)
     end
     local curPhase, prevPhase                   -- { turn, events = set, read }; prev awaits its reading
+    -- unit id -> { turn, n }: the player phases in a row its march row was flat (no turn cut in the
+    -- plan played): the planner scans a unit's move set for a nearer tile only from the third
+    -- (Planner.marchRecord), the scan being a turnsTo per tile
+    local marchFlat = {}
+    local function marchFlatNow()
+        local out = {}
+        for id, e in pairs(marchFlat) do out[id] = e.n end
+        return out
+    end
+    -- one reading of the plan's march rows: a flat row counts once a phase, a unit with a turn cut
+    -- (or no row) starts again
+    local function noteMarch(rows, turn)
+        local seen = {}
+        for _, row in ipairs(rows or {}) do
+            seen[row.id] = true
+            local e = marchFlat[row.id]
+            if row.played > Goals.DUST then
+                marchFlat[row.id] = nil
+            elseif not e then
+                marchFlat[row.id] = { turn = turn, n = 1 }
+            elseif e.turn ~= turn then
+                e.turn, e.n = turn, e.n + 1
+            end
+        end
+        for id in pairs(marchFlat) do
+            if not seen[id] then marchFlat[id] = nil end
+        end
+    end
     local goalQuiet = {}                        -- goal id -> readings in a row without a new low of its own
     local goalReads = {}                        -- goal id -> its last M.GOAL_QUIET readings (turns)
     -- stalled rows of the last plan's ledger: "x,y" (a village or chest) or "recruit:<charId>"
@@ -1729,7 +1775,10 @@ function M.run(api)
             -- M.REWARD_REASONS. Only the planner counts offers (its plans' `explore`), so a run
             -- without one cannot tell skipped from never offered
             local reason = planned and M.REWARD_REASONS[t.why] or "unknown"
-            if outcome == "won" and planned and stalledRows[t.x .. "," .. t.y] then
+            -- not a tile the game closed: the referee's reason stays its own (a chest emptied in
+            -- fog stays a goal a decision marches on, and may stall, though it was never there)
+            if outcome == "won" and planned and t.why ~= "closed"
+                    and stalledRows[t.x .. "," .. t.y] then
                 reason = "stalled"
             end
             rec.missed_rewards[#rec.missed_rewards + 1] = { x = t.x, y = t.y, kind = t.kind,
@@ -2046,11 +2095,7 @@ function M.run(api)
             end
             if sight.explorable then
                 -- whether any unit could use each tile now: every unit can act at phase start
-                local unseen
-                if sight.fogChapter and sight.fogChapter() and sight.unseen then
-                    unseen = {}
-                    for _, t in ipairs(sight.unseen()) do unseen[Board.tileKey(t.x, t.y)] = true end
-                end
+                local unseen = sight.unseenSet and sight.unseenSet()
                 explore.open(sight.explorable(), turn, function(t)
                     local users, any = {}, false
                     for _, u in ipairs(board.units) do
@@ -2100,6 +2145,7 @@ function M.run(api)
                                      explored = explore.explored(), lost = explore.lost(),
                                      looted = explore.looted(),
                                      hidden = explore.hidden(),
+                                     noLoot = explore.noLoot(),
                                      unpaid = unpaidNow(),
                                      pending = pendingRecruits(sight),
                                      owedRecruits = owedCharIds(),
@@ -2108,6 +2154,7 @@ function M.run(api)
                                                 wear = callsLeft("WEAR_ATTEMPT", "wear") },
                                      seen = seenReds,
                                      quietGoals = quietGoals,
+                                     marchFlat = marchFlatNow(),
                                      -- PT_REPLY=hold: the second phases' old control
                                      reply = api.reply,
                                      -- PT_USEPRICE (#642): the weapon-use price's knob
@@ -2299,6 +2346,7 @@ function M.run(api)
                         end
                         explore.offered(plan and plan.explore)
                         readNearest(plan)
+                        if plan then noteMarch(plan.march, turn) end
                         if shadow then
                             shadow.t, shadow.ref, shadow.turn = "shadow", plan and plan.ref, turn
                             trace(shadow)
