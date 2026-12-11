@@ -767,6 +767,82 @@ function M.shop(gold, stock, party, short)
     return out
 end
 
+-- ── what the shop sells (#711: vanilla Ch19, six chests, a White Gem held and no gold) ──────
+-- What the wanted plan (M.shop: the essentials and the keys, never the upgrades) costs at the
+-- buyers' own prices, against a purse without a limit. The purse falling short of it is what
+-- M.sales closes.
+function M.wanted(stock, party, short)
+    local cost = 0
+    for _, p in ipairs(M.shop(math.huge, stock, party, short)) do cost = cost + p.price end
+    return cost
+end
+
+-- Whether the bot may sell `it`: only the game's "money" kind (api.convoy's read: no use effect,
+-- gems and gold bars) that the game says a shop buys (`sell`, its price), and that opens no lock
+-- for any roster unit. Keys, seals, potions and weapons are never sold: their kind is not money,
+-- and a key read as money for a holder it opens nothing for (a Lockpick in a bag that is no
+-- thief's) is held back by the `opens` check.
+local function sellable(it)
+    if it.kind ~= "money" or (it.sell or 0) <= 0 then return false end
+    for _, f in pairs(it["for"] or {}) do
+        if f.opens and (f.opens.chests or f.opens.doors) then return false end
+    end
+    return true
+end
+
+-- M.sales(gap, party, convoy) -> acts: what to sell for the `gap` of gold the purse lacks. The
+-- items are the fielded bags' and the convoy's money items (`sellable`). The smallest sell price
+-- that closes the gap alone goes first; when none does, the largest, and the rule runs again on
+-- what is left, until the gap closes or nothing is left. A convoy item is taken first by the unit
+-- with the most room (the supply's own take), then sold from that bag. acts = { act = "take" |
+-- "sell", unit, item, uses, price (sell only), why }. Pure.
+function M.sales(gap, party, convoy)
+    local list = {}
+    for _, u in ipairs(party) do
+        for _, it in ipairs(u.items or {}) do
+            if sellable(it) then list[#list + 1] = { it = it, unit = u.charId } end
+        end
+    end
+    local room = {}
+    for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #(u.items or {}) end
+    for _, it in ipairs(convoy or {}) do
+        if sellable(it) then list[#list + 1] = { it = it, from = "convoy" } end
+    end
+    -- a stable order, so equal prices sell the same item each run
+    for i, e in ipairs(list) do e.i = i end
+    table.sort(list, function(a, b)
+        if a.it.sell ~= b.it.sell then return a.it.sell < b.it.sell end
+        return a.i < b.i
+    end)
+    local acts, lacking = {}, gap
+    while gap > 0 and #list > 0 do
+        local pick
+        for k, e in ipairs(list) do
+            if e.it.sell >= gap then pick = k break end
+        end
+        pick = pick or #list
+        local e = table.remove(list, pick)
+        if e.from == "convoy" then
+            local at
+            for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                if room[o.u.charId] > 0 then at = o.u break end
+            end
+            -- no room anywhere: this one stays; the next is tried
+            if at then
+                e.unit = at.charId
+                acts[#acts + 1] = { act = "take", unit = e.unit, item = e.it.id, uses = e.it.uses,
+                                    why = "a money item to sell" }
+            end
+        end
+        if e.unit then
+            acts[#acts + 1] = { act = "sell", unit = e.unit, item = e.it.id, uses = e.it.uses,
+                price = e.it.sell, why = "the wanted plan costs " .. lacking .. " more than the purse" }
+            gap = gap - e.it.sell
+        end
+    end
+    return acts
+end
+
 -- ── the convoy gives back (#510 comment 6872948037; the party plan's PR 2) ─────────────────
 -- Every "can this unit use it" is the game's own answer, handed in per unit as an item's
 -- `for[charId] = { usable, promotes, gains }` (harness.lua api.convoy: CanUnitUseWeapon /
@@ -870,6 +946,17 @@ local function takeWeapons(L, party)
     end
 end
 
+-- The chest tiles a chapter's demands count (`locks`: the tiles a key may still be needed for,
+-- else `need`): the one read of a chapter's chests, the key supply's and the campaign's memory
+-- of the most any chapter had.
+function M.chestLocks(demands)
+    local n = 0
+    for _, d in ipairs(demands or {}) do
+        if d.kind == "chests" then n = n + (d.locks or d.need or 1) end
+    end
+    return n
+end
+
 -- The keys a chapter's chests and doors need (#699: vanilla Ch21's two chests, a Chest Key in
 -- the convoy and nobody holding one -- 134 of 135 recorded attempts missed a chest). A `demands`
 -- entry of kind chests or doors wants one use per lock tile it counts (`locks`: the tiles a key
@@ -882,7 +969,13 @@ end
 -- then (ties to party order): the take costs it nothing, and a full bag gives first what
 -- Bot.fullBag would send, so the next in order is tried when that gives nothing up. What the
 -- convoy cannot give either is returned, { [kind] = uses still wanted }: the shop buys it.
-local function takeKeys(L, party, demands)
+-- `most` (nil: none) is the most chest tiles any chapter the campaign has played had: a chest key
+-- is wanted for that many, not for this chapter's chests alone (vanilla Ch19, #711: the army
+-- reached its six chests with no opener, its Lockpick worn out by the chapters before). What
+-- the army holds beyond this chapter's own locks (a bag's spare uses, the convoy's) answers it
+-- first; the rest joins `short.chests`. The takes above stay for this chapter's locks: the
+-- reserve is only bought.
+local function takeKeys(L, party, demands, most)
     local short = {}   -- kind -> the lock uses still wanted (the return)
     local spare = {}   -- a held item -> its uses not yet counted against a lock
     local function left(it)
@@ -894,9 +987,10 @@ local function takeKeys(L, party, demands)
         spare[it] = spare[it] - n
         return want - n
     end
+    local function opensKind(it, charId, kind) return (forUnit(it, charId).opens or {})[kind] end
     for _, d in ipairs(demands or {}) do
         if d.kind == "chests" or d.kind == "doors" then
-            local function opens(u, it) return (forUnit(it, u.charId).opens or {})[d.kind] end
+            local function opens(u, it) return opensKind(it, u.charId, d.kind) end
             local want, held = d.locks or d.need or 1, {}
             for _, u in ipairs(party) do
                 for _, it in ipairs(L.bags[u.charId]) do
@@ -932,6 +1026,26 @@ local function takeKeys(L, party, demands)
             -- what neither the bags nor the convoy open: the shop's to buy (Bot.shop, #711)
             if want > 0 then short[d.kind] = (short[d.kind] or 0) + want end
         end
+    end
+    local extra = (most or 0) - M.chestLocks(demands)
+    if extra > 0 then
+        -- the uses still unspent that open a chest: a bag's, for the unit holding it (a Lockpick
+        -- only for a thief), and the convoy's, for any roster unit that it opens for
+        local spareUses = 0
+        for charId, bag in pairs(L.bags) do
+            for _, it in ipairs(bag) do
+                if opensKind(it, charId, "chests") then spareUses = spareUses + left(it) end
+            end
+        end
+        for _, it in ipairs(L.pool) do
+            for charId in pairs(it["for"] or {}) do
+                if opensKind(it, charId, "chests") then
+                    spareUses = spareUses + left(it)
+                    break
+                end
+            end
+        end
+        if extra > spareUses then short.chests = (short.chests or 0) + extra - spareUses end
     end
     return short
 end
@@ -1026,11 +1140,12 @@ end
 --   2. Weapons and staves from the convoy, the unarmed first (takeWeapons), so the shop buys
 --      only what storage cannot give.
 --   3. The key a chapter's chests or doors need when no fielded unit holds one (takeKeys;
---      `demands` = api.needs', nil without a prep screen).
+--      `demands` = api.needs', nil without a prep screen; `most`, the campaign's most chest
+--      tiles of any chapter so far, is the reserve takeKeys leaves to the shop).
 -- A full bag gives first what Bot.fullBag would send. acts = { act = "give" | "take" | "use",
 -- unit = charId, item = id, uses, seal = true (a use that promotes) | nil, why }. Second value:
 -- `short` = { [kind] = the lock uses neither the bags nor the convoy open }, Bot.shop's keys.
-function M.supply(party, convoy, benched, demands)
+function M.supply(party, convoy, benched, demands, most)
     local L = ledger(party, convoy, true, benched)
     local function giveBack(list, fielded)
         for _, u in ipairs(list or {}) do
@@ -1046,7 +1161,7 @@ function M.supply(party, convoy, benched, demands)
     giveBack(party, true)
     giveBack(benched, false)
     takeWeapons(L, party)
-    local short = takeKeys(L, party, demands)
+    local short = takeKeys(L, party, demands, most)
     return L.acts, short
 end
 

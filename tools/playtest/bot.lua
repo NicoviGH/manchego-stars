@@ -201,9 +201,15 @@
 --   pick reads such a unit as holding them (harness.lua api.needs), so a unit the supply or
 --   the shop can arm ranks as armed, by the game's own numbers, not as the unarmed unit it is
 --   now, and a thief whose Lockpick is stored answers the chapter's chests (#711).
--- Bot.supply(party, convoy, benched, demands) -> acts, short: before the shop, what the roster
+-- Bot.supply(party, convoy, benched, demands, most) -> acts, short: before the shop, what the roster
 --   (benched units too) gives the convoy because it cannot use it this chapter, and the weapons
 --   and keys the fielded units take from it; `short`, the lock uses still wanted per kind.
+--   `most`, the most chest tiles any chapter so far had (the campaign keeps it), is a reserve:
+--   the chest uses held beyond this chapter's own locks answer it, the rest joins short.chests.
+--   Bot.chestLocks(demands) -> the chest tiles a chapter's demands count.
+-- Bot.wanted(stock, party, short) -> gold, what Bot.shop's plan costs with no limit on the purse;
+--   Bot.sales(gap, party, convoy) -> acts: what to sell for a `gap` of gold, only money items (ADR
+--   0513), { act = "take" | "sell", unit, item, uses, price, why }.
 --   Bot.uses(party, convoy, style) -> acts: after the shop, the seals and boosters they take
 --   and use; style.sealAt is the level a seal is used at (#639). Their docstrings have the
 --   rules.

@@ -591,6 +591,7 @@ local CALLBACK_NAMES = {
     [SYM.StatScreen_OnIdle] = "stat_screen_input",
     [SYM.HbMoveCtrl_OnIdle] = "help_box_input",
     [SYM.Shop_Loop_BuyKeyHandler] = "shop_buy_input",
+    [SYM.Shop_Loop_SellKeyHandler] = "shop_sell_input",
     [SYM.WorldMap_Loop] = "world_map_input",
 }
 local PREP_CALLBACK_NAMES = {
@@ -836,10 +837,11 @@ local function observeController()
     put("shop", shop)
     if shop and not shop.starting then
         -- struct ShopState (bmshop.h): the list's hand is head_loc; IsShopPageScrolling is
-        -- bg2_off ~= hand_loc * px_per_line. ProcShop.shopItemCount is +0x5A.
+        -- bg2_off ~= hand_loc * px_per_line. ProcShop.shopItemCount is +0x5A, unitItemCount
+        -- (the sell list's rows: the buyer's bag) +0x5B.
         local st = SYM.sShopState
         observation.shop = {
-            cursor = ru16(st), count = ru8(shop.addr + 0x5A),
+            cursor = ru16(st), count = ru8(shop.addr + 0x5A), bag = ru8(shop.addr + 0x5B),
             scrolling = ru16(st + 0x0C) ~= ru16(st + 0x06) * ru16(st + 0x08),
         }
     end
@@ -4688,6 +4690,9 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
         f.kind = "heal"
     elseif ru8(data + K.ITEM_USE_EFFECT) == 0 then
         f.kind = "money"
+        -- what a shop pays (Bot.sales): the game's own answer, nil when it buys none (IA_UNSELLABLE)
+        f.sell = call(SYM.IsItemSellable, { value }) ~= 0
+            and call(SYM.GetItemSellPrice, { value }) or nil
     else
         f.kind = "other"
     end
@@ -5011,7 +5016,7 @@ INSPECT.campaignApi = function(game)
             -- gives back (campaign.lua M.startRecord)
             return { chapter = played, carried = saved.carried or {},
                      carriedUnknown = saved.carried == nil, bots = saved.bots,
-                     unarmed = saved.unarmed }
+                     unarmed = saved.unarmed, chests = saved.chests }
         end
         local stalled = INSPECT.watch("arrive")
         -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the
@@ -5393,6 +5398,76 @@ INSPECT.campaignApi = function(game)
         return nil, "the purchase did not finish within its allowance"
     end
 
+    -- One sale through the game's own shop screen, the way api.buy buys: the shop opens for the
+    -- unit, the Buy/Sell prompt (Buy is its yes) is answered Sell, the hand walks the unit's bag
+    -- (Shop_Loop_SellKeyHandler) to the item's slot, A asks the price (a yes), and the purse
+    -- rises. Done when the purse is up and the shop is closed. The shop is the first one the
+    -- world map has open (api.stock): any of them buys at the item's own price.
+    api.sell = function(p)
+        local s = api.stock()[1]
+        local u = s and BOARD.find("blue", p.unit)
+        local row = u and INSPECT.slotOf(u.addr, p.item, p.uses)
+        if not row then
+            return nil, string.format("no open shop, unit or item for %d:%d", p.unit, p.item)
+        end
+        local startGold = gold()
+        INSPECT.gameCalls(function(call)
+            call(SYM.StartShopScreen, { u.addr, s.shop.list, C.SHOP_TYPE[s.shop.kind], 0 })
+        end, true)
+        local stalled = INSPECT.watch("shop")
+        local listed = false   -- the sell list has been up: a prompt after it is the price's
+        for _ = 1, C.shopSteps do
+            local obs = observeController()
+            local state = controllerState(obs)
+            if stalled(obs, state) then return nil, "the shop stalled (see the inspect snapshot)" end
+            local sold = gold() > startGold
+            local ok = true
+            if state == "player_map_idle" and not PROCS.find(SYM.gProcScr_Shop) then
+                if sold then return true end
+                return nil, "the shop closed before the sale"
+            elseif state == "dialogue_wait" then
+                ok = INSPECT.advanceDialogue(120)
+            elseif state == "yes_no_choice" then
+                -- Before the sale: Sell at the greeting (its no), then the price's yes. After it,
+                -- B leaves the greeting.
+                local want = (listed and not sold) and "yes" or "no"
+                if sold then
+                    ok = guardedInput("cancel_choice", "B", "the shop's prompt closes", INSPECT.promptClosed, 120)
+                elseif obs.choice.current ~= want then
+                    ok = guardedInput("select_" .. want, want == "yes" and "LEFT" or "RIGHT",
+                        want .. " is highlighted", function(after)
+                            return after.choice ~= nil and after.choice.current == want
+                        end, 60)
+                else
+                    ok = guardedInput("answer_" .. want, "A", "the prompt takes " .. want,
+                        INSPECT.promptClosed, 120)
+                end
+            elseif state == "shop_sell" then
+                listed = true
+                local c = obs.shop.cursor
+                if sold then
+                    ok = guardedInput("shop_leave", "B", "the list closes", function(after)
+                        return controllerState(after) ~= "shop_sell"
+                    end, 120)
+                elseif c ~= row then
+                    local down = c < row
+                    ok = guardedInput(down and "shop_next" or "shop_previous", down and "DOWN" or "UP",
+                        "the hand moves", function(after)
+                            return after.shop ~= nil and after.shop.cursor ~= c
+                        end, 60)
+                else
+                    ok = guardedInput("shop_sell", "A", "the price is asked", function(after)
+                        return controllerState(after) ~= "shop_sell"
+                    end, 120)
+                end
+            else
+                yield()
+            end
+            if not ok then return nil, "the shop refused an input in " .. tostring(state) end
+        end
+        return nil, "the sale did not finish within its allowance"
+    end
+
     -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster
     -- (a copy; the one handed in is not changed), or nil when the game gives the party no
     -- convoy (HasConvoyAccess: bmcontainer.c, by chapter). Every convoy item gets the game's
@@ -5465,6 +5540,13 @@ INSPECT.campaignApi = function(game)
                 f.uses, f.index = c.uses, c.index
                 f.kind = f.kind or "other"
                 f["for"] = forAll(c)
+                -- a money item (gems, gold bars) is told apart for Bot.sales, which takes it to
+                -- a bag and sells it: read for the first unit, the kind it has in a bag (a key
+                -- opens a lock for someone, so `for` says it is none)
+                if f.kind == "other" and all[1] then
+                    local x = facts(all[1].addr, c, true)
+                    if x.kind == "money" then f.kind, f.sell = "money", x.sell end
+                end
                 out[#out + 1] = f
             end
             return out, bags

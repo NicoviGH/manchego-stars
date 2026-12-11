@@ -219,11 +219,13 @@ end
 -- start, oldest first, each once in a row; nil when a start it was resumed from never kept them
 -- (ADR 0417: montecarlo.py resume says such a start is stale). unarmed = the give acts of a
 -- skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes them back, a
--- resumed one too.
-function M.startRecord(game, ch, snap, carried, bots, unarmed)
+-- resumed one too. chests = the most chest tiles any chapter before this start had (Bot.supply's
+-- `most`: a key reserve for the next chapter's chests); nil in a start saved before it was kept,
+-- which resumes with none until a chapter with chests is played.
+function M.startRecord(game, ch, snap, carried, bots, unarmed, chests)
     return { game = game, chapter = ch, gold = snap.gold, party = snap.party,
              convoy = snap.convoy, shops = snap.shops, carried = carried, bots = bots,
-             unarmed = unarmed }
+             unarmed = unarmed, chests = chests }
 end
 
 -- The bots that played every chapter before the next start: `bots` with this run's version
@@ -244,7 +246,8 @@ end
 
 -- Between the chapter's start and its first move: the team, the shops, the seals. `need` is
 -- the chapter's api.needs (nil without a prep screen); `carried` the last cleared team (on the
--- scout lap, scouted). Returns the team ({ deploy, reasons, pick }; deploy = the units fielded; pick = the whole pick for
+-- scout lap, scouted); `chests` the most chest tiles any chapter played so far had (the key
+-- reserve, Bot.supply). Returns the team ({ deploy, reasons, pick }; deploy = the units fielded; pick = the whole pick for
 -- the attempt's record, { cap, demands, units = { { charId, group, forced, carried, answers =
 -- the demand ids it answers, why ("benched" for one left out), covers } }, uncovered = the
 -- ids of the demands of another kind than an enemy class that a roster unit answers and no
@@ -252,7 +255,7 @@ end
 -- }, so a pick can be read without the worker's log) or nil, why when the harness could not do
 -- a step, and, once the supply has begun, the team so far (its supply and buys: the acts that
 -- ran before the failed one).
-local function between(api, style, followed, need, carried, first, limit, unarm, rearm)
+local function between(api, style, followed, need, carried, first, limit, unarm, rearm, chests)
     local Bot = api.Bot
     local roster = api.roster()
     local cap, cwhy = api.cap()
@@ -365,7 +368,7 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     end
     if convoy then
         local acts
-        acts, short = Bot.supply(fielded, convoy, benched, need and need.demands)
+        acts, short = Bot.supply(fielded, convoy, benched, need and need.demands, chests)
         local ok, why = apply(acts)
         if not ok then return nil, "supply: " .. why, team end
         fielded = fieldedNow(false)   -- the shop weighs the bags only
@@ -373,8 +376,9 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     team.buys, team.short = {}, short
     -- The shop's record (what reaches the chapter line, prep[n].shop): the gold before and after,
     -- the reserve the upgrades stopped at, each purchase with its price and why, and the sales
-    -- (none: nothing is sold). Gold is the purse read back, never the plan's arithmetic. The
-    -- essentials and keys first; then the hoard (Bot.upgrade) from the bags re-read after them.
+    -- (only money items, and only for a wanted plan the purse cannot pay: #711). Gold is the
+    -- purse read back, never the plan's arithmetic. The sales first, then the essentials and
+    -- keys; then the hoard (Bot.upgrade) from the bags re-read after them.
     local gold0 = api.gold()
     team.shop = { gold_before = gold0, bought = {}, sold = {}, stored = {} }
     -- `price` is what the purse paid, read before and after each buy: the listing is not it
@@ -409,17 +413,42 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         end
         return true
     end
-    local ok, why = purchase(Bot.shop(gold0, api.stock(), fielded, short))
+    -- A wanted plan the purse cannot pay (essentials and keys: never the upgrades) sells money
+    -- items first: the gap is the plan's list price over the purse, and the bags and convoy are
+    -- weighed (api.convoy: each item's kind and sell price) only when there is a gap. A convoy
+    -- item is taken to a bag, then sold from it, through the game's own shop screen.
+    local stock = api.stock()
+    local gap = Bot.wanted(stock, fielded, short) - gold0
+    if gap > 0 then
+        local weighed, stored = fieldedNow(true)
+        for _, a in ipairs(Bot.sales(gap, weighed, stored or {})) do
+            local before = api.gold()
+            local ok, why = api[a.act](a)
+            if not ok then
+                team.shop.gold_after = api.gold()
+                return nil, a.act .. ": " .. tostring(why), team
+            end
+            if a.act == "take" then
+                team.supply[#team.supply + 1] = a
+            else
+                team.shop.sold[#team.shop.sold + 1] = { item = a.item, price = api.gold() - before,
+                                                        from_charId = a.unit, why = a.why }
+            end
+        end
+        fielded = fieldedNow(false)
+    end
+    local gold1 = api.gold()
+    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short))
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()
-    local plan, info = Bot.upgrade(now, gold0 - now, api.stock(), after)
+    local plan, info = Bot.upgrade(now, gold1 - now, stock, after)
     team.shop.reserve = info.reserve
     ok, why = purchase(plan)
     if not ok then return nil, why, team end
     team.shop.gold_after = api.gold()
-    api.log(string.format("campaign: shop gold %d -> %d, reserve %d, %d bought",
-        gold0, team.shop.gold_after, info.reserve, #team.shop.bought))
+    api.log(string.format("campaign: shop gold %d -> %d, reserve %d, %d bought, %d sold",
+        gold0, team.shop.gold_after, info.reserve, #team.shop.bought, #team.shop.sold))
     -- Re-read after the shop: a seal bought changes what each unit holds. Without a convoy only
     -- what a unit carries can be used.
     fielded, convoy = fieldedNow(true)
@@ -566,6 +595,9 @@ function M.run(api)
         local unarmed
         -- the bots that played every chapter before this start (ADR 0417); nil: unknown
         local bots, arrived = nil, false
+        -- the most chest tiles any chapter played so far had (a start record keeps it: Bot.supply's
+        -- key reserve; M.startRecord)
+        local chestsSeen = 0
         -- this world map stop: the chapter before it, its trainees (fixed at its first band, with
         -- the curve they are behind), every unit's growth then, the skirmishes finished, the
         -- nodes skipped; `cur`, the skirmish under way: its node, the state kept before the walk,
@@ -683,7 +715,8 @@ function M.run(api)
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind, unarmed)
+                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind, unarmed,
+                                       chestsSeen)
             if not team then return nil, bwhy end
             cur.unarmed, cur.rearmed = team.unarmed or {}, #(team.rearmed or {})
             -- the trainees credited are the stop's still behind, whatever the curve of this
@@ -748,6 +781,7 @@ function M.run(api)
             if arrived then bots = M.withBot(bots, info.instrument) else bots = at.bots end
             arrived = true
             api.seed(ch)
+            chestsSeen = at.chests or chestsSeen
             if at.carried then
                 carried = {}
                 for _, charId in ipairs(at.carried) do carried[charId] = true end
@@ -761,7 +795,7 @@ function M.run(api)
                     table.sort(list)
                 end
                 local ok, swhy = api.save(ch, M.startRecord(info.game, ch, api.snapshot(ch), list,
-                                                            bots, rearm))
+                                                            bots, rearm, chestsSeen))
                 if not ok then return "crashed", "save: " .. tostring(swhy) end
                 if api.startOnly == ch then
                     return "done", string.format("chapter %d's start is saved", ch)
@@ -786,6 +820,9 @@ function M.run(api)
                 need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0, convoy0 or {}))
             end
             entry.demands = need and need.demands or nil
+            -- a player who has met a six-chest chapter expects more: the key reserve (Bot.supply)
+            -- is this chapter's chests or the most any chapter before it had
+            chestsSeen = math.max(chestsSeen, Bot.chestLocks(entry.demands))
             local tried = {}
             -- the scout lap's best unclean win so far (M.scoutBetter): its state, record, team
             local kept
@@ -831,7 +868,7 @@ function M.run(api)
                 end
                 entry.attempts = entry.attempts + 1
                 local team, bwhy, partial = between(api, style, followed, need, carried, nil, nil,
-                                                    nil, rearm)
+                                                    nil, rearm, chestsSeen)
                 -- what the shop bought and the convoy gave, one entry an attempt (each attempt
                 -- loads the start and preps again), the acts that ran before a failed one too
                 -- (they changed the bags); montecarlo.py's records_of files each on its

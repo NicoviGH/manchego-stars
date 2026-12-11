@@ -403,6 +403,9 @@ WANTED = [
     # campaign.lua (#510 step 9 PR E): between chapters, the game's own shop, rules and world map.
     'StartShopScreen',          # opens the Armory/Vendor screen for a unit over a stock list
     'Shop_Loop_BuyKeyHandler',  # the shop's item list key handler (bmshop.c)
+    'Shop_Loop_SellKeyHandler', # the shop's sell list key handler (bmshop.c)
+    'IsItemSellable',           # whether a shop buys the item (IA_UNSELLABLE, a price of 0)
+    'GetItemSellPrice',         # what a shop pays for the item: half its cost
     'sShopState',               # struct ShopState: head_loc +00, hand_loc +06, px_per_line +08,
                                 # bg2_off +0C (IsShopPageScrolling compares the last two)
     'GetItemPurchasePrice',     # what the shop charges this unit for an item (Silver Card included)

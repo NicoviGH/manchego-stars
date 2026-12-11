@@ -67,7 +67,8 @@ SIGHT = ['gBmMapRange', 'gBmMapMovement', 'gBattleActor', 'gBattleTarget', 'gRNS
          'GenerateExtendedMovementMap', 'CanUnitSeize', 'GetUnitEquippedWeapon',
          'UpdateAllPhaseHealingAIStatus', 'SetupUnitInventoryAIFlags', 'gAiItemConfigTable']
 # campaign.lua's between-chapter reads and calls (#510 step 9 PR E).
-CAMPAIGN = ['StartShopScreen', 'Shop_Loop_BuyKeyHandler', 'sShopState', 'GetItemPurchasePrice',
+CAMPAIGN = ['StartShopScreen', 'Shop_Loop_BuyKeyHandler', 'Shop_Loop_SellKeyHandler',
+            'IsItemSellable', 'GetItemSellPrice', 'sShopState', 'GetItemPurchasePrice',
             'CanUnitUseWeapon', 'CanUnitUsePromotionItem', 'ProcScr_WorldMapMain',
             'WorldMap_Loop', 'gGMData', 'gWMNodeData', 'GetNextUnclearedNode', 'MakeNewItem',
             'IsCharacterForceDeployed', 'HasConvoyAccess', 'AddItemToConvoy',

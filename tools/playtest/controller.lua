@@ -111,6 +111,32 @@ local function idleOf(observation, name)
     return p and p.idle or nil
 end
 
+-- One of the shop's two lists (the buy list and the sell list, each its own key handler): the
+-- rule for `state` matches while the shop is in `idle`. The other list's idle is that rule's, and
+-- any other idle is the shop fading, opening or closing: its prompts are talk choices and
+-- dialogue, which the rules above already took. Neither list takes input while a page scrolls
+-- (the key handlers return before reading A or B: IsShopPageScrolling), so a press then is lost.
+local SHOP_IDLES = { shop_buy = "shop_buy_input", shop_sell = "shop_sell_input" }
+local function shopList(observation, state, idle)
+    if not proc(observation, "shop") then return rejected("shop proc absent") end
+    if not idleIs(observation, "shop", idle) then
+        for other, name in pairs(SHOP_IDLES) do
+            if other ~= state and idleIs(observation, "shop", name) then
+                return rejected("the shop is in its " .. other .. " list")
+            end
+        end
+        return matched("transition", string.format("shop idle=%s, not its list",
+            tostring(idleOf(observation, "shop"))), true)
+    end
+    if not observation.shop then
+        return matched("transition", "shop live with no observed list structure")
+    end
+    if observation.shop.scrolling then
+        return matched("transition", "the shop list is scrolling")
+    end
+    return matched(state, "shop in its " .. state .. " list")
+end
+
 -- "absent" and "live but in another callback" are different bugs with different fixes,
 -- so the rejection has to distinguish them by name.
 local function missIs(observation, name, wanted)
@@ -482,24 +508,13 @@ local RULES = {
         -- the list between them. Below the prompts (a save or intro screen outranks a proc blocked under it), above
         -- player_phase: a map shop blocks the player phase under it.
         name = "shop_buy",
-        check = function(observation)
-            if not proc(observation, "shop") then return rejected("shop proc absent") end
-            -- Outside the list the shop is fading, opening or closing: its prompts are talk
-            -- choices and dialogue, which the rules above already took.
-            if not idleIs(observation, "shop", "shop_buy_input") then
-                return matched("transition", string.format("shop idle=%s, not its list",
-                    tostring(idleOf(observation, "shop"))), true)
-            end
-            if not observation.shop then
-                return matched("transition", "shop live with no observed list structure")
-            end
-            -- The key handler returns before reading A or B while a page scrolls
-            -- (IsShopPageScrolling), so a press then is lost.
-            if observation.shop.scrolling then
-                return matched("transition", "the shop list is scrolling")
-            end
-            return matched("shop_buy", "shop in Shop_Loop_BuyKeyHandler")
-        end,
+        check = function(observation) return shopList(observation, "shop_buy", "shop_buy_input") end,
+    },
+    {
+        -- The same shop's sell list (Shop_Loop_SellKeyHandler): the buyer's own bag, one row an
+        -- item (#711: the bot sells a money item for a wanted plan the purse cannot pay).
+        name = "shop_sell",
+        check = function(observation) return shopList(observation, "shop_sell", "shop_sell_input") end,
     },
     {
         -- The world map's free cursor (ProcScr_WorldMapMain in WorldMap_Loop, worldmap_main.c):
@@ -768,6 +783,14 @@ function M.legalActions(observation)
         if shop.cursor > 0 then add(actions, "shop_previous", "UP", "shop.head_loc") end
         if shop.cursor < shop.count - 1 then add(actions, "shop_next", "DOWN", "shop.head_loc") end
         add(actions, "shop_buy", "A", "shop.head_loc", shop.cursor)
+        add(actions, "shop_leave", "B", "shop.on_b")
+    elseif state == "shop_sell" then
+        -- Shop_Loop_SellKeyHandler: the hand walks the buyer's bag (`bag` rows), A asks the price
+        -- of the row under it, B leaves the list for the "anything else?" prompt.
+        local shop = observation.shop
+        if shop.cursor > 0 then add(actions, "shop_previous", "UP", "shop.head_loc") end
+        if shop.cursor < shop.bag - 1 then add(actions, "shop_next", "DOWN", "shop.head_loc") end
+        add(actions, "shop_sell", "A", "shop.head_loc", shop.cursor)
         add(actions, "shop_leave", "B", "shop.on_b")
     elseif state == "world_map_idle" then
         -- WorldMap_LoopExt: L on a node moves the cursor to the next open one (and off a node,
