@@ -379,10 +379,6 @@ WANTED = [
     'GetItemMaxUses',           # an item's full uses (bmitem.c)
     'GetUnitMagBy2Range',       # Physic's reach, Mag/2: a staff of reach 0 (bmunit.c; ADR 0421)
     'GetClassData',             # a class's struct: costs, MOV, attributes (bmunit.c)
-    'gClassData',               # struct ClassData[] (GetClassData: + id - 1): a promoted
-                                # class's caps and gains, for Board.potential
-    'gPromoJidLut',             # u8[][2], each class's promotion branches (classchg-data.c),
-                                # for Board.potential
     'gpAi1Table',               # AI scripts by index (cp_data.c): a looter's holds
     'gpAi2Table',               # AI_CMD_PILLAGE (vanilla's are AI2 0x04/0x05)
     'CountRedUnits',            # every red not dead, rescued and hidden ones too: a Rout's count

@@ -417,6 +417,15 @@ local function sightOf(o)
     end
     local s = {
         objective = o.objective or { kind = "rout" },
+        -- the experience `u` would earn killing `e` (sight.killExp, the game's count): the
+        -- test's, else the kill count of `u`'s forecasts on `e`, 0 without one
+        killExp = o.killExp or function(u, e)
+            local best = 0
+            for _, f in pairs(((o.fc or {})[u.id] or {})[e.id] or {}) do
+                if f.exp then best = math.max(best, f.exp.kill or 0) end
+            end
+            return best
+        end,
         -- the march field from a tile (sight.march): the test's field, none when it has none
         -- `open` (no holder bars it): the test's openField when it gives one
         march = function(u, tile, open)
@@ -6199,9 +6208,9 @@ do
     local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
     local _, rec, cost = Planner.plan(B, b2, s2, sk)
     check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
-    -- (cost.steered stays a floor: the strong kill's charge screens its plan out before the
-    -- judge, and only judged plans are compared, so this pick is not counted as steered)
-    check(cost and cost.steered, nil, "skirmish credit: a plan screened out is not counted")
+    -- the strong kill is charged the trainee's forgone 15 (not A's own 40), so its plan is
+    -- judged beside the trainee's, and the pick is counted as the credit's
+    check(cost and cost.steered, true, "skirmish credit: the judged strong kill lost to the credit")
     local W = Planner.WEIGHTS.careful
     check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
           "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
@@ -6217,6 +6226,28 @@ do
     local b3, s3 = sureKills(taught(1, 20, 40), taught(1, 8, 10))
     local _, r3 = Planner.plan(B, b3, s3, sk)
     check(attacker(r3), 2, "skirmish credit: the trainee kills, not the strong unit")
+    -- the charge is what the kill takes from the trainees, not what it teaches the striker: a
+    -- promoted unit's kill teaches it 2 (run tr764: Seth, 25 kills a skirmish, the trainees 1 to
+    -- 2), the trainee's of the same enemy 40. Charged at the striker's 2, the plan by the strong
+    -- unit (no march) outranked the trainee's march; charged at the trainee's 40 it does not
+    check(Planner.traineeCredit(W, sk, 0x01, 2, 1, 40), -W.exp * 40,
+          "skirmish credit: a strong kill is charged the trainee's forgone experience")
+    check(Planner.traineeCredit(W, sk, 0x01, 2, 1), -W.exp * 2,
+          "skirmish credit: with no forgone read, the striker's own")
+    -- in the rank: the promoted A's sure kill teaches A 2, the trainee C's of the same E 40. The
+    -- trainee's plan leads A's by both experiences in skirmish progress (its credit 40, A's
+    -- charge the 40 C forgoes), never by 40 + A's own 2
+    local b5, s5 = sureKills(taught(1, 1, 2), taught(1, 20, 40))
+    local _, r5 = Planner.plan(B, b5, s5, sk)
+    local function progressOf(rec, unitId)
+        for _, c in ipairs(rec and rec.considered or {}) do
+            if (" " .. c.rank.key):find(" " .. unitId .. ">attack@") then return c.rank.progress end
+        end
+    end
+    local pA, pC = progressOf(r5, 1), progressOf(r5, 2)
+    local want = Planner.skirmishProgress(W, sk, W.exp * (40 + 40))
+    check(pA and pC and math.abs((pC - pA) - want) < 1e-9, true,
+          "skirmish credit: a strong kill's charge is the trainee's forgone 40, not the striker's 2")
     -- with no trainee in reach the strong unit still kills: the rout outranks the charge
     local A = blue(0x01, 0, 0, 0)
     local C = blue(0x02, 1, 2, 0)
@@ -14458,19 +14489,6 @@ do
     local seen = {}
     for _, id in ipairs(t.ids) do seen[id] = true end
     check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")
-    -- the potential (Board.potential): the highest trains first, and one whose trained ceiling
-    -- stays under every unit it would replace (the team at or above the curve: 1, 2, 3, 5 with
-    -- 140, 115, 120, 130) does not train. 6 and 8 are equally behind; 7 is less behind
-    local pots = { [1] = 140, [2] = 115, [3] = 120, [4] = 110, [5] = 130, [6] = 125, [7] = 150,
-                   [8] = 135 }
-    local withPot = {}
-    for i, x in ipairs(units) do
-        withPot[i] = {}
-        for k, v in pairs(x) do withPot[i][k] = v end
-        withPot[i].potential = pots[x.charId]
-    end
-    check(table.concat(B.trainees(withPot, team).ids, ","), "7,8,6",
-          "potential: the highest trains first; one under the bar (4: 110 < 115) does not")
     -- a forced lord behind the curve trains: the game fields it, so it should grow
     local lordBehind = { u(1, 3, { forced = true }), u(2, 9), u(3, 10), u(4, 8) }
     check(table.concat(B.trainees(lordBehind, { [1] = true, [2] = true, [3] = true, [4] = true }).ids,

@@ -6310,6 +6310,26 @@ function M.new(outer)
         end)
     end
 
+    -- The experience `u` would earn killing `e`, by the game's own count (M.expOf's kill read,
+    -- GetBattleUnitExpGain with its special cases: a gorgon egg's 50, the Demon King's 0, no gain
+    -- at the level cap) on battle units holding copies of both units' structs (the Unit sits at
+    -- +00 of a battle unit). Asked for a unit that strikes nothing this decision (a skirmish's
+    -- trainee, the planner's charge on a strong unit's kill); inside a sandbox, which puts the
+    -- battle units back. Memoised on both units' keys.
+    function s.killExp(u, e)
+        local k = ownKey("killexp", u, "-") .. "|" .. ownKey("killexp", e, "-")
+        if own[k] == nil then
+            own[k] = sandbox(function(call)
+                for off = 0, Board.UNIT_SIZE - 1 do
+                    api.write8(S.gBattleActor + off, mem.u8(u.addr + off))
+                    api.write8(S.gBattleTarget + off, mem.u8(e.addr + off))
+                end
+                return M.expOf(api, call, S, "actor").kill
+            end)
+        end
+        return own[k]
+    end
+
     -- Each unit's max HP as the game reads it, GetUnitMaxHp: maxHP plus the equipped weapon's
     -- HP bonus, the cap AddUnitHp holds every heal to (bmunit.c). Set on each unit as `maxhp`,
     -- the misses asked in one sandbox.

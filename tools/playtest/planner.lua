@@ -262,10 +262,14 @@ function M.skirmishProgress(W, style, trained)
 end
 
 -- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
--- skirmish a non-trainee's kill (`kill`: its chance) is charged the same credit: the band's
--- experience is all the skirmish is for, and a kill a strong unit takes is experience no trainee
--- gets (run trs6: two escorts took 16 of 21 kills, most on their own phase while trainees
--- waited). Its chip is not charged: it softens for a trainee to finish. Pure.
+-- skirmish a non-trainee's kill (`kill`: its chance) is charged what it takes from the trainees:
+-- `forgone`, the experience a fielded trainee would have earned killing the same enemy (the
+-- planner's st.forgoneOf), else the striker's own `exp`. The band's experience is all the
+-- skirmish is for, and a kill a strong unit takes is experience no trainee gets (run trs6: two
+-- escorts took 16 of 21 kills, most on their own phase while trainees waited). Charging the
+-- striker's own experience priced a promoted unit's kill at almost nothing (run tr764: Seth's
+-- 2 experience a kill, 25 kills a skirmish, the trainees 1 to 2). Its chip is not charged: it
+-- softens for a trainee to finish. Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
 -- style.trainees' ids as a set (nil: no trainees), built once per trainees table
 local function traineeSet(style)
@@ -279,11 +283,14 @@ local function traineeSet(style)
     end
     return set
 end
-function M.traineeCredit(W, style, charId, exp, kill)
+function M.traineeCredit(W, style, charId, exp, kill, forgone)
     local set = traineeSet(style)
-    if not set or exp <= 0 then return 0 end
-    if set[charId] then return W.exp * M.TRAINEE_EXP * exp end
-    if style.skirmish and kill and kill > 0 then return -W.exp * M.TRAINEE_EXP * exp * kill end
+    if not set then return 0 end
+    if set[charId] then return exp > 0 and W.exp * M.TRAINEE_EXP * exp or 0 end
+    if style.skirmish and kill and kill > 0 then
+        local taken = forgone or exp
+        if taken > 0 then return -W.exp * M.TRAINEE_EXP * taken * kill end
+    end
     return 0
 end
 
@@ -661,7 +668,8 @@ local function score(act, st, W, style, reads)
             -- at the HP the plan leaves the target: a kill an earlier blow of the plan set up is
             -- this unit's, so the plan's chip and finish train the finisher
             local exp = taught(f.exp, f.joint, hp, act.unitHp)
-            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill)
+            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill,
+                                         st.forgoneOf and st.forgoneOf(e))
             v = v + W.dealt * earned * target + W.kill * kill * worth + W.exp * exp + fx.trained
         end
         if f.counters then
@@ -1311,9 +1319,35 @@ function M.plan(Bot, board, sight, style, opts)
         if h == nil then h = sight.terrainHeal(e); healMemo[e.id] = h end
         return h
     end
+    -- in a skirmish, the experience a strong unit's kill of red `e` takes from the trainees: the
+    -- most a fielded trainee would earn killing it (sight.killExp, the game's count), read once
+    -- an enemy for the whole search. Required there: without it the charge would fall back on
+    -- the striker's own experience, the near-nothing a promoted unit earns (run tr764: Seth
+    -- took 25 kills a skirmish, his own 2 experience each charged ~0.06 turns)
+    local forgoneOf
+    local trainingSet = style and style.skirmish and traineeSet(style)
+    if trainingSet then
+        local killExp = assert(sight.killExp, "planner.lua: a skirmish's sight gives no killExp")
+        local learners = {}
+        for _, u in ipairs(board.units) do
+            if u.faction == "blue" and u.onField and not u.dead and trainingSet[u.charId] then
+                learners[#learners + 1] = u
+            end
+        end
+        local memo = {}
+        forgoneOf = function(e)
+            local x = memo[e.id]
+            if x == nil then
+                x = 0
+                for _, u in ipairs(learners) do x = math.max(x, killExp(u, e)) end
+                memo[e.id] = x
+            end
+            return x
+        end
+    end
     local start = { score = 0, base = 0, acts = {}, expect = {}, used = {}, tiles = {},
                     gone = {}, enemyHp = {}, hp = {}, took = {}, recruitHit = {}, win = 0,
-                    fought = {}, healed = {}, healOf = healOf,
+                    fought = {}, healed = {}, healOf = healOf, forgoneOf = forgoneOf,
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
                     gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
@@ -2097,7 +2131,8 @@ function M.plan(Bot, board, sight, style, opts)
                     recruits = st.recruits, loose = st.loose, loots = st.loots,
                     gameOver = st.gameOver,
                     kill = copy(st.kill), carry = copy(st.carry), wear = copy(st.wear),
-                    redWear = copy(st.redWear), changeKey = st.changeKey, healOf = st.healOf }
+                    redWear = copy(st.redWear), changeKey = st.changeKey, healOf = st.healOf,
+                    forgoneOf = st.forgoneOf }
         n.acts[#n.acts + 1] = a
         -- what the board should show after it (M.surprise): a Talk or a kill takes its target
         -- off the enemy side (score's fx.gone)

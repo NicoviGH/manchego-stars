@@ -131,49 +131,6 @@ do
     check(p.heals and not p.fights, true, "a staff rank alone heals and does not fight")
 end
 
--- Board.potential: the HP, Pow, Skl, Spd, Def expected at the ceiling. A trainee class (level
--- cap 10) promotes twice (gPromoJidLut), the better branch counts, each tier's caps hold; a
--- promoted class with no branch has only its levels left
-do
-    local m = fakeMem()
-    local sym = { gClassData = CLASS_BASE + 0x54, gPromoJidLut = 0x08900000 }
-    for k, v in pairs(SYM) do sym[k] = v end
-    local function class(id, caps, gains, attrs)
-        local c = CLASS_BASE + id * 0x54
-        m.w8(c + 0x04, id)
-        m.w32(c + 0x28, attrs or 0)
-        for k = 1, 5 do
-            m.w8(c + 0x13 + k - 1, caps[k])
-            m.w8(c + 0x22 + k - 1, gains and gains[k] or 0)
-        end
-    end
-    -- 5: a trainee class (CA_MAXLEVEL10) -> 6 or 7 -> 8
-    class(5, { 30, 10, 10, 10, 10 }, nil, Board.CA_MAXLEVEL10)
-    class(6, { 50, 20, 20, 20, 20 }, { 2, 1, 1, 1, 1 })
-    class(7, { 40, 15, 15, 15, 15 }, { 9, 9, 9, 9, 9 })
-    class(8, { 60, 30, 30, 30, 30 }, { 3, 2, 2, 2, 2 })
-    class(9, { 60, 25, 25, 25, 25 }, nil, Board.CA_PROMOTED)
-    m.w8(sym.gPromoJidLut + 5 * 2, 6); m.w8(sym.gPromoJidLut + 5 * 2 + 1, 7)
-    m.w8(sym.gPromoJidLut + 6 * 2, 8); m.w8(sym.gPromoJidLut + 7 * 2, 8)
-    putUnit(m, SYM.gUnitArrayBlue, 0, { charId = 4, classId = 5, level = 1 })
-    putUnit(m, SYM.gUnitArrayBlue, 1, { charId = 5, classId = 9, level = 18 })
-    local a, b = SYM.gUnitArrayBlue, SYM.gUnitArrayBlue + 0x48
-    for k, off in ipairs({ 0x12, 0x14, 0x15, 0x16, 0x17 }) do
-        m.w8(a + off, ({ 20, 5, 5, 5, 5 })[k])
-        m.w8(b + off, ({ 40, 20, 20, 20, 20 })[k])
-    end
-    for k, v in ipairs({ 100, 50, 50, 50, 50 }) do m.w8(CHAR_BASE + 4 * 0x34 + 0x1C + k - 1, v) end
-    for k, v in ipairs({ 100, 100, 100, 100, 100 }) do m.w8(CHAR_BASE + 5 * 0x34 + 0x1C + k - 1, v) end
-    local mem = { u8 = m.u8, s8 = m.s8, u16 = m.u16, u32 = m.u32 }
-    -- trainee: 9 levels to 10 -> 29, 9.5 x4 (under the caps 30/10); branch 6: +2/+1 -> 31, 10.5,
-    -- then 19 levels -> 50 (cap), 20 x4 (cap) = 130; then 8: +3/+2 -> 53, 22 x4, 19 levels -> 60
-    -- (cap), 30 x4 (cap 30) = 180. Branch 7's caps of 15 hold its tier back (40 + 15 x4, then
-    -- 8: 60 + 26.5 x4 = 166), so the best branch, 6, counts
-    check(Board.potential(mem, sym, a), 180, "potential: a trainee class's two promotions, capped each tier")
-    -- promoted, L18: 2 levels at 100% -> 42, 22 x4 = 130; no branch
-    check(Board.potential(mem, sym, b), 130, "potential: a promoted unit has only its levels left")
-end
-
 -- Board.itemRange: a staff has no attack reach; a bow reads 2-2; a sword 1-1. Which item a unit
 -- attacks with is the game's answer (sight.lua), so the board read carries no reach.
 do

@@ -339,63 +339,6 @@ function Board.growth(mem, addr)
              fights = fights, heals = heals }
 end
 
--- What a unit becomes once trained (army growth: prep.lua M.trainees): the HP, Pow, Skl, Spd and
--- Def it is expected to hold at its ceiling, summed. From its stats now (struct Unit +12 maxHP,
--- +14 pow .. +17 def), every level its class still gives (to 10 under CA_MAXLEVEL10, a trainee
--- class; to UNIT_LEVEL_MAX otherwise) gains each stat's character growth / 100 (the expected
--- value of bmbattle.c's GetStatIncrease roll), held under the class's caps (+13..+17); then each
--- promotion the game offers (gPromoJidLut[class], the branch menu's two rows, classchg-data.c)
--- adds the new class's promotion gains (+22..+26, ApplyUnitDefaultPromotion), capped by its
--- caps, and levels on from 1. The best branch counts. A pre-promoted unit has only its levels
--- left; a trainee class has two promotions ahead. Ignores the Lck and Res a level also gives,
--- like combatGrowth, and the growth boost (Afa's Drops).
-Board.UNIT_LEVEL_MAX = 20                  -- include/bmunit.h UNIT_LEVEL_MAX
-Board.TRAINEE_LEVEL_MAX = 10               -- CheckBattleUnitLevelUp: level 10 under CA_MAXLEVEL10
-Board.CA_MAXLEVEL10 = 1 << 19
-Board.CLASS_SIZE = 0x54                    -- sizeof(struct ClassData)
-Board.CLASS_CAPS, Board.CLASS_PROMO_GAINS = 0x13, 0x22
-Board.UNIT_COMBAT_STATS = { 0x12, 0x14, 0x15, 0x16, 0x17 }
-Board.PROMO_BRANCHES = 2                   -- gPromoJidLut[][2]
-function Board.potential(mem, SYM, addr)
-    local ch = mem.u32(addr)
-    local growth, now = {}, {}
-    for k, off in ipairs(Board.UNIT_COMBAT_STATS) do
-        now[k] = mem.s8(addr + off)
-        growth[k] = mem.u8(ch + Board.CHAR_GROWTHS + k - 1)
-    end
-    -- GetClassData: gClassData + (id - 1)
-    local function classAt(id) return SYM.gClassData + (id - 1) * Board.CLASS_SIZE end
-    local function walk(cls, level, stats, seen)
-        local top = (mem.u32(cls + 0x28) & Board.CA_MAXLEVEL10) ~= 0 and Board.TRAINEE_LEVEL_MAX
-            or Board.UNIT_LEVEL_MAX
-        local grown, sum = {}, 0
-        for k = 1, #stats do
-            grown[k] = math.min(stats[k] + growth[k] * math.max(0, top - level) / 100,
-                                mem.s8(cls + Board.CLASS_CAPS + k - 1))
-            sum = sum + grown[k]
-        end
-        local best, id = sum, mem.u8(cls + 0x04)
-        for b = 0, Board.PROMO_BRANCHES - 1 do
-            local next = mem.u8(SYM.gPromoJidLut + id * Board.PROMO_BRANCHES + b)
-            -- `seen`: a table that loops back to a class walked already ends the walk
-            if next ~= 0 and not seen[next] then
-                local ncls = classAt(next)
-                local promoted = {}
-                for k = 1, #grown do
-                    promoted[k] = math.min(grown[k] + mem.u8(ncls + Board.CLASS_PROMO_GAINS + k - 1),
-                                           mem.s8(ncls + Board.CLASS_CAPS + k - 1))
-                end
-                seen[next] = true
-                best = math.max(best, walk(ncls, 1, promoted, seen))
-                seen[next] = nil
-            end
-        end
-        return best
-    end
-    local cls = mem.u32(addr + 0x04)
-    return math.floor(walk(cls, mem.s8(addr + 0x08), now, { [mem.u8(cls + 0x04)] = true }) + 0.5)
-end
-
 -- The bag of the unit at `addr`: { { id, uses }... }, empty slots left out.
 function Board.items(mem, addr)
     local items = {}
@@ -844,12 +787,7 @@ function Board.bind(mem, SYM)
         hits = function() return Board.hits(mem, SYM) end,
         isBoss = function(addr) return Board.isBoss(mem, addr) end,
         items = function(addr) return Board.items(mem, addr) end,
-        -- with what it becomes once trained (Board.potential)
-        growth = function(addr)
-            local g = Board.growth(mem, addr)
-            g.potential = Board.potential(mem, SYM, addr)
-            return g
-        end,
+        growth = function(addr) return Board.growth(mem, addr) end,
         convoyItems = function() return Board.convoyItems(mem, SYM) end,
         convoyFault = function() return Board.convoyFault(mem, SYM) end,
         occupied = function(x, y) return Board.occupied(mem, SYM, x, y) end,
