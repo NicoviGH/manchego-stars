@@ -267,8 +267,12 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     if cap then
         local groups, maxima = api.teamGroups()
         for _, u in ipairs(roster) do u.group = groups[tostring(u.classId)] end
+        -- a story chapter fields the army's trainees (Bot.trainees over the whole roster, behind
+        -- the carried team's curve) after the map's demands; a skirmish names its own (`first`)
+        local trainees = not limit and Bot.trainees(roster, carried).ids or nil
         team = Bot.team({ roster = roster, cap = cap, maxima = maxima, demands = need.demands,
                           answers = need.answers, strength = need.strength, carried = carried,
+                          trainees = trainees,
                           style = Bot.applyClaims(followed, { deploy = { table.unpack(first or {}) } }) })
         local said, answered, fielded = {}, {}, {}
         team.pick = { cap = cap, demands = need.demands, units = {} }
@@ -467,15 +471,20 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         ok, why = apply(team.unarmed)
         if not ok then return nil, "unarm: " .. why, team end
     end
-    -- who trains this attempt (Bot.trainees): the fielded units behind the team's level curve,
+    -- who trains this attempt (Bot.trainees): the fielded units behind the army's level curve,
     -- read after the seals (a promotion changes who is behind). Only a fielded unit earns in a
-    -- chapter, so a benched one takes no slot here (it trains in a skirmish).
-    local inTeam, onField = {}, {}
+    -- chapter, so a benched one takes no slot here (it trains in a skirmish). The curve is the
+    -- carried team's (the army that played the last chapter), the fielded team's when nothing
+    -- is carried: the fielded trainees (Bot.team's "train") would pull a curve of their own
+    -- down to their level and credit nobody.
+    local inTeam, onField, curveTeam = {}, {}, {}
     for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
+    local curveSet = next(carried) and carried or inTeam
     for _, u in ipairs(api.roster()) do
         if inTeam[u.charId] then onField[#onField + 1] = u end
+        if curveSet[u.charId] then curveTeam[#curveTeam + 1] = u end
     end
-    team.trainees = Bot.trainees(onField, inTeam)
+    team.trainees = Bot.trainees(onField, inTeam, Bot.levelCurve(curveTeam))
     local ids = {}
     for _, charId in ipairs(team.trainees.ids) do ids[#ids + 1] = string.format("0x%02X", charId) end
     api.log(string.format("campaign: trainees %s (the team's level curve %s)",
@@ -502,16 +511,24 @@ M.SKIRMISH_PREFIX = "SKIRMISH "
 -- fought is gone until the next chapter, so three is every band a stop can hold (about 60 s of
 -- CPU each, run trs3)
 M.SKIRMISHES_PER_STOP = 3
--- A skirmish fields the trainees still behind and SKIRMISH_ESCORTS strong units, a forced lord
--- among them: enough to hold a monster band off a trainee (the careful style's cap still
--- guards every unit, and a loss is loaded back), few enough that the kills fall to the trainees
-M.SKIRMISH_ESCORTS = 2
+-- A skirmish fields the first SKIRMISH_TRAINEES of the trainees still behind (the stop's order:
+-- the most to gain first) and SKIRMISH_ESCORTS escorts, the strongest units, a forced lord among
+-- them: a wall of strong units around a trainee or two (docs/research 0010, GF-TRAINQA), the
+-- strongest armed and the others' weapons put away (Bot.unarm), so the kills fall to the
+-- trainees. Every trainee behind and the escorts least above the curve (the earlier rule)
+-- fielded up to seven weak units: of the 73 stops of the four Ch19-start campaigns 7 won, 57
+-- failed both tries, most losing four to seven units, and the trainee named at 20 of 20 stops
+-- (s4005's Ross) reached Ch19 at level 2. Three escorts: the
+-- forced lord takes one whatever its level (s4005's Eirika was level 3 after Ch8), leaving the
+-- armed keeper and one wall.
+M.SKIRMISH_TRAINEES = 2
+M.SKIRMISH_ESCORTS = 3
 
 -- The escorts: units of the carried team (`carried`, a set) alive in `growth`, no trainee
 -- (`trainees`, ids), able to fight and at or above the curve `target` (a forced unit at any
--- level); a forced unit first
--- (the game fields it anyway), then the least far above the curve (the strongest, a promoted
--- unit or a lord, last: they would take the kills). At most `n`. Pure.
+-- level); a forced unit first (the game fields it anyway), then the strongest (the highest
+-- experience level: the wall that holds a band off the trainees; the planner charges a
+-- skirmish kill it takes, and Bot.unarm leaves only the strongest a weapon). At most `n`. Pure.
 function M.escorts(growth, carried, trainees, target, n)
     local skip = {}
     for _, id in ipairs(trainees) do skip[id] = true end
@@ -527,7 +544,7 @@ function M.escorts(growth, carried, trainees, target, n)
     end
     table.sort(list, function(a, b)
         if a.forced ~= b.forced then return a.forced end
-        if a.level ~= b.level then return a.level < b.level end
+        if a.level ~= b.level then return a.level > b.level end
         return a.i < b.i
     end)
     local out = {}
@@ -692,6 +709,7 @@ function M.run(api)
                 campaign = info.campaign, game = info.game, seed = info.seed,
                 after_chapter = stop.after, index = stop.count + 1, node = cur.node,
                 chapter = cur.chapter, trainees = stop.trainees, behind = cur.behind,
+                training = cur.training,
                 units = deploy, outcome = outcome, why = why,
                 exp = Bot.growthRecord(start, growth, rec and rec.kills),
                 kills_enemy_phase = rec and rec.kills_enemy_phase,
@@ -700,8 +718,9 @@ function M.run(api)
                 tries = cur.tries, reloads = cur.reloads, deaths_reloaded = cur.deathsReloaded,
                 turns = last and last.turns, cpu_s = os.clock() - cur.clock }))
         end
-        -- one try at the skirmish `at` arrived at (its prep screen): the trainees still behind,
-        -- then SKIRMISH_ESCORTS strong units (M.escorts), no more
+        -- one try at the skirmish `at` arrived at (its prep screen): the first
+        -- SKIRMISH_TRAINEES trainees still behind, then SKIRMISH_ESCORTS strong units
+        -- (M.escorts), no more
         local function skirmish(at)
             cur.chapter = at.chapter
             local style = { aggression = "careful", claims = {}, route = route,
@@ -714,19 +733,22 @@ function M.run(api)
                 need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0,
                                                    api.convoy(roster0) or {}))
             end
-            local first = { table.unpack(cur.behind) }
+            local train = { table.unpack(cur.behind, 1, math.min(#cur.behind, M.SKIRMISH_TRAINEES)) }
+            local first = { table.unpack(train) }
+            -- the other trainees still behind are no escort: they wait for the next skirmish
             for _, id in ipairs(M.escorts(api.growth(), carried, cur.behind,
                                           stop.trainees.target, M.SKIRMISH_ESCORTS)) do
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind, unarmed,
+                                       #train + M.SKIRMISH_ESCORTS, train, unarmed,
                                        chestsSeen)
             if not team then return nil, bwhy end
             cur.unarmed, cur.rearmed = team.unarmed or {}, #(team.rearmed or {})
-            -- the trainees credited are the stop's still behind, whatever the curve of this
-            -- small team says
-            style.trainees = { ids = cur.behind, target = stop.trainees.target }
+            cur.training = train
+            -- the trainees credited are the ones this skirmish fields, whatever the curve of
+            -- this small team says
+            style.trainees = { ids = train, target = stop.trainees.target }
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n))
             local rec = api.play(style, {}, n, team.pick, dice)

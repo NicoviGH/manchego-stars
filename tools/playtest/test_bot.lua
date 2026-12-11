@@ -2137,6 +2137,37 @@ test_team_forced_past_the_ceiling_claims_under_it()
 -- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
 -- never ahead of a demand's answerer
 local function test_team_fields_the_dancer_while_a_slot_is_left()
+
+-- the trainees (t.trainees, Bot.trainees' order) are fielded after the map's demands and the
+-- dancer, ahead of a stronger fill, while fewer than TRAINEES_MAX of them are fielded (one in
+-- for a demand counts)
+local function test_team_fields_the_trainees_ahead_of_the_fill()
+    local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
+                     teamUnit(3, 0x03, "dancer", { refresher = true }), teamUnit(4, 0x04, "axe"),
+                     teamUnit(5, 0x05, "lance") }
+    local demands = { { id = "enemy1", need = 1 } }
+    local strength = { [0x01] = { enemy1 = 9 }, [0x02] = { enemy1 = 8 }, [0x04] = { enemy1 = 1 },
+                       [0x05] = { enemy1 = 1 } }
+    local p = team({ roster = roster, cap = 4, demands = { { id = "chests", need = 1 } },
+                     answers = { [0x02] = { chests = true } }, strength = strength,
+                     trainees = { 0x05, 0x04 } })
+    check(csv(p.deploy), "2,3,5,4", "trainees: after the demand and the dancer, ahead of the fill")
+    check(p.reasons[0x05].why, "train", "trainees: the reason is the training")
+    -- at most TRAINEES_MAX trainees, a demand's answerer among them counting
+    check(B.TRAINEES_MAX, 5, "trainees: the guides' five")
+    local big = { teamUnit(1, 0x01, "magic") }
+    for i = 2, 8 do big[i] = teamUnit(i, i, "sword") end
+    p = team({ roster = big, cap = 8, demands = { { id = "chests", need = 1 } },
+               answers = { [0x02] = { chests = true } }, strength = { [0x01] = { chests = 9 } },
+               trainees = { 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 } })
+    check(csv(p.deploy), "2,3,4,5,6,1,7,8",
+          "trainees: the answerer counts, four more train, the sixth waits for the fill")
+    check(p.reasons[0x07].why, "fill", "trainees: past the five, a trainee is fill")
+    -- none named: the fill as before
+    p = team({ roster = roster, cap = 3, demands = demands, strength = strength })
+    check(csv(p.deploy), "3,1,2", "trainees: none named, the strongest fill")
+end
+test_team_fields_the_trainees_ahead_of_the_fill()
     local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
                      teamUnit(3, 0x03, "dancer", { refresher = true }) }
     local demands = { { id = "enemy1", need = 1 } }
@@ -14455,6 +14486,9 @@ do
     -- the benched L1 (8) trains too (a skirmish fields it); the promoted and the lord at the
     -- curve do not
     check(table.concat(t.ids, ","), "6,8,4,7", "the units below the curve, benched too, furthest behind first")
+    -- a curve the caller read off another team (campaign.lua: the carried team's) stands
+    check(table.concat(B.trainees(units, team, 3).ids, ","), "6,8,4",
+          "a given curve: only the units below it train")
     local seen = {}
     for _, id in ipairs(t.ids) do seen[id] = true end
     check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")

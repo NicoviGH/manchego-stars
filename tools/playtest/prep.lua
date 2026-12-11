@@ -257,6 +257,28 @@ function M.team(t)
     -- ahead of the fill, while a slot is left
     local dancer = best(function(c) return c.refresher and 1 or 0 end)
     if dancer then take(dancer, { why = "dance" }) end
+    -- the trainees (M.trainees' order): the guides field their 3 to 5 growing units on the
+    -- story maps, where the experience is (docs/research 0010: "mostly train on story maps").
+    -- A unit chosen to train only by its slot in the fill was benched for its low strength,
+    -- the very reason it trains: vanilla s4005 fielded the named trainee Ross in 2 of 58
+    -- story attempts from Ch4 to Ch19 and he reached Ch19 at level 2. Taken after the map's
+    -- demands and the dancer, ahead of the fill, while fewer than TRAINEES_MAX trainees are
+    -- fielded (one already in for a demand counts)
+    local isTrainee, fieldedTrainees = {}, 0
+    for _, id in ipairs(t.trainees or {}) do isTrainee[id] = true end
+    for _, id in ipairs(deploy) do
+        if isTrainee[id] then fieldedTrainees = fieldedTrainees + 1 end
+    end
+    for _, id in ipairs(t.trainees or {}) do
+        if fieldedTrainees >= M.TRAINEES_MAX then break end
+        for _, u in ipairs(roster) do
+            if u.charId == id and fits(u) then
+                take(u, { why = "train" })
+                fieldedTrainees = fieldedTrainees + 1
+                break
+            end
+        end
+    end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end
@@ -306,14 +328,16 @@ end
 -- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
 -- only a unit that gains no more (exp 0xFF), came promoted, or stands at the curve already is
 -- out. A unit with neither weapon nor staff rank (a dancer) earns no credit the planner counts,
--- so it takes no slot. -> { ids = { charId... } (the most stat points to gain catching up
--- first), target = the level curve (nil: no team) }. Pure.
-function M.trainees(units, team)
+-- so it takes no slot. `target` (optional): the curve, read by the caller off a team other
+-- than `units` (campaign.lua: the carried team's, whose units are not all fielded). -> { ids =
+-- { charId... } (the most stat points to gain catching up first), target = the level curve
+-- (nil: no team) }. Pure.
+function M.trainees(units, team, target)
     local inTeam = {}
     for _, u in ipairs(units) do
         if team[u.charId] then inTeam[#inTeam + 1] = u end
     end
-    local target = M.levelCurve(inTeam)
+    target = target or M.levelCurve(inTeam)
     local function levelOf(u) return u.expLevel or u.level end
     -- a healer that keeps up: one of the team at or above the curve
     local healerUp = false
