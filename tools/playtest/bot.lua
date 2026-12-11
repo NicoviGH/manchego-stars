@@ -162,7 +162,7 @@
 --   prep screen fields (#510 plan comment, "Party selection"). t = { roster, cap,
 --   maxima = {[group] = n}, demands = {{ id, kind, need, locks }...}, answers = {[charId] =
 --   {[demandId] = true}}, strength = {[charId] = {[demandId] = n}}, carried = {[charId] = true},
---   style, trainees = {charIds}|nil }. Each roster entry carries `group`, the
+--   style }. Each roster entry carries `group`, the
 --   caller's read of team_groups.py (the bot weighs no class); a unit without one raises.
 --   A demand is what the map asks (an enemy class, chests, fog...), `kind` sight.demandsOf's
 --   name for what it is ("enemy" for an enemy class; a demand without one raises), `need` how
@@ -176,12 +176,10 @@
 --   first listed) gets, of those units, the one answering the most open demands (ties: a
 --   carried unit, then the earlier joiner = slot order). A demand nobody fitting answers is
 --   passed over. Then the unit that refreshes an ally (a roster entry's `refresher`, the
---   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then the
---   trainees (`trainees`, Bot.trainees' order), while a slot is left and fewer than
---   Bot.TRAINEES_MAX of them are fielded already. Then fill: the
+--   game's CA_DANCE | CA_PLAY: the Dance the planner plays), while a slot is left. Then fill: the
 --   highest strength on the biggest demand (largest need, first listed), same ties. Everything after the forced units obeys `maxima`: a full group benches
 --   the later joiner, even if a slot stays empty.
---   reason = { why = "forced"|"claim"|"covers"|"dance"|"train"|"fill", demands = {ids} (covers),
+--   reason = { why = "forced"|"claim"|"covers"|"dance"|"fill", demands = {ids} (covers),
 --   carried = bool }. No transfer rule is decided yet, so `give` is always empty.
 -- Bot.shop(gold, stock, party, short) -> {{ unit = charId, item }...}, one entry per purchase in the
 --   order made, each naming the unit it is for (FE8's shop screen buys into the inventory of

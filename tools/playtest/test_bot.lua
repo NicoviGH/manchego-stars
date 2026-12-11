@@ -2133,37 +2133,6 @@ local function test_team_forced_past_the_ceiling_claims_under_it()
 end
 test_team_forced_past_the_ceiling_claims_under_it()
 
--- the trainees (t.trainees, Bot.trainees' order) are fielded after the map's demands and the
--- dancer, ahead of a stronger fill, while fewer than TRAINEES_MAX of them are fielded (one in
--- for a demand counts)
-local function test_team_fields_the_trainees_ahead_of_the_fill()
-    local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
-                     teamUnit(3, 0x03, "dancer", { refresher = true }), teamUnit(4, 0x04, "axe"),
-                     teamUnit(5, 0x05, "lance") }
-    local demands = { { id = "enemy1", need = 1 } }
-    local strength = { [0x01] = { enemy1 = 9 }, [0x02] = { enemy1 = 8 }, [0x04] = { enemy1 = 1 },
-                       [0x05] = { enemy1 = 1 } }
-    local p = team({ roster = roster, cap = 4, demands = { { id = "chests", need = 1 } },
-                     answers = { [0x02] = { chests = true } }, strength = strength,
-                     trainees = { 0x05, 0x04 } })
-    check(csv(p.deploy), "2,3,5,4", "trainees: after the demand and the dancer, ahead of the fill")
-    check(p.reasons[0x05].why, "train", "trainees: the reason is the training")
-    -- at most TRAINEES_MAX trainees, a demand's answerer among them counting
-    check(B.TRAINEES_MAX, 5, "trainees: the guides' five")
-    local big = { teamUnit(1, 0x01, "magic") }
-    for i = 2, 8 do big[i] = teamUnit(i, i, "sword") end
-    p = team({ roster = big, cap = 8, demands = { { id = "chests", need = 1 } },
-               answers = { [0x02] = { chests = true } }, strength = { [0x01] = { chests = 9 } },
-               trainees = { 0x02, 0x03, 0x04, 0x05, 0x06, 0x07 } })
-    check(csv(p.deploy), "2,3,4,5,6,1,7,8",
-          "trainees: the answerer counts, four more train, the sixth waits for the fill")
-    check(p.reasons[0x07].why, "fill", "trainees: past the five, a trainee is fill")
-    -- none named: the fill as before
-    p = team({ roster = roster, cap = 3, demands = demands, strength = strength })
-    check(csv(p.deploy), "3,1,2", "trainees: none named, the strongest fill")
-end
-test_team_fields_the_trainees_ahead_of_the_fill()
-
 -- the unit that refreshes an ally (roster `refresher`, the game's CA_DANCE | CA_PLAY) is fielded
 -- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
 -- never ahead of a demand's answerer
@@ -14486,12 +14455,22 @@ do
     -- the benched L1 (8) trains too (a skirmish fields it); the promoted and the lord at the
     -- curve do not
     check(table.concat(t.ids, ","), "6,8,4,7", "the units below the curve, benched too, furthest behind first")
-    -- a curve the caller read off another team (campaign.lua: the carried team's) stands
-    check(table.concat(B.trainees(units, team, 3).ids, ","), "6,8,4",
-          "a given curve: only the units below it train")
     local seen = {}
     for _, id in ipairs(t.ids) do seen[id] = true end
     check(seen[1] or seen[2] or false, false, "no promoted trainee, none at the curve")
+    -- the potential (Board.potential): the highest trains first, and one whose trained ceiling
+    -- stays under every unit it would replace (the team at or above the curve: 1, 2, 3, 5 with
+    -- 140, 115, 120, 130) does not train. 6 and 8 are equally behind; 7 is less behind
+    local pots = { [1] = 140, [2] = 115, [3] = 120, [4] = 110, [5] = 130, [6] = 125, [7] = 150,
+                   [8] = 135 }
+    local withPot = {}
+    for i, x in ipairs(units) do
+        withPot[i] = {}
+        for k, v in pairs(x) do withPot[i][k] = v end
+        withPot[i].potential = pots[x.charId]
+    end
+    check(table.concat(B.trainees(withPot, team).ids, ","), "7,8,6",
+          "potential: the highest trains first; one under the bar (4: 110 < 115) does not")
     -- a forced lord behind the curve trains: the game fields it, so it should grow
     local lordBehind = { u(1, 3, { forced = true }), u(2, 9), u(3, 10), u(4, 8) }
     check(table.concat(B.trainees(lordBehind, { [1] = true, [2] = true, [3] = true, [4] = true }).ids,

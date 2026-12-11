@@ -1265,29 +1265,6 @@ local function test_api_attempts_bounds_the_retries()
 end
 test_api_attempts_bounds_the_retries()
 
--- A story chapter fields the army's trainees (Bot.trainees over the roster, behind the carried
--- team's curve) ahead of the fill: a weak growing unit is benched for its strength no more
--- (vanilla s4005: the named trainee Ross fielded in 2 of 58 story attempts, level 2 at Ch19)
-local function test_a_story_chapter_fields_the_trainees()
-    local g = fakeGame({ chapters = { { id = 3, carried = { 0x01, 0x02, 0x03 } } }, cap = 4 })
-    g.api.roster = function()
-        local r = roster()
-        r[#r + 1] = { id = 5, charId = 0x05, classId = 5, level = 1, canUse = {}, items = {} }
-        for _, u in ipairs(r) do u.expLevel, u.exp, u.promoted = u.level, 0, false end
-        return r
-    end
-    Campaign.run(g.api)
-    local p = g.plays[1]
-    local why = {}
-    for _, u in ipairs(p and p.pick and p.pick.units or {}) do why[u.charId] = u.why end
-    -- the curve of the carried 5, 3, 9 is 5: 0x02 (L3), 0x04 and 0x05 (L1) are behind
-    check(why[0x04], "train", "story: an uncarried trainee is fielded to train")
-    check(why[0x05], "train", "story: every trainee while a slot is left")
-    check(why[0x03], "benched", "story: the fill waits for the trainees")
-    check(p and table.concat(p.style.trainees.ids, ","), "4,5,2", "story: the fielded trainees are credited")
-end
-test_a_story_chapter_fields_the_trainees()
-
 -- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
 -- team's level curve, never a benched one (it earns nothing in the chapter)
 local function test_style_carries_the_trainees()

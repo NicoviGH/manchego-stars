@@ -267,12 +267,8 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     if cap then
         local groups, maxima = api.teamGroups()
         for _, u in ipairs(roster) do u.group = groups[tostring(u.classId)] end
-        -- a story chapter fields the army's trainees (Bot.trainees over the whole roster, behind
-        -- the carried team's curve) after the map's demands; a skirmish names its own (`first`)
-        local trainees = not limit and Bot.trainees(roster, carried).ids or nil
         team = Bot.team({ roster = roster, cap = cap, maxima = maxima, demands = need.demands,
                           answers = need.answers, strength = need.strength, carried = carried,
-                          trainees = trainees,
                           style = Bot.applyClaims(followed, { deploy = { table.unpack(first or {}) } }) })
         local said, answered, fielded = {}, {}, {}
         team.pick = { cap = cap, demands = need.demands, units = {} }
@@ -471,23 +467,15 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         ok, why = apply(team.unarmed)
         if not ok then return nil, "unarm: " .. why, team end
     end
-    -- who trains this attempt (Bot.trainees): the fielded units behind the army's level curve,
+    -- who trains this attempt (Bot.trainees): the fielded units behind the team's level curve,
     -- read after the seals (a promotion changes who is behind). Only a fielded unit earns in a
-    -- chapter, so a benched one takes no slot here (it trains in a skirmish). The curve is the
-    -- carried team's (the army that played the last chapter), the fielded team's when nothing
-    -- is carried or no carried unit is in the roster (Bot.trainees reads a nil curve off the
-    -- fielded team): the fielded trainees (Bot.team's "train") would pull a curve of their own
-    -- down to their level and credit nobody. This list can differ from the pick's (read
-    -- before the seals): a unit fielded to train that a seal lifts past the curve is not
-    -- credited.
-    local inTeam, onField, curveTeam = {}, {}, {}
+    -- chapter, so a benched one takes no slot here (it trains in a skirmish).
+    local inTeam, onField = {}, {}
     for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
-    local curveSet = next(carried) and carried or inTeam
     for _, u in ipairs(api.roster()) do
         if inTeam[u.charId] then onField[#onField + 1] = u end
-        if curveSet[u.charId] then curveTeam[#curveTeam + 1] = u end
     end
-    team.trainees = Bot.trainees(onField, inTeam, Bot.levelCurve(curveTeam))
+    team.trainees = Bot.trainees(onField, inTeam)
     local ids = {}
     for _, charId in ipairs(team.trainees.ids) do ids[#ids + 1] = string.format("0x%02X", charId) end
     api.log(string.format("campaign: trainees %s (the team's level curve %s)",

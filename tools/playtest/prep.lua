@@ -257,28 +257,6 @@ function M.team(t)
     -- ahead of the fill, while a slot is left
     local dancer = best(function(c) return c.refresher and 1 or 0 end)
     if dancer then take(dancer, { why = "dance" }) end
-    -- the trainees (M.trainees' order): the guides field their 3 to 5 growing units on the
-    -- story maps, where the experience is (docs/research 0010: "mostly train on story maps").
-    -- A unit chosen to train only by its slot in the fill was benched for its low strength,
-    -- the very reason it trains: vanilla s4005 fielded the named trainee Ross in 2 of 58
-    -- story attempts from Ch4 to Ch19 and he reached Ch19 at level 2. Taken after the map's
-    -- demands and the dancer, ahead of the fill, while fewer than TRAINEES_MAX trainees are
-    -- fielded (one already in for a demand counts)
-    local isTrainee, fieldedTrainees = {}, 0
-    for _, id in ipairs(t.trainees or {}) do isTrainee[id] = true end
-    for _, id in ipairs(deploy) do
-        if isTrainee[id] then fieldedTrainees = fieldedTrainees + 1 end
-    end
-    for _, id in ipairs(t.trainees or {}) do
-        if fieldedTrainees >= M.TRAINEES_MAX then break end
-        for _, u in ipairs(roster) do
-            if u.charId == id and fits(u) then
-                take(u, { why = "train" })
-                fieldedTrainees = fieldedTrainees + 1
-                break
-            end
-        end
-    end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end
@@ -308,10 +286,18 @@ end
 --   4. it fights: it has a rank in a weapon (the staff aside). A unit with only a staff trains
 --      by its heals, and one healer may train so only when no healer of the team is at or
 --      above the curve (the army needs one that keeps up).
--- Of those, the ones that will grow most train: the highest combat growth (its character's HP,
--- Pow, Skl, Spd and Def growths summed: what a level gives it, the game's own rates), then the
--- furthest behind; at most TRAINEES_MAX (the guides' upper bound). Nothing here names a unit or
--- a chapter: every fact is the game's.
+--   5. it is worth it: once trained it beats a unit it would replace. Its potential
+--      (Board.potential: the HP, Pow, Skl, Spd and Def it is expected to hold at its ceiling,
+--      every level and promotion left, from the game's growths, caps and promotion gains) is
+--      above the lowest potential of the team's units at or above the curve. A strong unit now
+--      is often a pre-promoted one with little left to gain (Seth), and a weak growing unit
+--      (Ross, a trainee class with two promotions ahead) ends above it: the guides train the
+--      units whose trained form outclasses the pre-promoted ones (docs/research 0010).
+-- Of those, the highest potential trains first (then the most stat points to gain catching up:
+-- its combat growth times the levels behind; then the furthest behind); at most TRAINEES_MAX
+-- (the guides' upper bound). A unit with no potential read (a record before it) is ranked by
+-- its catch-up gain alone, after those with one. Nothing here names a unit or a chapter: every
+-- fact is the game's.
 M.TRAINEES_MAX = 5
 
 -- The team's level curve: the lower median of its units' experience levels (nil: no team).
@@ -323,42 +309,52 @@ function M.levelCurve(team)
     return levels[(#levels + 1) // 2]
 end
 
--- units: roster entries ({ charId, level, exp, promoted, expLevel, combatGrowth, fights, heals });
+-- units: roster entries ({ charId, level, exp, promoted, expLevel, combatGrowth, potential,
+-- fights, heals });
 -- team: a set of the charIds the army fields or carried, whose levels make the curve. Any unit
 -- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
 -- only a unit that gains no more (exp 0xFF), came promoted, or stands at the curve already is
 -- out. A unit with neither weapon nor staff rank (a dancer) earns no credit the planner counts,
--- so it takes no slot. `target` (optional): the curve, read by the caller off a team other
--- than `units` (campaign.lua: the carried team's, whose units are not all fielded). -> { ids =
--- { charId... } (the most stat points to gain catching up first), target = the level curve
--- (nil: no team) }. Pure.
-function M.trainees(units, team, target)
+-- so it takes no slot. -> { ids = { charId... } (the highest potential first), target = the
+-- level curve (nil: no team) }. Pure.
+function M.trainees(units, team)
     local inTeam = {}
     for _, u in ipairs(units) do
         if team[u.charId] then inTeam[#inTeam + 1] = u end
     end
-    target = target or M.levelCurve(inTeam)
+    local target = M.levelCurve(inTeam)
     local function levelOf(u) return u.expLevel or u.level end
     -- a healer that keeps up: one of the team at or above the curve
     local healerUp = false
     for _, u in ipairs(inTeam) do
         if u.heals and target and levelOf(u) >= target then healerUp = true end
     end
+    -- the bar a trainee's potential must clear: the lowest of the units it would replace (the
+    -- team's at or above the curve that have a potential read)
+    local bar
+    for _, u in ipairs(inTeam) do
+        if target and levelOf(u) >= target and u.potential and (not bar or u.potential < bar) then
+            bar = u.potential
+        end
+    end
     local fighters, healers = {}, {}
     for i, u in ipairs(units) do
         local level = levelOf(u)
-        if not u.promoted and u.exp ~= 0xFF and target and level < target then
+        local worth = not (bar and u.potential) or u.potential > bar
+        if not u.promoted and u.exp ~= 0xFF and target and level < target and worth then
             local growth = u.combatGrowth or 0
             -- the stat points it gains catching up to the curve: growth per level times the
             -- levels it is behind, so a high-growth unit far behind outranks one a little
             -- stronger that is nearly caught up
             local c = { u = u, gain = growth * (target - level), growth = growth, level = level,
-                        i = i }
+                        potential = u.potential, i = i }
             if u.fights ~= false then fighters[#fighters + 1] = c
             elseif u.heals and not healerUp then healers[#healers + 1] = c end
         end
     end
     local function better(a, b)
+        if (a.potential ~= nil) ~= (b.potential ~= nil) then return a.potential ~= nil end
+        if a.potential and a.potential ~= b.potential then return a.potential > b.potential end
         if a.gain ~= b.gain then return a.gain > b.gain end
         if a.growth ~= b.growth then return a.growth > b.growth end
         if a.level ~= b.level then return a.level < b.level end
