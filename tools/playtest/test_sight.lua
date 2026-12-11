@@ -3166,6 +3166,13 @@ end
 check(Sight.inTower(0x24) and Sight.inTower(0x2B), true, "inTower: its first and last floors")
 check(Sight.inTower(0x23) or Sight.inTower(0x2C), false, "inTower: not the chapters beside them")
 
+-- M.floorQuestion: a choice is a floor's "Proceed?" only right after a tower floor played. Ch8's
+-- route split opens its Yes/No on index 0x2B (the eighth floor's) with no floor played: not it
+check(Sight.floorQuestion(nil, true), false, "floorQuestion: no floor played (Ch8's route split)")
+check(Sight.floorQuestion(0x24, true), true, "floorQuestion: a floor played, a choice open")
+check(Sight.floorQuestion(0x24, false), false, "floorQuestion: no choice open")
+check(Sight.floorQuestion(0x09, true), false, "floorQuestion: a band or a chapter, not a floor")
+
 -- M.killExp: both units' structs copied onto the battle units, the last exchange's blows cleared
 -- (an Assassin's silencer would double the count), then M.expOf's kill read: the actor alive,
 -- dealing damage, the target at 0 HP

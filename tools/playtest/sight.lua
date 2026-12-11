@@ -418,6 +418,13 @@ M.BATTLEMAP_KIND_SKIRMISH = 2   -- include/types.h, GetBattleMapKind's answer fo
 -- cleared bit (worldmap_path.c), the chapter index does not.
 M.TOWER = { first = 0x24, last = 0x2B, node = 0x1A }
 function M.inTower(chapter) return chapter >= M.TOWER.first and chapter <= M.TOWER.last end
+-- A floor's "Proceed to next floor?" is up: a choice is open (`choiceOpen`) right after a tower
+-- floor the bot played (`playedAt`: the battle's chapter index as it started, nil once that
+-- battle is over). Never by the chapter index now: Ch8's route split asks its Yes/No on index
+-- 0x2B, the eighth floor's, with no floor played (run tr764f). Pure.
+function M.floorQuestion(playedAt, choiceOpen)
+    return playedAt ~= nil and M.inTower(playedAt) and choiceOpen == true
+end
 M.LAST_EVENT_TURN = 0xFF     -- eventinfo.c EvCheck02_TURN: turns are a byte (0xFF = open-ended)
 M.PHASES = { 0x00, 0x40, 0x80 }   -- gPlaySt.faction: blue, green, red
 

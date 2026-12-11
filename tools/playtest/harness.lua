@@ -290,7 +290,7 @@ INSPECT.finishReads = {
     skirmishBack = function(start)
         if INSPECT.skirmishAt ~= start then return false end
         if procActive(SYM.ProcScr_WorldMapMain) then return true end
-        return INSPECT.Sight.inTower(start) and INSPECT.towerProceed()
+        return INSPECT.Sight.floorQuestion(start, INSPECT.towerProceed())
     end,
 }
 function INSPECT.chapterWon(start) return Controller.chapterWon(start, INSPECT.finishReads) end
@@ -5163,13 +5163,12 @@ INSPECT.campaignApi = function(game)
                 local picked, pwhy = INSPECT.pickMenuRow(r - 1, obs, "route")
                 if picked == nil then return nil, "route menu: " .. pwhy end
                 menuPicked = picked
-            elseif state == "yes_no_choice" and INSPECT.skirmishAt
-                    and INSPECT.Sight.inTower(INSPECT.skirmishAt) and INSPECT.towerProceed() then
+            elseif state == "yes_no_choice"
+                    and INSPECT.Sight.floorQuestion(INSPECT.skirmishAt, INSPECT.towerProceed()) then
                 -- a Tower of Valni floor won: "Proceed to next floor?" takes No, which leaves for
                 -- the world map (StartRetreatProcessing), so a trip is one floor and a failed
                 -- try loads back that floor alone (campaign.lua's skirmish). Only right after a
-                -- floor played (botApi's skirmishAt), never by the chapter index: Ch8's route
-                -- split asks its Yes/No on index 0x2B, the eighth floor's (run tr764f)
+                -- floor played (Sight.floorQuestion on botApi's skirmishAt)
                 local ok
                 if obs.choice.current ~= "no" then
                     ok = guardedInput("select_no", "RIGHT", "No is highlighted", function(after)
