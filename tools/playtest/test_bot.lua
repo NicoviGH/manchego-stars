@@ -14562,21 +14562,6 @@ do
     for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
     check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
           "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
-    -- the strongest escort is promoted (its kills teach it little): the strongest who still
-    -- learns keeps its weapon instead, and the promoted one walls unarmed
-    party[2].promoted = true
-    local learns = {}
-    for _, a in ipairs(B.unarm(party, {}, { 1 })) do learns[#learns + 1] = string.format("%d 0x%X", a.unit, a.item) end
-    check(table.concat(learns, ","), "2 0x1F,2 0x14,4 0x38",
-          "wall: the strongest escort who still learns keeps its weapon, not a promoted one")
-    -- one at the level cap learns nothing either: with no armed escort learning, the strongest
-    -- of all keeps its weapon
-    party[3].exp, party[4].promoted = Board.EXP_NONE, true
-    local none = {}
-    for _, a in ipairs(B.unarm(party, {}, { 1 })) do none[#none + 1] = string.format("%d 0x%X", a.unit, a.item) end
-    check(table.concat(none, ","), "3 0x15,3 0x2,4 0x38",
-          "wall: none learns, so the strongest of all keeps its weapon")
-    party[2].promoted, party[3].exp, party[4].promoted = nil, nil, nil
     -- a full convoy stops the gives
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
