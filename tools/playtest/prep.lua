@@ -933,15 +933,15 @@ local function unarmedFirst(party, armed)
     return a
 end
 
--- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
--- convoy's best of that type for the unit: one whose uses end the shortage first (else the
--- shop would buy another after it), then the highest rank, then the most uses, then the first.
--- Not the shop's cheapest, on purpose: a stored item costs nothing, so the best one is taken.
 -- A convoy weapon (or staff) `charId` can use with uses left (its `for`: api.convoy)
 local function usableFor(it, charId)
     return it.kind == "weapon" and forUnit(it, charId).usable and (it.uses or 0) > 0
 end
 
+-- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
+-- convoy's best of that type for the unit: one whose uses end the shortage first (else the
+-- shop would buy another after it), then the highest rank, then the most uses, then the first.
+-- Not the shop's cheapest, on purpose: a stored item costs nothing, so the best one is taken.
 local function takeWeapons(L, party)
     for _, u in ipairs(unarmedFirst(party, function(v) return L.armed(v.charId) end)) do
         local function usable(it) return usableFor(it, u.charId) end
