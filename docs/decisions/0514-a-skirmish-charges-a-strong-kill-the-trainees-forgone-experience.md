@@ -1,23 +1,22 @@
 ---
 id: 514
-title: "Trainees are chosen by what they become once trained, and a skirmish trains two behind a strong wall"
+title: "A skirmish charges a strong unit's kill the experience the trainees forgo, and trains two behind a strong wall"
 date: "2026-12-11"
 section: "Combat System"
 issues: [764, 510]
 ---
 
-# Trainees are chosen by what they become once trained, and a skirmish trains two behind a strong wall
+# A skirmish charges a strong unit's kill the experience the trainees forgo, and trains two behind a strong wall
 
-**Decided (2026-12-11, #764).** Two rules for the bot's army growth.
+**Decided (2026-12-11, #764).** Two rules for the bot's skirmishes (the world-map battles it
+fights between chapters to train units that fell behind).
 
-1. **Potential chooses the trainees** (`board.lua` `Board.potential`, `prep.lua` `M.trainees`).
-   A unit's potential is the HP, Pow, Skl, Spd and Def it is expected to hold at its ceiling.
-   From its stats now, each level its class still gives (to 10 in a trainee class,
-   `CA_MAXLEVEL10`; to 20 otherwise) adds its character growth / 100, under the class caps. Each
-   promotion the game offers (`gPromoJidLut`) adds the new class's promotion gains and levels on
-   from 1, and the best branch counts. A unit behind the curve trains only when its potential is
-   above the lowest potential of the team's units at or above the curve (the units it would
-   replace). The highest potential trains first.
+1. **The charge is what the trainees lose** (`planner.lua` `M.traineeCredit`, `st.forgoneOf`;
+   `sight.lua` `s.killExp`). In a skirmish a non-trainee's kill was charged the experience the
+   kill teaches the *striker*. It is now charged the most a fielded trainee would earn killing
+   the same enemy, read by the game's own count (`GetBattleUnitExpGain`, through `M.expOf`, on
+   battle units holding copies of both units). The charge counts in value and, in a skirmish,
+   in progress (`M.skirmishProgress`), as before; only its size changes.
 2. **A skirmish trains two behind a strong wall** (`campaign.lua`). It fields the first
    `SKIRMISH_TRAINEES` (2) trainees still behind and `SKIRMISH_ESCORTS` (3) escorts: a forced
    unit first, then the strongest (highest experience level), not the least above the curve.
@@ -25,29 +24,29 @@ issues: [764, 510]
    credited. The `SKIRMISH` line names them (`training`).
 
 **The team pick is not changed.** A story chapter fields by the map's demands and strength, as
-the last army-growth run did; that is how it cleared what it cleared (Nicolas, 2026-12-11). A
-first version of this work fielded the trainees ahead of the fill; it was withdrawn.
+the last army-growth run did; that is how it cleared what it cleared (Nicolas, 2026-12-11). Two
+first versions of this work were withdrawn. One fielded the trainees ahead of the fill. The
+other chose trainees by their trained ceiling (expected stats once every level and promotion is
+taken). That ceiling ranked Ross first, as the old rule already did, so it changed nothing.
 
-**Why potential.** The bot saw a growing unit only as weak now. The guides train the units whose
-trained form outclasses the pre-promoted ones (docs/research 0010). From the ROM, at s4005's Ch8
-start (join stats, so a low read for units that have levelled): Ross (`CHARACTER_ROSS`, a
-Journeyman with two promotions ahead) 140, Joshua 148, Eirika 141, Garcia 139, Neimi 131, Colm
-130, Seth 115.
+**Why the charge.** Replay `tr764` (s4005, the skirmish after chapter id 11, traces read by a
+Sonnet subagent). The armed escort, Seth (`CHARACTER_SETH`, a promoted Paladin), took 25 to 26
+kills a try, 16 on his own phase. Of those, 12 to 13 taught him 2 experience each. Charged
+0.3 value and 0.06 turns of progress, such a kill cost almost nothing, while a trainee's kill
+of the same enemy teaches 43 to 75. At turn 1 of both tries the plan with Neimi
+(`CHARACTER_NEIMI`) attacking was admitted (no death risk) and ranked second on progress (1.74
+against Seth's 2.39), her march costing more than her credit. When a trainee plan was offered on
+later turns it won every time. The rule's own words already said the charge is "experience no
+trainee gets"; the code charged the striker's.
 
-**Why the skirmish rule.** Store `sim/vanilla/c25b145e3745`, the four Ch19-start campaigns
+**Why the skirmish team.** Store `sim/vanilla/c25b145e3745`, the four Ch19-start campaigns
 (s4002, s4003, s4005, s4007). The old skirmish fielded every trainee behind (5) and the two
 escorts least above the curve, all but one unarmed. It failed 57 of 73 stops on both tries
 (lost, stuck, or won with units lost; most tries lost four to seven units). 7 stops won and 9
-never reached their band. Ross was the named trainee at 20 of 20 s4005 stops and reached Ch19
-at level 2.
+never reached their band. Ross (`CHARACTER_ROSS`) was the named trainee at 20 of 20 s4005 stops
+and reached Ch19 at level 2.
 
-**What it does not yet fix.** Replay `tr764` (s4005 from Ch8, the first version, with the
-trainees fielded in story chapters):
-
-- The three skirmish stops still failed both tries. The armed escort (Seth) took 14 to 26 kills
-  a try, half on his own phase.
-- Fielded trainees took 0 to 1 kills a chapter while Seth took 14 to 16.
-
-Choosing by potential changes who trains little, because the old rank already put Ross first. A
-trainee benched in the story and failing its skirmishes still gains nothing. How the trainees
-get their kills is open on #764.
+**Not settled here.** In `tr764` both trainees fielded were lost to the enemy phase on turns 3
+to 4 after marching forward on turn 2, when every plan was over the cap. That is the lookahead's
+reach, not the credit. How much a trainee's experience is worth against a turn of progress
+(`SKIRMISH_TRAINEE_TURNS`) is a weight and unchanged.

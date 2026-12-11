@@ -352,7 +352,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0511` | [A stored key is read for the units only it opens for](decisions/0511-a-stored-key-is-read-for-the-units-only-it-opens-for.md) | 2026-12-07 | #711 #767 #764 #510 |
 | `0512` | [The playout judge picks by default](decisions/0512-the-playout-judge-picks-by-default.md) | 2026-12-08 | #764 #510 |
 | `0513` | [The shop reserves chest keys for the most chests seen, and sells money for them](decisions/0513-the-shop-reserves-chest-keys-and-sells-money.md) | 2026-12-10 | #711 #764 #510 |
-| `0514` | [Trainees are chosen by what they become once trained, and a skirmish trains two behind a strong wall](decisions/0514-trainees-are-chosen-by-potential-and-a-skirmish-trains-two.md) | 2026-12-11 | #764 #510 |
+| `0514` | [A skirmish charges a strong unit's kill the experience the trainees forgo, and trains two behind a strong wall](decisions/0514-a-skirmish-charges-a-strong-kill-the-trainees-forgone-experience.md) | 2026-12-11 | #764 #510 |
 
 ---
 
