@@ -1105,19 +1105,25 @@ end
 -- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
 -- away block and never counter, and the trainees take the kills). The fielded units that are
 -- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
--- but the strongest of them (the highest experience level holding a usable weapon), which stays
--- armed: with none armed no try at Ch12's band came back clean (run trs10: 4 and 2 trainees
--- lost), with one it won clean and every trainee gained (run trs9). A staff stays: a heal is no
--- kill. Stops where the convoy is full. -> the give acts, in order (each { act, unit, item,
--- uses, why }). Pure.
+-- but one, which stays armed: with none armed no try at Ch12's band came back clean (run trs10:
+-- 4 and 2 trainees lost), with one it won clean and every trainee gained (run trs9). The one
+-- armed is the strongest (highest experience level, holding a usable weapon) of those who still
+-- learn: no promoted class, below the level cap. Its counters on the enemy phase are kills no
+-- plan chooses, so they go to a unit they teach; a promoted escort earned 2 a kill (run tr764c:
+-- Seth, the armed escort, about 10 counter kills a try). The strongest of all only when no one
+-- armed still learns. A staff stays: a heal is no kill. Stops where the convoy is full. -> the
+-- give acts, in order (each { act, unit, item, uses, why }). Pure.
 function M.unarm(party, convoy, trainees)
     local isTrainee = {}
     for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
     local keeper, best
     for _, u in ipairs(party) do
-        local level = u.expLevel or u.level or 0
-        if not isTrainee[u.charId] and M.armed(u) and (not best or level > best) then
-            keeper, best = u.charId, level
+        if not isTrainee[u.charId] and M.armed(u) then
+            local rank = { (not u.promoted and u.exp ~= Board.EXP_NONE) and 1 or 0,
+                           u.expLevel or u.level or 0 }
+            if not best or rank[1] > best[1] or (rank[1] == best[1] and rank[2] > best[2]) then
+                keeper, best = u.charId, rank
+            end
         end
     end
     local L = ledger(party, convoy)
