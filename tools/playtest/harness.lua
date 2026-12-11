@@ -2417,9 +2417,13 @@ end
 -- locked box 8 wraps in two; its substitute is two authored boxes). Read it during a dialogue
 -- wait -- unit names and menus decode through the same function and overwrite it.
 INSPECT.activeMsg = function() return ru32(SYM.sActiveMsg) end
--- A Tower of Valni floor's "Proceed to next floor?" is up (its talk choice, on MSG_8FD)
+-- A Tower of Valni floor's "Proceed to next floor?" (MSG_8FD) is up: on a tower floor, any
+-- yes/no or talk choice. The message id is not read: the last message decoded when the choice
+-- opens can be its Yes/No labels (run tr764e: a floor won by a counter ended on the choice, and
+-- the id check missed it twice). The floor's only other question, "Retreat?" (MSG_8FC), opens
+-- from a map menu the bot never picks.
 INSPECT.towerProceed = function()
-    return procActive(SYM.gProcScr_TalkChoice) and INSPECT.activeMsg() == INSPECT.Sight.TOWER.proceedMsg
+    return procActive(SYM.gProcScr_TalkChoice) or procActive(SYM.gProcScr_YesNoChoice)
 end
 -- The active message's first line as GetStringFromIndex decoded it into sMsgString: its bytes up
 -- to the first control code (below 0x20), at most 64. Read it while the box is up, as activeMsg.

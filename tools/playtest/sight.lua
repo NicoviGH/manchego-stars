@@ -412,12 +412,11 @@ M.GOALS = { [0] = "seize", [1] = "rout", [2] = "survive", [3] = "boss", [4] = "s
 M.CHAPTER_GOAL, M.CHAPTER_GOAL_TURN = 0x8C, 0x8D
 M.BATTLEMAP_KIND_SKIRMISH = 2   -- include/types.h, GetBattleMapKind's answer for a skirmish
 -- The Tower of Valni's floors (constants/chapters.h CHAPTER_T_01..T_08), its world-map node
--- (NODE_TOWER_OF_VALNI, a dungeon node: worldmap_node_data.c) and the question a floor's win asks
--- (events_script_utils.c EventScr_FloorClearInTower, texts.txt MSG_8FD "Proceed to next floor?").
--- Every floor is a rout (src/events/tower*-eventinfo.h: EVFLAG_DEFEAT_ALL), its chapter data
+-- (NODE_TOWER_OF_VALNI, a dungeon node: worldmap_node_data.c). A floor's win asks "Proceed to
+-- next floor?" (events_script_utils.c EventScr_FloorClearInTower, MSG_8FD). Every floor is a rout (src/events/tower*-eventinfo.h: EVFLAG_DEFEAT_ALL), its chapter data
 -- aside. GetBattleMapKind is not read for it: on a tower floor its answer turns on the node's
 -- cleared bit (worldmap_path.c), the chapter index does not.
-M.TOWER = { first = 0x24, last = 0x2B, node = 0x1A, proceedMsg = 0x8FD }
+M.TOWER = { first = 0x24, last = 0x2B, node = 0x1A }
 function M.inTower(chapter) return chapter >= M.TOWER.first and chapter <= M.TOWER.last end
 M.LAST_EVENT_TURN = 0xFF     -- eventinfo.c EvCheck02_TURN: turns are a byte (0xFF = open-ended)
 M.PHASES = { 0x00, 0x40, 0x80 }   -- gPlaySt.faction: blue, green, red
