@@ -498,10 +498,12 @@ end
 M.SKIRMISH_TRIES = 2
 M.SKIRMISH_PREFIX = "SKIRMISH "
 -- A stop plays skirmishes until its trainees reach the curve they were behind, at most
--- SKIRMISHES_PER_STOP: the game shows at most three bands at once (WM_MONS_AMT), and each band
--- fought is gone until the next chapter, so three is every band a stop can hold (about 60 s of
--- CPU each, run trs3)
-M.SKIRMISHES_PER_STOP = 3
+-- SKIRMISHES_PER_STOP. The game shows at most three bands at once (WM_MONS_AMT; one a stop
+-- before Ch9 to Ch11, two before Ch13 to Ch16: worldmap_timemons.c) and each band fought is
+-- gone, but the Tower of Valni is offered after them (harness arrive), each trip one floor, and
+-- a trip with no band left spawns a new set (worldmap_main.c). Six: twice the most bands a stop
+-- shows; a skirmish costs 350 to 800 s of CPU over its tries (runs tr764c, tr764d)
+M.SKIRMISHES_PER_STOP = 6
 -- A skirmish fields the first SKIRMISH_TRAINEES of the trainees still behind (the stop's order:
 -- the most to gain first) and SKIRMISH_ESCORTS escorts, the strongest units, a forced lord among
 -- them: a wall of strong units around a trainee or two (docs/research 0010, GF-TRAINQA), the
@@ -662,7 +664,7 @@ function M.run(api)
                     stop.done = true
                     return nil
                 end
-                cur = { node = band.node, token = api.keep(), tries = {}, reloads = 0,
+                cur = { node = band.node, tower = band.tower, token = api.keep(), tries = {}, reloads = 0,
                         deathsReloaded = 0, clock = os.clock(), before = growth, behind = left }
             end
             api.log(string.format("campaign: skirmish %d at node %d after chapter %s, try %d; "
@@ -699,6 +701,7 @@ function M.run(api)
             api.emit(M.SKIRMISH_PREFIX .. Json.encode({
                 campaign = info.campaign, game = info.game, seed = info.seed,
                 after_chapter = stop.after, index = stop.count + 1, node = cur.node,
+                tower = cur.tower,
                 chapter = cur.chapter, trainees = stop.trainees, behind = cur.behind,
                 training = cur.training,
                 units = deploy, outcome = outcome, why = why,

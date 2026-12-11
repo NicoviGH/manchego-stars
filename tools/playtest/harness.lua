@@ -284,9 +284,13 @@ INSPECT.finishReads = {
     menuUp = function() return procActive(SYM.gProcScr_SaveMenuPostChapter) end,
     menuByte = function() return ru8(SYM.gPlaySt + Controller.SAVE_MENU_TYPE_OFFSET) end,
     -- a skirmish (INSPECT.skirmishAt: its chapter index, set by botApi) ends back on the world
-    -- map with its index unchanged (Controller.won)
+    -- map with its index unchanged (Controller.won). A Tower of Valni floor is won when its
+    -- "Proceed to next floor?" opens (the campaign's arrive answers it), or, with no question,
+    -- back on the world map like a skirmish
     skirmishBack = function(start)
-        return INSPECT.skirmishAt == start and procActive(SYM.ProcScr_WorldMapMain)
+        if INSPECT.skirmishAt ~= start then return false end
+        if procActive(SYM.ProcScr_WorldMapMain) then return true end
+        return INSPECT.Sight.inTower(start) and INSPECT.towerProceed()
     end,
 }
 function INSPECT.chapterWon(start) return Controller.chapterWon(start, INSPECT.finishReads) end
@@ -2413,6 +2417,10 @@ end
 -- locked box 8 wraps in two; its substitute is two authored boxes). Read it during a dialogue
 -- wait -- unit names and menus decode through the same function and overwrite it.
 INSPECT.activeMsg = function() return ru32(SYM.sActiveMsg) end
+-- A Tower of Valni floor's "Proceed to next floor?" is up (its talk choice, on MSG_8FD)
+INSPECT.towerProceed = function()
+    return procActive(SYM.gProcScr_TalkChoice) and INSPECT.activeMsg() == INSPECT.Sight.TOWER.proceedMsg
+end
 -- The active message's first line as GetStringFromIndex decoded it into sMsgString: its bytes up
 -- to the first control code (below 0x20), at most 64. Read it while the box is up, as activeMsg.
 INSPECT.msgLine = function()
@@ -4139,9 +4147,10 @@ INSPECT.botApi = function(game)
     local start = INSPECT.startChapter()
     -- a skirmish (GetBattleMapKind): its win is the world map back (Controller.won); its record
     -- is the campaign's SKIRMISH line, never a BOTRUN line (botrun's info.skirmish)
-    local skirmish = SYM.GetBattleMapKind ~= nil and INSPECT.gameCalls(function(call)
-        return call(SYM.GetBattleMapKind, {})
-    end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
+    local skirmish = INSPECT.Sight.inTower(start) or SYM.GetBattleMapKind ~= nil
+        and INSPECT.gameCalls(function(call)
+            return call(SYM.GetBattleMapKind, {})
+        end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
     INSPECT.skirmishAt = skirmish and start or nil
     local function won() return INSPECT.chapterWon(start) end
     local lost = INSPECT.chapterLost
@@ -4988,7 +4997,9 @@ INSPECT.campaignApi = function(game)
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
     -- own L and A; it never enters any other node.
     -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
-    -- monster bands it shows (INSPECT.monsters); a node it answers is walked to instead of the
+    -- monster bands it shows (INSPECT.monsters), then the Tower of Valni's node when it is open
+    -- ({ node, tower = true }, last: a trip there respawns the bands only once none is left,
+    -- worldmap_main.c WorldMap_GenerateRandomMonsters); a node it answers is walked to instead of the
     -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
     -- node the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
     -- lord standing, is given up: `skirmish` is asked again with the other bands and why
@@ -5103,6 +5114,10 @@ INSPECT.campaignApi = function(game)
                     end
                     log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
                         #said > 0 and (": " .. table.concat(said, ", ")) or ""))
+                    local tower = INSPECT.Sight.TOWER.node
+                    if open[tower] and not writtenOff[tower] then
+                        bands[#bands + 1] = { node = tower, tower = true }
+                    end
                     -- asked again after a refusal even with no band left: it writes that one off
                     if #bands > 0 or refused then walking, cycled = skirmish(bands, refused), 0 end
                 end
@@ -5142,6 +5157,20 @@ INSPECT.campaignApi = function(game)
                 local picked, pwhy = INSPECT.pickMenuRow(r - 1, obs, "route")
                 if picked == nil then return nil, "route menu: " .. pwhy end
                 menuPicked = picked
+            elseif state == "yes_no_choice" and INSPECT.Sight.inTower(ch) and INSPECT.towerProceed() then
+                -- a Tower of Valni floor won: "Proceed to next floor?" takes No, which leaves for
+                -- the world map (StartRetreatProcessing), so a trip is one floor and a failed
+                -- try loads back that floor alone (campaign.lua's skirmish)
+                local ok
+                if obs.choice.current ~= "no" then
+                    ok = guardedInput("select_no", "RIGHT", "No is highlighted", function(after)
+                        return after.choice ~= nil and after.choice.current == "no"
+                    end, 60)
+                else
+                    ok = guardedInput("answer_no", "A", "the floor's question takes No",
+                        INSPECT.promptClosed, 120)
+                end
+                if not ok then return nil, "a Tower floor's question refused No" end
             elseif state == "yes_no_choice" and menuPicked ~= nil then
                 -- the pick's confirmation: "Will <lead> lead the party?", or the route's
                 if not INSPECT.answerYes("the pick's prompt takes Yes") then

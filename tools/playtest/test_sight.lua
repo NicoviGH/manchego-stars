@@ -3162,6 +3162,10 @@ do
           0x0202BE4C, S.GetBattleUnitStaffExp, S.gBattleActor), "staffExp: set up, then counted")
 end
 
+-- M.inTower: the Tower of Valni's eight floors, no chapter beside them
+check(Sight.inTower(0x24) and Sight.inTower(0x2B), true, "inTower: its first and last floors")
+check(Sight.inTower(0x23) or Sight.inTower(0x2C), false, "inTower: not the chapters beside them")
+
 -- M.killExp: both units' structs copied onto the battle units, the last exchange's blows cleared
 -- (an Assassin's silencer would double the count), then M.expOf's kill read: the actor alive,
 -- dealing damage, the target at 0 HP

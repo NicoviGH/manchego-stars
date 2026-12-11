@@ -1328,7 +1328,7 @@ local function skirmishGame(tries, growth, gain, cap)
     g.api.arrive = function(route, skirmish)
         arrivals = arrivals + 1
         if story >= 1 and skirmish and not g.stopDone then
-            local node = skirmish({ { node = 9, classId = 0x50 } })
+            local node = skirmish(g.offer or { { node = 9, classId = 0x50 } })
             if node then return { chapter = 40, skirmish = { node = node } } end
             g.stopDone = true
         end
@@ -1559,6 +1559,22 @@ end
 test_a_resumed_start_takes_the_wall_back()
 
 local function test_a_stop_trains_until_its_bound()
+
+local function test_the_tower_comes_after_the_bands()
+    -- arrive offers the band, then the Tower of Valni's node (harness arrive: last). The band
+    -- fails both tries and is skipped; the stop goes on to the Tower, whose line says so
+    local g = skirmishGame({ "lost", "lost", "won" }, GROWING, 3)
+    g.offer = { { node = 9, classId = 0x50 }, { node = 0x1A, tower = true } }
+    Campaign.run(g.api)
+    local first = after(g, 1)
+    check(first[1] and first[1].node, 9, "tower: the band is fought first")
+    check(first[1] and first[1].outcome, "skipped", "tower: the band failed both tries")
+    check(first[2] and first[2].node, 0x1A, "tower: then the Tower")
+    check(first[2] and first[2].tower, true, "tower: its line names the Tower")
+    check(first[2] and first[2].outcome, "won", "tower: the floor won")
+    check(first[1] and first[1].tower, nil, "tower: a band's line does not")
+end
+test_the_tower_comes_after_the_bands()
     -- the trainee never catches up: SKIRMISHES_PER_STOP skirmishes, then the stop goes on
     local g = skirmishGame({}, GROWING, 0)
     Campaign.run(g.api)
