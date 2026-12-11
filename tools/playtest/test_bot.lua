@@ -2522,6 +2522,12 @@ local function test_the_shop_sells_money_for_the_wanted_plan()
         "sales: none closes 12000 alone, the largest first, then the smallest that closes the rest")
     check(line(B.sales(99999, { rich }, {})), "sell 1:74=10000, sell 1:76=4000, sell 1:75=1000",
         "sales: a gap nothing closes sells every money item, largest first")
+    -- the bag read keeps what the game says a shop pays (Innes's White Gem at Ch19 read as money
+    -- with no price and was never sold: the first Ch19 proof sold only the convoy's Red Gem)
+    local read = B.weighed({ id = 0x74, uses = 1 }, { kind = "money", sell = 10000 },
+                           { [1] = { opens = { chests = false } } })
+    check(read.kind .. ":" .. tostring(read.sell), "money:10000", "weighed: a bag gem keeps its kind and sell price")
+    check(line(B.sales(1640, { bagOf(1, { read }) }, {})), "sell 1:74=10000", "sales: and a weighed bag gem is sold")
     -- a convoy gem is taken by the unit with the most room, then sold from that bag
     local stored = gem(10000)
     local full = bagOf(1, { vuln, vuln, vuln, vuln, vuln })

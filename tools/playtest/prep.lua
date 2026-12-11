@@ -777,6 +777,16 @@ function M.wanted(stock, party, short)
     return cost
 end
 
+-- A bag item with the game's full facts for its holder (api.convoy's read of a non-weapon): its
+-- kind, what a shop pays when that kind is money (`sell`: Bot.sales reads it, so a bag read that
+-- drops it hides the gem from the sale, #711: Innes's White Gem at Ch19), and the lock each
+-- roster unit opens it with (`forMap`). `facts` = the game's read (unitItemFacts).
+function M.weighed(it, facts, forMap)
+    local c = Board.copy(it)
+    c.kind, c.sell, c["for"] = facts.kind, facts.sell, forMap
+    return c
+end
+
 -- Whether the bot may sell `it`: only the game's "money" kind (api.convoy's read: no use effect,
 -- gems and gold bars) that the game says a shop buys (`sell`, its price), and that opens no lock
 -- for any roster unit. Keys, seals, potions and weapons are never sold: their kind is not money,

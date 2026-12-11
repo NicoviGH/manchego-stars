@@ -5527,8 +5527,7 @@ INSPECT.campaignApi = function(game)
                 for j, it in ipairs(e.items) do
                     local c = BOARD.copy(it)
                     if c.kind ~= "weapon" then
-                        c.kind = facts(addrOf[e.charId], it, true).kind
-                        c["for"] = forAll(it)
+                        c = BOT.weighed(c, facts(addrOf[e.charId], it, true), forAll(it))
                     end
                     copy.items[j] = c
                 end
