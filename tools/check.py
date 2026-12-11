@@ -92,6 +92,9 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0513 (#711): the prep shop sells a money item for a wanted plan the purse
+    # cannot pay (Bot.sales), so the record's `sold` is no longer always empty
+    r'\(none: nothing is sold\)',
     # retired by ADR 0495 (#743): the wear asks whether the turn between heals a unit back
     # (healsFor), not whether any heal reaches it (carries)
     r'\bcarries\(id\)', r'\bunhealed\[', r"no heal of the army's (can )?reach",

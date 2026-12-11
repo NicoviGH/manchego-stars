@@ -57,7 +57,7 @@ local function fakeGame(o)
             if ch.arriveFails then return nil, "the world map never handed over" end
             g.attempt = 0
             return { chapter = ch.id, carried = ch.carried, carriedUnknown = ch.carriedUnknown,
-                     bots = ch.bots }
+                     bots = ch.bots, chests = ch.chests }
         end,
         seed = function(ch) g.seeds[#g.seeds + 1] = ch; if o.seed then o.seed(ch) end end,
         snapshot = function()
@@ -99,6 +99,14 @@ local function fakeGame(o)
             g.bought[#g.bought + 1] = p
             o.gold = (o.gold or 0) - (p.price or 0)   -- the purse pays, as the game does
             g.calls[#g.calls + 1] = "buy"
+            return true
+        end,
+        -- a sale: the purse rises by the item's sell price, as the shop screen's does
+        sell = function(a)
+            g.sold = g.sold or {}
+            g.sold[#g.sold + 1] = a
+            g.calls[#g.calls + 1] = "sell"
+            o.gold = (o.gold or 0) + a.price
             return true
         end,
         -- nil: the game gives no convoy (HasConvoyAccess); o.convoy = its items
@@ -557,7 +565,7 @@ local function test_between_deploys_shops_promotes()
     check(rec.bought[1].item .. ":" .. rec.bought[1].for_charId .. ":" .. rec.bought[1].price
         .. ":" .. rec.bought[1].why, "108:1:300:essential", "with its buyer, price and why")
     check(rec.reserve, 600, "and the reserve: the 600 the essentials took")
-    check(#rec.sold, 0, "nothing is sold")
+    check(#rec.sold, 0, "no sale: the purse covers the plan")
     check(rec.gold_after, 9400, "and the purse read back after")
     check(ls[1].team.reasons[2].why, "covers", "the record says why each unit was fielded")
     check(ls[1].demands[1].id, "sustain", "and what the map asked")
@@ -681,6 +689,156 @@ local function test_between_takes_from_the_convoy()
     check(table.concat(done, ","), "take:57", "with the acts that ran before the failed one")
 end
 test_between_takes_from_the_convoy()
+
+-- #711 (vanilla Ch19: six chests, a White Gem held and 160 gold): a wanted plan the purse cannot
+-- pay sells the money item first, through the shop screen, and the keys are bought after it. The
+-- record keeps the sale. Each check fails on a between() that never sells: the keys are skipped
+-- (the purse is short) and `sold` stays empty.
+local function test_between_sells_a_gem_for_the_wanted_keys()
+    local keys = { { item = 0x69, price = { 300, 300, 300, 300 }, kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true }, [2] = { chests = true } } } }
+    local needs = { demands = { { id = "chests", kind = "chests", need = 1, locks = 2 } },
+                    answers = {}, strength = {} }
+    local function gem(where)
+        return { id = 0x74, kind = "money", uses = 1, sell = 10000, ["for"] = {
+            [1] = { opens = { chests = false, doors = false } } }, where = where }
+    end
+    local function game(held)
+        local g = fakeGame({ cap = 1, gold = 160, stock = keys, random = cycle({ 0.1 }),
+                             convoy = held == "convoy" and { gem() } or {},
+                             chapters = { { id = 19, needs = needs } } })
+        local base = g.api.roster
+        g.api.roster = function()
+            local r = base()
+            r[1].items = held == "bag" and { gem() } or {}
+            return r
+        end
+        local store = g.api.convoy
+        g.api.convoy = function(r)
+            local out = store(r)
+            -- a taken gem leaves the convoy and sits in the bag from then on
+            if held == "convoy" then
+                for _, c in ipairs(g.calls) do
+                    if c == "take" then out = {} end
+                end
+            end
+            return out
+        end
+        return g
+    end
+    local g = game("bag")
+    Campaign.run(g.api)
+    check(table.concat(g.calls, ","), "sell,buy,buy", "a gem in a bag is sold, then the two keys are bought")
+    local rec = lines(g)[1].prep[1].shop
+    check(#rec.sold, 1, "the shop record lists the sale")
+    check(rec.sold[1].item .. ":" .. rec.sold[1].price .. ":" .. rec.sold[1].from_charId,
+        "116:10000:1", "its item, the purse's rise and the unit it was sold from")
+    check(rec.gold_before, 160, "the record's gold before is the purse before the sale")
+    check(rec.gold_after, 160 + 10000 - 600, "and after is the purse once the keys are paid")
+    check(#rec.bought, 2, "both keys are bought")
+    -- the same gem in the convoy: taken to the unit with room, then sold from its bag
+    local c = game("convoy")
+    Campaign.run(c.api)
+    check(table.concat(c.calls, ","), "take,sell,buy,buy", "a convoy gem is taken, sold, and the keys bought")
+    check(c.sold and c.sold[1].unit, 1, "it is sold from the bag it was taken to")
+    -- a purse that covers the plan sells nothing
+    local rich = game("bag")
+    rich.api.gold = function() return 5000 end
+    Campaign.run(rich.api)
+    check(rich.sold, nil, "a purse that pays the plan sells nothing")
+end
+test_between_sells_a_gem_for_the_wanted_keys()
+
+-- #711: a sale frees a slot, so the wanted plan grows after it; the plan is priced again against
+-- the new purse and bags and sold for again while it is short. Unit 1 holds three keepsakes and a
+-- 250 gem (one free slot, so one key wanted of two, 300 against 100 gold); selling the gem leaves
+-- two slots and a 600 plan against 350 gold, so the convoy's second 250 gem goes too. Fails on a
+-- between() that prices the plan once: one sale, one key.
+local function test_between_prices_the_plan_again_after_a_sale()
+    local keys = { { item = 0x69, price = { 300, 300, 300, 300 }, kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true } } } }
+    local needs = { demands = { { id = "chests", kind = "chests", need = 1, locks = 2 } },
+                    answers = {}, strength = {} }
+    local function gem(id)
+        return { id = id, kind = "money", uses = 1, sell = 250,
+                 ["for"] = { [1] = { opens = { chests = false, doors = false } } } }
+    end
+    local junk = { id = 0x20, kind = "other", uses = 1, ["for"] = { [1] = { opens = {} } } }
+    local g = fakeGame({ cap = 1, gold = 100, stock = keys, random = cycle({ 0.1 }), convoy = {},
+                         chapters = { { id = 19, needs = needs } } })
+    local gemA, convoyB, bagB = true, true, false
+    g.api.roster = function()
+        local r = roster()
+        r[1].items = { junk, junk, junk }
+        if gemA then r[1].items[#r[1].items + 1] = gem(0x74) end
+        if bagB then r[1].items[#r[1].items + 1] = gem(0x75) end
+        return r
+    end
+    g.api.convoy = function() return convoyB and { gem(0x75) } or {} end
+    g.api.take = function(a)
+        g.calls[#g.calls + 1] = "take"
+        convoyB, bagB = false, true
+        return true
+    end
+    local base = g.api.sell
+    g.api.sell = function(a)
+        if a.item == 0x74 then gemA = false else bagB = false end
+        return base(a)
+    end
+    Campaign.run(g.api)
+    check(table.concat(g.calls, ","), "sell,take,sell,buy,buy", "one gem sold, the plan grown, the convoy's gem sold, both keys bought")
+    check(#lines(g)[1].prep[1].shop.sold, 2, "the record lists both sales")
+end
+test_between_prices_the_plan_again_after_a_sale()
+
+-- #711: the key reserve applies in a chapter with no chests, and so may be what a sale funds (the
+-- key stock is what Ch19 lacked; a gem's sell price does not change by waiting). A resumed start
+-- that remembers six chests, a gem in a bag and no gold: the gem is sold, the keys are bought.
+local function test_the_reserve_in_a_chestless_chapter_may_fund_a_sale()
+    local keys = { { item = 0x69, price = { 300, 300, 300, 300 }, kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true } } } }
+    local g = fakeGame({ cap = 1, gold = 0, stock = keys, random = cycle({ 0.1 }), convoy = {},
+                         chapters = { { id = 17, chests = 6 } } })
+    local gemHeld = true
+    g.api.roster = function()
+        local r = roster()
+        r[1].items = gemHeld and { { id = 0x74, kind = "money", uses = 1, sell = 10000,
+                                     ["for"] = { [1] = { opens = { chests = false } } } } } or {}
+        return r
+    end
+    local base = g.api.sell
+    g.api.sell = function(a) gemHeld = false; return base(a) end
+    Campaign.run(g.api)
+    local rec = lines(g)[1].prep[1].shop
+    check(#rec.sold, 1, "the reserve's keys are paid for by selling the gem")
+    check(#rec.bought, 5, "and the five slots the bag has are filled with keys")
+    check(rec.bought[1].why, "key", "bought as keys")
+end
+test_the_reserve_in_a_chestless_chapter_may_fund_a_sale()
+
+-- #711: the campaign remembers the most chest tiles any chapter it has played had, keeps it in
+-- every start record, and the next chapter with no chests still wants that many keys. Fails on
+-- a campaign that keeps no `chests`: ch 6's record says nothing and its prep wants no key.
+local function test_the_campaign_remembers_its_most_chests()
+    local keys = { { item = 0x69, price = { 300, 300, 300, 300 }, kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true } } } }
+    local six = { demands = { { id = "chests", kind = "chests", need = 1, locks = 6 } },
+                  answers = {}, strength = {} }
+    local g = fakeGame({ cap = 1, gold = 0, stock = keys, random = cycle({ 0.1 }), convoy = {},
+                         chapters = { { id = 5, needs = six }, { id = 6 }, { id = 7 } } })
+    Campaign.run(g.api)
+    check(g.records[5].chests, 0, "the start of the six-chest chapter: none seen before it")
+    check(g.records[6].chests, 6, "the next start keeps the six")
+    check(g.records[7].chests, 6, "and the one after it, though ch 6 had none")
+    local ls = lines(g)
+    check((ls[2].prep[1].short or {}).chests, 6, "ch 6 has no chest and still wants six keys")
+    -- a resumed start brings the memory in (harness.lua api.arrive reads the record's `chests`)
+    local r = fakeGame({ cap = 1, gold = 0, stock = keys, random = cycle({ 0.1 }), convoy = {},
+                         chapters = { { id = 8, chests = 4 } } })
+    Campaign.run(r.api)
+    check((lines(r)[1].prep[1].short or {}).chests, 4, "a resumed start's memory is the reserve")
+end
+test_the_campaign_remembers_its_most_chests()
 
 -- ADR 0417: each saved start names the bots that played the chapters before it. New Game's
 -- first map: none; every later start this run reaches: this run's bot after the start's own; a

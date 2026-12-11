@@ -2469,6 +2469,84 @@ local function test_shop_stops_at_gold()
 end
 test_shop_stops_at_gold()
 
+-- #711 (vanilla Ch19: a White Gem held, 160 gold, six chests): the shop sells money items for
+-- a wanted plan the purse cannot pay, and nothing else. Each case fails on a shop with no
+-- Bot.wanted / Bot.sales.
+local function test_the_shop_sells_money_for_the_wanted_plan()
+    local function anyoneN(n) return setmetatable({}, { __index = function() return n end }) end
+    local keys = { { item = 0x69, price = anyoneN(300), kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true }, [2] = { chests = true } } } }
+    local function gem(price, id, own)
+        local it = { id = id or 0x74, kind = "money", uses = 1, sell = price, ["for"] = {
+            [1] = { opens = { chests = false, doors = false } },
+            [2] = { opens = { chests = false, doors = false } } } }
+        for k, v in pairs(own or {}) do it[k] = v end
+        return it
+    end
+    local function bagOf(charId, items)
+        return { id = charId, charId = charId, level = 5, canUse = {}, items = items }
+    end
+    local function line(list)
+        local out = {}
+        for _, a in ipairs(list) do
+            out[#out + 1] = string.format("%s %d:%X%s", a.act, a.unit, a.item,
+                a.price and ("=" .. a.price) or "")
+        end
+        return table.concat(out, ", ")
+    end
+    local vuln = { id = 0x6C, kind = "heal", vulnerary = true, uses = 3 }
+    local u1, u2 = bagOf(1, { vuln, gem(10000) }), bagOf(2, { vuln })
+    -- six chests short: six Chest Keys, 1800 gold, a purse of 160
+    check(B.wanted(keys, { u1, u2 }, { chests = 6 }), 1800, "wanted: the keys' price, a purse without a limit")
+    check(line(B.sales(1800 - 160, { u1, u2 }, {})), "sell 1:74=10000",
+        "sales: a purse short of the plan sells the gem in a bag")
+    check(line(B.sales(0, { u1, u2 }, {})), "", "sales: a purse that covers the plan sells nothing")
+    -- a key, a seal, a potion and a weapon are never sold, whatever the gap
+    local lockpick = { id = 0x6B, kind = "key", uses = 15, sell = 600,
+                       ["for"] = { [1] = { opens = { chests = true, doors = true } } } }
+    local seal = { id = 0x65, kind = "other", uses = 1, sell = 2500, use = "seal" }
+    local sword = { id = 0x10, kind = "weapon", type = "sword", uses = 40, sell = 400 }
+    local keep = bagOf(1, { vuln, lockpick, seal, sword })
+    check(line(B.sales(5000, { keep, u2 }, {})), "", "sales: keys, seals, potions and weapons are never sold")
+    -- a money-kind item that opens a lock for some roster unit (a Lockpick in a non-thief's bag
+    -- is read as money for its holder) is no gem: the gem beside it sells instead
+    local straying = gem(600, 0x6B, { ["for"] = { [1] = { opens = { chests = true } },
+                                                  [2] = { opens = { chests = false } } } })
+    check(line(B.sales(100, { bagOf(2, { straying }), u1 }, {})), "sell 1:74=10000",
+        "sales: a money-kind item that opens a lock for someone is held back")
+    -- the smallest price that closes the gap alone; else the largest first, then again
+    local small, big, bar = gem(1000, 0x75), gem(10000, 0x74), gem(4000, 0x76)
+    local rich = bagOf(1, { small, big, bar })
+    check(line(B.sales(3000, { rich }, {})), "sell 1:76=4000", "sales: the smallest price that closes the gap")
+    check(line(B.sales(12000, { rich }, {})), "sell 1:74=10000, sell 1:76=4000",
+        "sales: none closes 12000 alone, the largest first, then the smallest that closes the rest")
+    check(line(B.sales(99999, { rich }, {})), "sell 1:74=10000, sell 1:76=4000, sell 1:75=1000",
+        "sales: a gap nothing closes sells every money item, largest first")
+    -- the bag read keeps what the game says a shop pays (Innes's White Gem at Ch19 read as money
+    -- with no price and was never sold: the first Ch19 proof sold only the convoy's Red Gem)
+    local read = B.weighed({ id = 0x74, uses = 1 }, { kind = "money", sell = 10000 },
+                           { [1] = { opens = { chests = false } } })
+    check(read.kind .. ":" .. tostring(read.sell), "money:10000", "weighed: a bag gem keeps its kind and sell price")
+    check(line(B.sales(1640, { bagOf(1, { read }) }, {})), "sell 1:74=10000", "sales: and a weighed bag gem is sold")
+    -- a convoy gem is taken by the unit with the most room, then sold from that bag
+    local stored = gem(10000)
+    local full = bagOf(1, { vuln, vuln, vuln, vuln, vuln })
+    check(line(B.sales(1640, { full, u2 }, { stored })), "take 2:74, sell 2:74=10000",
+        "sales: a convoy gem is taken to a unit with a free slot, then sold from it")
+    check(line(B.sales(1640, { full }, { stored })), "", "sales: no unit with room, the convoy's gem stays")
+    -- room is exact: two convoy gems and one free slot go take, sell, take, sell (a sale gives
+    -- the slot back), and a convoy gem that finds no room waits for a bag sale to free one
+    local one = bagOf(1, { vuln, vuln, vuln, vuln })
+    check(line(B.sales(15000, { one }, { gem(10000), gem(10000, 0x75) })),
+        "take 1:75, sell 1:75=10000, take 1:74, sell 1:74=10000",
+        "sales: two convoy gems, one free slot: each is taken, sold, and the slot is free again")
+    local crammed = bagOf(1, { vuln, vuln, vuln, vuln, gem(1000, 0x76) })
+    check(line(B.sales(10500, { crammed }, { gem(10000) })),
+        "sell 1:76=1000, take 1:74, sell 1:74=10000",
+        "sales: a convoy gem with no room waits for a bag sale to free a slot")
+end
+test_the_shop_sells_money_for_the_wanted_plan()
+
 -- test_arms_is_the_shops_spend_order: Bot.arms is M.shop's own loop over the unarmed, so it
 -- cannot say armed what the shop cannot pay for, nor read a unit holding one item when the shop
 -- buys two. Fails on an arms that prices each unit against the whole purse and keeps the first
@@ -2866,6 +2944,41 @@ do
     check(acts(B.supply({ keeper }, {}, nil, chests)), "", "supply: a chest demand keeps its key")
     check(acts(B.supply({ keeper }, {}, nil, nil)), "",
           "supply: with no demands known nothing is given")
+
+    -- #711 (vanilla Ch19: six chests, no opener left, a chapter before it with no chests): the key
+    -- reserve. `most` = the most chest tiles any chapter so far had; what the army holds beyond
+    -- this chapter's own locks answers it, the rest is `short.chests` for the shop. Each case
+    -- fails on a supply that reads this chapter's demands alone (short is empty with no chests).
+    local none = {}
+    local _, reserve = B.supply({ roomy, solo }, {}, nil, none, 6)
+    check(reserve and reserve.chests, 6, "reserve: no opener held and a chapter without chests: six keys wanted")
+    _, reserve = B.supply({ roomy, solo }, { chestKey }, nil, none, 6)
+    check(reserve and reserve.chests, 5, "reserve: a Chest Key in the convoy answers one")
+    check(acts((B.supply({ roomy, solo }, { chestKey }, nil, none, 6))), "",
+        "reserve: and is not taken, the take is for this chapter's locks only")
+    local threeUses = item(0x6C, { [1] = { opens = { doors = true, chests = true } },
+                                   [2] = { opens = { doors = false, chests = false } } },
+                           { kind = "key", uses = 3 })
+    local thiefBag = armedUnit(1, 5, { items = { lance(), threeUses } })
+    _, reserve = B.supply({ thiefBag, roomy }, {}, nil, none, 6)
+    check(reserve and reserve.chests, 3, "reserve: a thief's three-use Lockpick answers three")
+    local roomyBag = armedUnit(2, 5, { items = { lance(), threeUses } })
+    -- (no demands known: nothing is given back to the convoy, where a thief could still use it)
+    _, reserve = B.supply({ roomyBag, solo }, {}, nil, nil, 6)
+    check(reserve and reserve.chests, 6, "reserve: the same Lockpick in a non-thief's bag opens nothing")
+    _, reserve = B.supply({ roomyBag, solo }, {}, nil, none, 6)
+    check(reserve and reserve.chests, 3, "reserve: given back to the convoy, it is the thief's again")
+    -- this chapter's two chests are answered from the convoy first; the reserve is the rest
+    _, reserve = B.supply({ roomy, solo }, { chestKey, chestKey }, nil, twoChests, 6)
+    check(reserve and reserve.chests, 4, "reserve: two chests answered by two keys, four more wanted")
+    check(acts((B.supply({ roomy, solo }, { chestKey, chestKey }, nil, twoChests, 6))),
+        "take 1:69, take 1:69", "reserve: the keys taken are the chapter's, no more")
+    _, reserve = B.supply({ roomy, solo }, {}, nil, twoChests, 1)
+    check(reserve and reserve.chests, 2, "reserve: a most below this chapter's chests adds nothing")
+    _, reserve = B.supply({ roomy, solo }, {}, nil, none, nil)
+    check(reserve and next(reserve), nil, "reserve: no memory, no reserve")
+    check(B.chestLocks(twoChests), 2, "chestLocks: a chests demand counts its locks")
+    check(B.chestLocks(lockDemands), 2, "chestLocks: doors are no chests")
 
     -- Rule B: a unit is short of a type below one full weapon of it, so a spare comes before
     -- the last one breaks. Fails on the lackedTypes that asked only "holds none with uses left".

@@ -221,6 +221,22 @@ classify(shop, "transition", "a scrolling shop page takes no input")
 classify({ procs = { shop = { idle = "0x08000000" } } }, "transition",
     "a shop outside its list is fading or between prompts")
 
+-- The shop's sell list (#711): the buyer's bag, bounded by its own rows (`bag`), not the stock's.
+-- Fails on a controller with one shop list: the sell handler's idle reads as a transition.
+local sell = {
+    procs = { shop = { idle = "shop_sell_input" }, player_phase = { idle = "player_main_idle" } },
+    shop = { cursor = 0, count = 3, bag = 2, scrolling = false },
+}
+classify(sell, "shop_sell", "the sell list is its own state")
+check(action(sell, "shop_buy"), nil, "and offers no buy")
+check((action(sell, "shop_sell") or {}).key, "A", "A asks the price of the item under the hand")
+check((action(sell, "shop_next") or {}).key, "DOWN", "DOWN walks the bag")
+sell.shop.cursor = 1
+check(action(sell, "shop_next"), nil, "no DOWN past the bag's last item, whatever the stock's count")
+check((action(sell, "shop_leave") or {}).key, "B", "B leaves the list")
+sell.shop.scrolling = true
+classify(sell, "transition", "a scrolling sell page takes no input")
+
 -- An inventory item's submenu: Use is named by its id, not its row (#510 step 9 PR E: seals).
 local itemSub = {
     procs = proc("menu", "menu_input"),
