@@ -4999,13 +4999,13 @@ INSPECT.campaignApi = function(game)
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
-    -- own L and A; it never enters any other node.
-    -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
-    -- monster bands it shows (INSPECT.monsters), then the Tower of Valni's node when it is open
-    -- ({ node, tower = true }, last: a trip there respawns the bands only once none is left,
-    -- worldmap_main.c WorldMap_GenerateRandomMonsters); a node it answers is walked to instead of the
-    -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
-    -- node the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
+    -- own L and A; it never enters any other node. `skirmish` (optional, campaign.lua's): asked
+    -- once a call, on the world map, with the monster bands it shows (INSPECT.monsters), then
+    -- the Tower of Valni's node when it is open ({ node, tower = true }, last: a trip there
+    -- respawns the bands only once none is left, worldmap_main.c
+    -- WorldMap_GenerateRandomMonsters); a node it answers is walked to instead of the story
+    -- node, and its battle's start is handed back as { chapter, skirmish = { node } }. A node
+    -- the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
     -- lord standing, is given up: `skirmish` is asked again with the other bands and why
     -- (skirmish(bands, refused)), and the next chapter's arrival says it (`skirmishRefused`).
     api.arrive = function(route, skirmish)
@@ -5473,16 +5473,17 @@ INSPECT.campaignApi = function(game)
         return shopVisit(SHOP_MODES.sell, s.shop, u, row)
     end
 
-    -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster
-    -- (a copy; the one handed in is not changed), or nil when the game gives the party no
-    -- convoy (HasConvoyAccess: bmcontainer.c, by chapter). Every convoy item gets the game's
-    -- facts for every unit of the whole roster (MakePrepUnitList's, benched units included, on
-    -- the map too) as `for[charId] = { usable, promotes, gains, opens = { doors, chests } }`
-    -- (`opens`: a non-weapon's key read, Sight.keyReader); in the copy every non-weapon
-    -- bag item gets the same `for` and its full kind (unitItemFacts: the key, heal and money
-    -- reads Bot.fullBag weighs when a full bag gives first), and every weapon its `for` alone
-    -- (Bot.unarm hands the skirmish's armed escort a spare another escort gives up). A convoy item is only ever taken as
-    -- a weapon, a seal or a booster, so a non-weapon's kind there is "other", as in a bag.
+    -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster (a
+    -- copy; the one handed in is not changed), or nil when the game gives the party no convoy
+    -- (HasConvoyAccess: bmcontainer.c, by chapter). Every convoy item gets the game's facts for
+    -- every unit of the whole roster (MakePrepUnitList's, benched units included, on the map
+    -- too) as `for[charId] = { usable, promotes, gains, opens = { doors, chests } }` (`opens`:
+    -- a non-weapon's key read, Sight.keyReader); in the copy every non-weapon bag item gets the
+    -- same `for` and its full kind (unitItemFacts: the key, heal and money reads Bot.fullBag
+    -- weighs when a full bag gives first), and every weapon its `for` alone (Bot.unarm hands
+    -- the skirmish's armed escort a spare another escort gives up). A convoy item is only ever
+    -- taken as a weapon, a seal or a booster, so a non-weapon's kind there is "other", as in a
+    -- bag.
     api.convoy = function(roster)
         if INSPECT.gameCalls(function(call) return call(SYM.HasConvoyAccess, {}) end) == 0 then
             return nil
@@ -5516,7 +5517,11 @@ INSPECT.campaignApi = function(game)
                 return memo[key]
             end
             local opens = lockReads(call)
+            -- one read an item and its uses: two Iron Swords at the same uses share it
+            local forMemo = {}
             local function forAll(it)
+                local fkey = string.format("%d:%d", it.id, it.uses or -1)
+                if forMemo[fkey] then return forMemo[fkey] end
                 local f = {}
                 for _, u in ipairs(all) do
                     local x = facts(u.addr, it)
@@ -5524,6 +5529,7 @@ INSPECT.campaignApi = function(game)
                                     -- which lock it opens for this unit (Bot.supply's key take)
                                     opens = opens(u.addr, it) }
                 end
+                forMemo[fkey] = f
                 return f
             end
             local bags = {}
@@ -5531,11 +5537,11 @@ INSPECT.campaignApi = function(game)
                 local copy = BOARD.copy(e)
                 copy.items = {}
                 for j, it in ipairs(e.items) do
-                    local c = BOARD.copy(it)
+                    local c, f = BOARD.copy(it), forAll(it)
                     if c.kind ~= "weapon" then
-                        c = BOT.weighed(c, facts(addrOf[e.charId], it, true), forAll(it))
+                        c = BOT.weighed(c, facts(addrOf[e.charId], it, true), f)
                     else
-                        c["for"] = forAll(it)
+                        c["for"] = f
                     end
                     copy.items[j] = c
                 end

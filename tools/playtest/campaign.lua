@@ -214,14 +214,14 @@ end
 -- The chapter-start record kept beside the saved state (references/sim/<game>/.../<n>.json):
 -- the game's snapshot (gold, each unit's bag with its uses left, the convoy's items, the open
 -- shops) and the team carried in (nil = unknown, left out; see arrive). Pure, so a test reads
--- it without an emulator.
--- bots = the bot versions (montecarlo.py's instrument) that played the chapters before this
--- start, oldest first, each once in a row; nil when a start it was resumed from never kept them
--- (ADR 0417: montecarlo.py resume says such a start is stale). unarmed = the give acts of a
--- skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes them back, a
--- resumed one too. chests = the most chest tiles any chapter before this start had (Bot.supply's
--- `most`: a key reserve for the next chapter's chests); nil in a start saved before it was kept,
--- which resumes with none until a chapter with chests is played.
+-- it without an emulator. bots = the bot versions (montecarlo.py's instrument) that played the
+-- chapters before this start, oldest first, each once in a row; nil when a start it was resumed
+-- from never kept them (ADR 0417: montecarlo.py resume says such a start is stale). unarmed =
+-- the acts of a skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes its
+-- gives back (Bot.rearm; the armed escort's spare, a take, stays with it), a resumed one too.
+-- chests = the most chest tiles any chapter before this start had (Bot.supply's `most`: a key
+-- reserve for the next chapter's chests); nil in a start saved before it was kept, which
+-- resumes with none until a chapter with chests is played.
 function M.startRecord(game, ch, snap, carried, bots, unarmed, chests)
     return { game = game, chapter = ch, gold = snap.gold, party = snap.party,
              convoy = snap.convoy, shops = snap.shops, carried = carried, bots = bots,
@@ -451,8 +451,8 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- money on a five-unit training team before the story's team is picked (run tr764g: the
     -- first kept skirmish after Ch8 spent 9,900 of 11,440 gold, Ch9 and Ch10 bought nothing
     -- more, and Seth reached Ch10 with a 6-use Silver Sword and stalled at its boss)
-    local plan, info = Bot.upgrade(now, gold1 - now, stock, after)
-    if style.skirmish then plan = {} end
+    local plan, info = {}, { reserve = 0 }
+    if not style.skirmish then plan, info = Bot.upgrade(now, gold1 - now, stock, after) end
     team.shop.reserve = info.reserve
     ok, why = purchase(plan)
     if not ok then return nil, why, team end
@@ -468,7 +468,9 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- their weapons in the convoy, last, so the supply above does not hand them back
     if unarm and convoy then
         local now, stored = fieldedNow(true)
-        team.unarmed = Bot.unarm(now, stored or {}, unarm)
+        local note
+        team.unarmed, note = Bot.unarm(now, stored or {}, unarm)
+        if note then api.log("campaign: skirmish wall: " .. note) end
         ok, why = apply(team.unarmed)
         if not ok then return nil, "unarm: " .. why, team end
     end
@@ -497,7 +499,8 @@ end
 -- fight it with the trainees first and the strongest units filling the rest (Bot.team, its
 -- `claim` slots); the state before the walk is kept, and a try that loses a unit, or does not
 -- win, is loaded back. A lost try is tried again on other dice (diceFor), at most
--- SKIRMISH_TRIES times, then the stop skips its skirmish. At most one skirmish a stop.
+-- SKIRMISH_TRIES times, then the stop skips its skirmish and goes on to the next band, or the
+-- Tower of Valni once no band is left, up to SKIRMISHES_PER_STOP a stop.
 -- The skirmish's record is its own `SKIRMISH <json>` line: never a BOTRUN line, never a chapter
 -- attempt, so a lap's chapter records stay comparable with one played without skirmishes.
 M.SKIRMISH_TRIES = 2

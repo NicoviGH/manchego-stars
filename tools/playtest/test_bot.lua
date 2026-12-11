@@ -14575,6 +14575,18 @@ do
     for _, a in ipairs(B.unarm(lone, {}, { 1 })) do spare[#spare + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
     check(table.concat(spare, ","), "give 3 0x3,give 3 0x2,take 2 0x2",
           "wall: the armed escort with one weapon takes the spare it can use")
+    -- a staff is no spare: the escort with one sword and a Heal staff still takes one
+    lone[2].items = { w(0x0D, 3), w(0x4B, 30, { staff = true }) }
+    local withStaff = {}
+    for _, a in ipairs(B.unarm(lone, {}, { 1 })) do withStaff[#withStaff + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(withStaff[#withStaff], "take 2 0x2", "wall: a staff is no spare; the escort takes a weapon")
+    -- a full bag has no room: no take, and the note says so
+    lone[2].items = { w(0x0D, 3), w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }),
+                      w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }) }
+    local acts5, note5 = B.unarm(lone, {}, { 1 })
+    check(acts5[#acts5].act, "give", "wall: a full bag takes no spare")
+    check(note5, "0x02 has no room for a spare", "wall: and the note says so")
+    lone[2].items = { w(0x0D, 3) }
     -- back after it: the given weapon still in the convoy returns; the spare's take is no give,
     -- so a same-id item in the convoy is not handed to the escort for it
     local back2 = B.rearm(B.unarm(lone, {}, { 1 }),

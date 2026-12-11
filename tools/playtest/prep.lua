@@ -937,11 +937,14 @@ end
 -- convoy's best of that type for the unit: one whose uses end the shortage first (else the
 -- shop would buy another after it), then the highest rank, then the most uses, then the first.
 -- Not the shop's cheapest, on purpose: a stored item costs nothing, so the best one is taken.
+-- A convoy weapon (or staff) `charId` can use with uses left (its `for`: api.convoy)
+local function usableFor(it, charId)
+    return it.kind == "weapon" and forUnit(it, charId).usable and (it.uses or 0) > 0
+end
+
 local function takeWeapons(L, party)
     for _, u in ipairs(unarmedFirst(party, function(v) return L.armed(v.charId) end)) do
-        local function usable(it)
-            return it.kind == "weapon" and forUnit(it, u.charId).usable and (it.uses or 0) > 0
-        end
+        local function usable(it) return usableFor(it, u.charId) end
         local types, gap = lackedTypes({ items = L.bags[u.charId] }, L.pool, usable)
         for _, t in ipairs(types) do
             local best
@@ -1111,8 +1114,9 @@ end
 -- weapon given up with the most uses it can use (its `for`, api.convoy's read), when it holds
 -- fewer than two usable weapons. Its kills are the band's, so its weapon breaks first: Seth's
 -- lone Silver Sword broke on turns 2 to 5 and every try after it ended stuck, the spares in
--- the convoy (run tr764g). A staff stays: a heal is no kill. Stops where the convoy is full.
--- -> the give and take acts, in order (each { act, unit, item, uses, why }). Pure.
+-- the convoy (run tr764g). A staff stays: a heal is no kill, and is no spare. Stops where the
+-- convoy is full. -> the give and take acts, in order (each { act, unit, item, uses, why }),
+-- and a note when the armed escort's bag had no room for its spare. Pure.
 function M.unarm(party, convoy, trainees)
     local isTrainee = {}
     for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
@@ -1135,24 +1139,28 @@ function M.unarm(party, convoy, trainees)
             end
         end
     end
+    -- its weapons that kill: a staff is no spare (a heal is no kill)
     local function held()
         local n = 0
         for _, it in ipairs(L.bags[keeper] or {}) do
-            if usableWeapon(it) then n = n + 1 end
+            if usableWeapon(it) and not it.staff then n = n + 1 end
         end
         return n
     end
+    local note
     if keeper and held() < 2 then
-        local best
+        local spare
         for i, it in ipairs(L.pool) do
-            if it.kind == "weapon" and not it.staff and forUnit(it, keeper).usable
-                    and (it.uses or 0) > 0 and (not best or it.uses > L.pool[best].uses) then
-                best = i
+            if usableFor(it, keeper) and not it.staff
+                    and (not spare or it.uses > L.pool[spare].uses) then
+                spare = i
             end
         end
-        if best then L.take(keeper, best, "the skirmish's armed escort: a spare") end
+        if spare and not L.take(keeper, spare, "the skirmish's armed escort: a spare") then
+            note = string.format("0x%02X has no room for a spare", keeper)
+        end
     end
-    return L.acts
+    return L.acts, note
 end
 
 -- The weapons a skirmish's wall put away (`given`: M.unarm's acts), back to their holders: each

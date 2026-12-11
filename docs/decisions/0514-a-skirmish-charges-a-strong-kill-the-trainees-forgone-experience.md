@@ -23,11 +23,14 @@ fights between chapters to train units that fell behind).
    `Bot.unarm` still leaves only the strongest escort armed, and only the fielded trainees are
    credited. The `SKIRMISH` line names them (`training`). The armed escort takes a spare: the
    given-up weapon with the most uses it can use (`Bot.unarm`, each bag weapon's `for` from
-   `api.convoy`); `Bot.rearm` returns gives only, so the spare stays with it.
+   `api.convoy`; a staff is no spare); `Bot.rearm` returns gives only, so the spare stays with
+   it.
 3. **The Tower of Valni follows the bands** (harness `api.arrive`, `campaign.lua`). Once its node
-   is open (from Ch9's world-map intro), it is offered after the bands. Each trip is floor 1
-   alone: the floor's win is its "Proceed to next floor?" (or the world map back), answered No
-   (`Sight.floorQuestion`, only right after a floor the bot played). A stop plays up to
+   is open (the code reads the node's open bit; the game draws it in Ch9's world-map intro,
+   `EventScrWM_Ch9a_Beginning`), it is offered after the bands. A trip enters floor 1 (every
+   entry sets `CHAPTER_T_01`, `worldmap_main.c`) and ends there: the floor's win is its
+   "Proceed to next floor?" (or the world map back), answered No (`Sight.floorQuestion`, only
+   right after a floor the bot played), which leaves for the world map. A stop plays up to
    `SKIRMISHES_PER_STOP` (6, was 3) skirmishes.
 4. **A skirmish's prep buys the essentials alone** (`campaign.lua` `between`): no upgrade. The
    money is the next chapter's.
