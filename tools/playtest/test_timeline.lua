@@ -232,6 +232,14 @@ do
     check(r and #r .. " " .. r[2].after .. " " .. r[2].x, "2 2 3", "routeOf: the latest attempt's walk")
     check(Timeline.routeOf(mem, 0x80, 6), nil, "routeOf: another class is another unit")
     check(Timeline.routeOf(nil, 0x80, 5), nil, "routeOf: no memory, no route")
+    -- two units of one character and class (vanilla Ch16's thieves): the key names one's walk
+    local two = { attempts = { { units = {
+        { key = "a", charId = 0x64, classId = 13, arrival = 1, track = { { turn = 1, phase = "player", x = 1, y = 1 } } },
+        { key = "b", charId = 0x64, classId = 13, arrival = 2, track = { { turn = 2, phase = "player", x = 9, y = 9 } } } } } } }
+    local ra, arrA = Timeline.routeOf(two, 0x64, 13, "a")
+    check(ra and ra[1].x .. " " .. arrA, "1 1", "routeOf: by key, the first thief's walk")
+    check((Timeline.routeOf(two, 0x64, 13)[1].x), 9, "routeOf: no key, the latest of its character")
+    check(Timeline.routeOf(two, 0x64, 13, "zz"), nil, "routeOf: an unknown key is none")
 end
 
 -- releases: an act by our army that brought reds, its front (its own turn's reds, foes only) and what
@@ -281,6 +289,39 @@ do
         { charId = 100, classId = 13, x = 5, y = 5, turn = 14, timed = true } } })
     check(#Timeline.calendar(mixed), 2, "calendar: two units of one charId are two arrivals")
     check(#Timeline.calendar(nil), 0, "calendar: no memory, none")
+end
+
+-- closings: a record filed with `known` keeps what a player saw (ADR 0386). A chest seen gone
+-- whose thief was seen taking it is dated by that phase and names the thief; one seen gone with
+-- its thief unseen is dated by the player phase that showed it, no closer; one never seen gone is
+-- no closing; a record with no `known` (filed before) is read as it stands.
+do
+    local tl = Timeline.of({
+        phase(1, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(0x81, 0x50, 9, "red", 5, 5, 18) }),
+        { t = "end", turn = 3, record = { explore = {
+            { x = 1, y = 1, status = "closed", known = true, closed_phase = 2, closed_by = 0x50,
+              closer_class = 9, seen_phase = 2, seen_by = 0x50, seen_class = 9 },
+            { x = 2, y = 2, status = "closed", known = true, closed_phase = 1, closed_by = 0x50,
+              closer_class = 9, seen_phase = 2 },
+            { x = 5, y = 5, status = "closed", known = true, closed_phase = 2, closed_by = 0x50,
+              closer_class = 9, seen_phase = 2, seen_by = 0x50, seen_class = 9, seen_item = 0x6C },
+            { x = 6, y = 6, status = "closed", known = true, closed_phase = 2, closed_by = 0x50,
+              closer_class = 9, seen_phase = 2, seen_by = 0x50, seen_class = 9, seen_item = false },
+            { x = 3, y = 3, status = "closed", known = false, closed_phase = 1, closed_by = 0x50,
+              closer_class = 9 },
+            { x = 4, y = 4, status = "closed", closed_phase = 2, closed_by = 0x50, closer_class = 9 },
+        } } },
+    })
+    local c = function(x) return closingAt(tl, x, x) end
+    check(c(1) and c(1).phase .. " " .. tostring(c(1).closerKey), "2 129:80:9", "closing seen with its thief")
+    check(c(2) and c(2).phase .. " " .. tostring(c(2).closer), "2 nil", "closing seen gone, thief unseen: the phase it showed, no closer")
+    check(c(3), nil, "closing never seen gone: none")
+    check(c(5) and c(5).item, 0x6C, "closing seen with its thief: the item it took")
+    check(c(1) and c(1).item, nil, "closing with no seen_item field: unknown")
+    check(c(6) and c(6).item, false, "closing seen taking no item: false, not unknown")
+    local mem = { attempts = { tl } }
+    check(Timeline.deadlines(mem).closers["5,5"].item, 0x6C, "deadlines: the closer carries the item it took")
+    check(c(4) and c(4).phase, 2, "a record filed before `known` is read as it stands")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

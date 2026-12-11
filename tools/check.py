@@ -95,6 +95,9 @@ DEAD_CONCEPTS = [
     # retired by ADR 0513 (#711): the prep shop sells a money item for a wanted plan the purse
     # cannot pay (Bot.sales), so the record's `sold` is no longer always empty
     r'\(none: nothing is sold\)',
+    # retired by ADR 0498's 2026-12-10 amendment (#764): the decision side never reads a looter's
+    # US_DROP_ITEM flag (a player cannot see it); the flag stays the referee's (record, drop watch)
+    r'\bGoals\.looters\b[^\n]*\bUS_DROP_ITEM\b', r'\bUS_DROP_ITEM\b[^\n]*\bGoals\.looters\b',
     # retired by ADR 0495 (#743): the wear asks whether the turn between heals a unit back
     # (healsFor), not whether any heal reaches it (carries)
     r'\bcarries\(id\)', r'\bunhealed\[', r"no heal of the army's (can )?reach",

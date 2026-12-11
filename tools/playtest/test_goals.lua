@@ -758,8 +758,8 @@ do
           "released: no release made, nothing lost")
 end
 
--- TestLooterIsAGoal (#767): a red that holds a looted chest's item last and is marked
--- US_DROP_ITEM (Goals.looters) is a loot goal: at its tile, worth what the chest was (the chest
+-- TestLooterIsAGoal (#767): a red seen taking a looted chest's item, with that item last in its
+-- bag (Goals.looters), is a loot goal: at its tile, worth what the chest was (the chest
 -- prior), met beside it, every blue its taker, closing when the forecast has it escape ("unit:<id>"
 -- of sight.closings, which is asked to watch it). A reward that needed the chest is not voided
 -- while the looter holds it, and needs the loot goal in its place.
@@ -788,6 +788,15 @@ do
     check(g and #g.takerUnits, 2, "loot: every blue strikes it")
     check(g and g.gold, 600 + 3000, "loot: the chest's worth, the reward's share with it")
     check(watched and watched[131], true, "loot: the forecast watches the looter")
+    thief.fogged, ctx.goalRead, ctx.looterRead = true, nil, nil
+    Goals.list(board, sight, style, ctx)
+    check(watched and watched[131], nil, "loot: a looter in fog is not simulated (its true tile)")
+    sight.knows = function() return true end
+    ctx.goalRead, ctx.looterRead = nil, nil
+    Goals.list(board, sight, style, ctx)
+    check(watched and watched[131], true, "loot: a looter in fog that a retry remembers is simulated (ADR 0399)")
+    sight.knows = nil
+    thief.fogged, ctx.goalRead, ctx.looterRead = nil, nil, nil
     check(Goals.beside(Goals.LOOT), true, "loot: met beside it")
     local ledger = Goals.ledger(goals, sight, style, ctx, { ["loot:3,12"] = 0.5 })
     local reward
@@ -812,12 +821,136 @@ do
     check(#Goals.looters(board, ctx), 0, "loot: a boss is none")
     thief.isBoss = nil
     -- the item given on (not its last) or no drop flag: no goal, and the reward stays void
+    -- (the game's drop flag is no read: a player cannot see it)
     thief.state = 0
     ctx.goalRead, ctx.looterRead = nil, nil
-    check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: no US_DROP_ITEM, none")
+    check(find(Goals.list(board, sight, style, ctx), "loot:3,12") ~= nil, true,
+          "loot: the drop flag is not read")
+    -- the thief seen taking it is the one named (ctx.looted's unitId), not another of its character
+    ctx.looted[1].unitId = 99
+    ctx.goalRead, ctx.looterRead = nil, nil
+    check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: another unit of its character is none")
+    ctx.looted[1].unitId = 131
+    -- one in fog shows no bag: it is taken to keep the item
+    thief.fogged, thief.items = true, { { id = 0x01, uses = 20 } }
+    ctx.goalRead, ctx.looterRead = nil, nil
+    check(find(Goals.list(board, sight, style, ctx), "loot:3,12") ~= nil, true, "loot: in fog, taken to hold it")
+    thief.fogged = nil
+    ctx.looted[1].unitId = nil
     thief.state, thief.items = US_DROP, { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 20 } }
     ctx.goalRead, ctx.looterRead = nil, nil
     check(find(Goals.list(board, sight, style, ctx), "loot:3,12"), nil, "loot: not its last item, none")
+end
+
+-- TestFoggedLooterIsPlayedWhereSeen (Nicolas, 2026-12-10: the bot knows what a player could know):
+-- a looter in fog is a loot goal at the last place this attempt saw it (sight.ghostOf), or the
+-- chest it emptied when none saw it, never its true tile; a retry that remembers it (sight.knows)
+-- meets it where the earlier attempt's own walk has it this turn, and runs the path on along that
+-- walk past the forecast. A looter in sight is at its tile.
+do
+    local US_DROP = 1 << 12
+    local sight = fakeSight({ prices = { [0x0E] = 600 } })
+    function sight.closings() return { ["unit:131"] = 6 }, { [131] = { { x = 20, y = 1 } } }, {} end
+    local thief = { id = 131, charId = 0x64, classId = 13, faction = "red", x = 30, y = 9,
+                    state = US_DROP, fogged = true, items = { { id = 0x6C, uses = 1 } } }
+    local board = { units = { blue(1, 0, 0), thief }, turn = 4 }
+    local looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C } }
+    local function goal(style, ctx)
+        ctx.looted, ctx.turn, ctx.style, ctx.sight = looted, 4, style, sight
+        return find(Goals.list(board, sight, style, ctx), "loot:3,12")
+    end
+    local function at(g) return g.tile.x .. "," .. g.tile.y end
+    check(at(goal({}, {})), "3,12", "fogged looter, never seen: the chest it emptied")
+    sight.ghostOf = function() return { x = 9, y = 4 } end
+    check(at(goal({}, {})), "9,4", "fogged looter: where this attempt last saw it")
+    thief.fogged = false
+    check(at(goal({}, {})), "30,9", "looter in sight: its tile")
+    thief.fogged = true
+    -- a retry's walk: appeared on turn 2, at (7,4) after 1 turn, (12,4) after 3, (16,4) after 5
+    local key = "k131"
+    sight.knows = function() return true end
+    sight.ghostOf = function() return nil end
+    sight.keyOf = function() return key end
+    local track = { { turn = 3, phase = "player", x = 7, y = 4 }, { turn = 5, phase = "player", x = 12, y = 4 },
+                    { turn = 7, phase = "player", x = 16, y = 4 } }
+    local memory = { attempts = { { units = { { key = key, charId = 0x64, classId = 13, faction = "red",
+                                                 arrival = 2, track = track },
+                                               { key = "other", charId = 0x64, classId = 13, faction = "red",
+                                                 arrival = 2, track = { { turn = 2, phase = "player", x = 1, y = 1 } } } } } } }
+    local ctx = { appeared = function() return 2 end }
+    local g = goal({ memory = memory }, ctx)
+    check(at(g), "7,4", "retry: where its own remembered walk has it this turn (by its key)")
+    local p = g.path or {}
+    check(#p .. " " .. p[1].x .. " " .. p[2].x .. " " .. p[5].x, "5 20 12 16",
+          "retry: the forecast, then the remembered walk past it, up to its escape")
+end
+
+-- TestARetryRemembersTheLooter (ADR 0376 decision 3, 0386): an earlier attempt saw the unit of
+-- memory key K close the chest at (3,12). On a retry that has seen the chest gone but not its
+-- thief take it, the red of key K is the looter: a loot goal at its tile, with no item read from
+-- it. A village closed (not a chest), a chest an honest sighting already names, and a closing
+-- whose closer the record does not name make none.
+do
+    local Board = dofile(here .. "board.lua")
+    local key = Board.memoryKey(0x70, 0x64, 13, nil)
+    local function goal(memory, ctx, unit)
+        local sight = fakeSight({ prices = { [0x0E] = 600 } })
+        function sight.keyOf(u) return Board.memoryKey(u.id, u.charId, u.classId, nil) end
+        local thief = unit or { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                                onField = true, items = {} }
+        local board = { units = { blue(1, 0, 0), thief }, turn = 8 }
+        ctx.turn, ctx.sight, ctx.style = 8, sight, { memory = memory }
+        return find(Goals.list(board, sight, { memory = memory }, ctx), "loot:3,12")
+    end
+    local memory = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+                                     closings = { { x = 3, y = 12, phase = 6, closerKey = key } } })
+    local g = goal(memory, { lost = { ["3,12"] = "chest" } })
+    check(g and g.unitId, 0x70, "remembered looter: the red of the closer's key is a loot goal")
+    check(g and g.tile.x .. "," .. g.tile.y, "9,9", "remembered looter: at its tile in sight")
+    check(goal(nil, { lost = { ["3,12"] = "chest" } }), nil, "remembered looter: no memory, none")
+    check(goal(memory, { lost = {} }), nil, "remembered looter: the chest not seen gone, none")
+    check(goal(memory, { lost = { ["3,12"] = "visit" } }), nil, "remembered looter: a village is no chest")
+    local unnamed = Fakeline.memory({ closings = { { x = 3, y = 12, phase = 6 } } })
+    check(goal(unnamed, { lost = { ["3,12"] = "chest" } }), nil, "remembered looter: a closer the record does not name")
+    check(goal(memory, { lost = { ["3,12"] = "chest" }, noLoot = { ["3,12"] = true } }), nil,
+          "remembered looter: this attempt saw the act take no item")
+    -- the record saw it take item 0x6C: a bag in sight without it holds nothing; in fog, taken to
+    local withItem = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+        closings = { { x = 3, y = 12, phase = 6, closerKey = key, item = 0x6C } } })
+    local gold = Fakeline.memory({ enemies = { { id = 0x70, charId = 0x64, classId = 13 } },
+        closings = { { x = 3, y = 12, phase = 6, closerKey = key, item = false } } })
+    local fogT = { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                   onField = true, fogged = true, items = {} }
+    check(goal(gold, { lost = { ["3,12"] = "chest" } }, fogT), nil,
+          "remembered looter: the record saw it take no item (a gold chest)")
+    local bare = { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 9, y = 9,
+                   onField = true, items = { { id = 0x01, uses = 20 } } }
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare), nil,
+          "remembered looter: its bag in sight lacks the item")
+    bare.items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } }
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare) ~= nil, true,
+          "remembered looter: its bag in sight holds it")
+    bare.items, bare.fogged = { { id = 0x01, uses = 20 } }, true
+    check(goal(withItem, { lost = { ["3,12"] = "chest" } }, bare) ~= nil, true,
+          "remembered looter: in fog, taken to hold it")
+    local seen = goal(memory, { lost = { ["3,12"] = "chest" },
+                                looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C, unitId = 0x70 } } },
+                      { id = 0x70, charId = 0x64, classId = 13, faction = "red", x = 5, y = 5,
+                        onField = true, items = { { id = 0x6C, uses = 1 } } })
+    check(seen and seen.tile.x, 5, "remembered looter: a sighting this attempt names it once")
+end
+
+-- TestHiddenClosedTileStaysOpen (ADR 0389, 0386): a chest the game no longer lists, that no player
+-- has seen gone (ctx.hidden), is still an open goal, taken by the units that could use it when it
+-- was last listed; the live list is not what a decision reads.
+do
+    local sight = fakeSight({ open = {} })
+    local board = { units = { blue(1, 0, 0), blue(2, 1, 0) }, turn = 4 }
+    local ctx = { turn = 4, hidden = { { x = 3, y = 12, kind = "chest", users = { [2] = true } } } }
+    local g = find(Goals.list(board, sight, {}, ctx), "chest:3,12")
+    check(g ~= nil and g.hidden, true, "hidden: a chest closed in fog is still an open goal")
+    check(g and #g.takerUnits .. " " .. g.takerUnits[1].id, "1 2", "hidden: taken by the units that could use it")
+    check(find(Goals.list(board, sight, {}, { turn = 4 }), "chest:3,12"), nil, "hidden: none, no goal")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

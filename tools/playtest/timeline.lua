@@ -25,7 +25,7 @@
 --             turn, phase, killer, killerClass, killerKey, killerTile, predicted (the read our
 --             plan gave it, botrun's grade) }
 --   closings  each village or chest another side closed: { x, y, phase (the enemy phase's turn),
---             closer, closerClass, closerKey }
+--             closer, closerClass, closerKey, item (what its closer took, when seen; false: seen taking none) }
 --   items     what the screen showed change hands: { kind = "theft"|"drop", turn, ... }
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
@@ -238,18 +238,25 @@ function M.recorder()
         end
         local closings = {}
         for _, e in ipairs(rec.explore or {}) do
-            if e.status == "closed" and e.closed_phase then
+            -- a record filed with `known` says what a player saw (ADR 0386): a closing only when
+            -- seen gone, its closer only when seen closing it; an older one is read as it is
+            local phase, by, class = e.closed_phase, e.closed_by, e.closer_class
+            local item
+            if e.known ~= nil then
+                phase, by, class, item = e.seen_phase, e.seen_by, e.seen_class, e.seen_item
+            end
+            if e.status == "closed" and phase then
                 local closer
-                for _, u in ipairs(units) do
-                    if u.charId == e.closed_by and (not e.closer_class or u.classId == e.closer_class)
-                        and (u.arrival or 0) <= e.closed_phase + 1
-                        and (not u.gone or u.gone.boardTurn > e.closed_phase) then
+                for _, u in ipairs(by and units or {}) do
+                    if u.charId == by and (not class or u.classId == class)
+                        and (u.arrival or 0) <= phase + 1
+                        and (not u.gone or u.gone.boardTurn > phase) then
                         closer = u
                     end
                 end
-                closings[#closings + 1] = { x = e.x, y = e.y, phase = e.closed_phase,
-                                            closer = e.closed_by, closerClass = e.closer_class,
-                                            closerKey = closer and closer.key or nil }
+                closings[#closings + 1] = { x = e.x, y = e.y, phase = phase,
+                                            closer = by, closerClass = class,
+                                            closerKey = closer and closer.key or nil, item = item }
             end
         end
         return { units = units, deaths = deaths, closings = closings, items = items }
@@ -373,8 +380,8 @@ local function losses(memory)
             local u = byKey[c.closerKey]
             out[#out + 1] = { kind = "tile", k = tileKey(c.x, c.y), t = c.phase,
                               from = from(u),
-                              by = u and { charId = u.charId, classId = u.classId, key = u.key }
-                                  or nil }
+                              by = u and { charId = u.charId, classId = u.classId, key = u.key,
+                                           item = c.item } or nil }
         end
         for _, u in ipairs(tl.units or {}) do
             if u.gone and u.gone.how == "left" then
@@ -447,14 +454,16 @@ end
 
 -- A character's walk (M.routes' steps) by its charId and class, from the latest attempt that
 -- showed it walk, or nil: a unit's slot id is not the same over attempts, its character is
--- (#766's stage job: where a recruit walks after he appears). Second answer: the first board
--- turn it arrived on that attempt, the one its steps count from; nil for a unit there at the
--- start (its steps count from turn 0).
-function M.routeOf(memory, charId, classId)
+-- (#766's stage job: where a recruit walks after he appears). `key` (a Board.memoryKey) narrows it
+-- to that one unit when given: two thieves of one character and class walk different routes (ADR
+-- 0483). Second answer: the first board turn it arrived on that attempt, the one its steps count
+-- from; nil for a unit there at the start (its steps count from turn 0).
+function M.routeOf(memory, charId, classId, key)
     local out, arrival
     for _, tl in ipairs(attempts(memory)) do
         for _, u in ipairs(tl.units or {}) do
-            local r = u.charId == charId and u.classId == classId and M.routes(memory)[u.key]
+            local r = u.charId == charId and u.classId == classId and (key == nil or u.key == key)
+                and M.routes(memory)[u.key]
             if r and #r.steps > 0 then out, arrival = r.steps, u.arrival end
         end
     end

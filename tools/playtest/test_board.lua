@@ -608,5 +608,22 @@ do
     check(table.concat(missing, ","), "", "sight.lua reads only what Board.bind exports")
 end
 
+-- Board.placeOf (ADR 0399, 0455): in sight its tile; in fog the last-seen tile; a retry-remembered one
+-- its own tile; none with neither.
+do
+    local u = { x = 9, y = 9, fogged = true }
+    local function how(sight)
+        local k, at = Board.placeOf(u, sight)
+        return tostring(k) .. (at and (" " .. at.x .. "," .. at.y) or "")
+    end
+    check(how({}), "nil", "placeOf: in fog, never seen, not remembered: nowhere")
+    check(how({ ghostOf = function() return { x = 2, y = 3 } end }), "ghost 2,3", "placeOf: the last-seen tile")
+    check(how({ knows = function() return true end }), "known 9,9", "placeOf: a remembered one stands where it is")
+    check(how({ ghostOf = function() return { x = 2, y = 3 } end, knows = function() return true end }),
+          "ghost 2,3", "placeOf: the sighting outranks (ghostOf is nil for a remembered unit in play)")
+    u.fogged = false
+    check(how({}), "seen 9,9", "placeOf: in sight, its tile")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

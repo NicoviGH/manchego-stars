@@ -262,6 +262,7 @@ do
     log.closedBy(2, 2, 0x65, 0x6D, 3, 0x0D)
     log.closedBy(3, 3, 0x66, nil, 3, 0x0D)
     log.visited({ unit = 0x01, move = { x = 4, y = 4 } }, 2)
+    log.open({}, 4)   -- the next player phase: the tiles gone are in sight
     local l = log.looted()
     check(#l, 2, "looted: both looted chests")
     check(l[1] and (l[1].x .. "," .. l[1].y .. " " .. l[1].charId .. " " .. l[1].item),
@@ -275,10 +276,59 @@ do
     log.open({ { x = 1, y = 1, kind = "chest" }, { x = 2, y = 2, kind = "chest" } }, 1)
     log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D)
     log.closedBy(2, 2, 0x64, 0x6C, 4, 0x0D)
+    log.open({}, 5)
     log.dropped({ from = 0x64, to = 0x01, item = 0x6C })
     l = log.looted()
     check(#l == 1 and (l[1].x .. "," .. l[1].y), "2,2", "looted: one drop, one chest back")
     check(#log.missing(), 1, "looted: and the other is still missing from the clean clear")
+end
+
+-- test_explore_log_decisions_read_what_a_player_saw: a chest emptied in fog is no loss and no
+-- looter to a decision (lost(), looted()) until its tile stands in sight, and its thief is known
+-- only when seen taking it; summary() and missing() keep the game's truth for the grade.
+do
+    local function chest() return { { x = 1, y = 1, kind = "chest" } } end
+    local log = Botrun.exploreLog()
+    log.open(chest(), 1, nil, {})
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D, 0x83, false)
+    log.open({}, 4, nil, { ["1,1"] = true })
+    check(next(log.lost()), nil, "fog: a chest emptied unseen is no loss to a decision")
+    check(#log.looted(), 0, "fog: nor a looter")
+    check(log.summary()[1].status, "closed", "fog: the grade still has it closed")
+    check(#log.missing(), 1, "fog: and missing")
+    log.open({}, 5, nil, {})
+    check(log.lost()["1,1"], "chest", "fog: the tile in sight is known lost")
+    check(#log.looted(), 0, "fog: its thief was never seen")
+    log = Botrun.exploreLog()
+    log.open(chest(), 1, nil, {})
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D, 0x83, true)
+    log.open({}, 4, nil, {})
+    local l = log.looted()
+    check(#l == 1 and l[1].unitId, 0x83, "fog: a thief seen taking it is a looter, by its unit")
+end
+
+-- test_closedBy_seen_is_known_at_once: an act a player watched is known from the next player
+-- phase on, with no open() between; a gold chest it took no item from is noLoot()
+do
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" }, { x = 2, y = 2, kind = "chest" } }, 1, nil, {})
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D, 0x83, true)
+    log.closedBy(2, 2, 0x64, nil, 3, 0x0D, 0x83, true)
+    check(log.lost()["1,1"], "chest", "closedBy seen: lost with no open() between")
+    check(#log.looted() .. " " .. tostring(log.noLoot()["2,2"]) .. " " .. tostring(log.noLoot()["1,1"]),
+          "1 true nil", "closedBy seen: the item chest is looted, the gold one noLoot")
+end
+
+-- test_hidden_tiles: a tile closed in fog is hidden() until its tile stands in sight
+do
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" } }, 1, function() return { [7] = true } end, {})
+    log.closedBy(1, 1, 0x64, 0x6C, 3, 0x0D, 0x83, false)
+    log.open({}, 4, nil, { ["1,1"] = true })
+    local h = log.hidden()
+    check(#h == 1 and h[1].kind .. " " .. tostring(h[1].users[7]), "chest true", "hidden: closed in fog, takers kept")
+    log.open({}, 5, nil, {})
+    check(#log.hidden(), 0, "hidden: none once its tile is in sight")
 end
 
 -- test_explore_left_open: a tile still open at the last player phase that a unit could use
@@ -1675,7 +1725,7 @@ end
 -- A meanwhile fights the red at 1,0. `killer` kills the thief in the second enemy phase and,
 -- when blue, the game drops the chest's item to A (api.drops: its BATTLE_HandleItemDrop),
 -- unless `missed` (the drop watch failing to catch it).
-local function thiefGame(killer, missed, stays, joins)
+local function thiefGame(killer, missed, stays, joins, tileSeen)
     local units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 1, 0, 30),
                     unit(0x82, 1, "red", 9, 9, 10), unit(0x41, 0, "green", 8, 9, 10) }
     for _, u in ipairs(units) do u.items = {} end
@@ -1688,7 +1738,8 @@ local function thiefGame(killer, missed, stays, joins)
             if phase == 1 then
                 if not stays then table.remove(tiles, 1) end
                 t.items = { { id = 0x6C, uses = 1 } }
-                return {}, { { id = 0x82, charId = 0x82, act = "pick", tile = { x = 9, y = 8 } } }
+                return {}, { { id = 0x82, charId = 0x82, act = "pick", tile = { x = 9, y = 8 },
+                               tileSeen = tileSeen } }
             elseif phase == 2 and joins then
                 t.faction = "blue"   -- recruited, the chest's item in its bag
                 return {}
@@ -1727,6 +1778,28 @@ do
     check(r.explore[1] and r.explore[1].status, "closed", "still listed: closed by the thief")
     check(r.explore[1] and r.explore[1].closed_by, 0x82, "still listed: by the thief")
 end
+
+-- test_closing_seen_by_the_player: the grade keeps the game's truth (closed_by), the record's
+-- seen_* what a player saw (ADR 0386): a thief that took the chest out of sight (the harness's
+-- tileSeen false) is no seen closer, though the tile is seen gone at the next player phase.
+do
+    local r = thiefGame(0x41, false, false, nil, false)
+    local e = r.explore[1]
+    check(e.closed_by, 0x82, "unseen thief: the grade still names it")
+    check(e.known, true, "unseen thief: the chest is seen gone")
+    check(e.seen_by, nil, "unseen thief: the player never saw who")
+    check(type(e.seen_phase), "number", "unseen thief: dated by what showed it")
+    e = thiefGame(0x41, false, false, nil, true).explore[1]
+    check(e.seen_by, 0x82, "seen thief: named")
+    check(e.seen_item, 0x6C, "seen thief: the item it took")
+    local log = Botrun.exploreLog()
+    log.open({ { x = 1, y = 1, kind = "chest" } }, 1, nil, {})
+    log.closedBy(1, 1, 0x64, nil, 3, 0x0D, 0x83, true)
+    log.open({}, 4, nil, {})
+    check(log.summary()[1].seen_item, false, "seen gold closing: seen taking no item, not unknown")
+    check(e.seen_phase, e.closed_phase, "seen thief: the phase it took it in")
+end
+
 
 -- test_a_thief_felled_by_ours_with_no_drop_caught_is_a_watch_fault: the game gave the drop
 -- (popup.c marks the thief US_DROP_ITEM), so a miss is the watch's
@@ -3359,6 +3432,7 @@ do
         g.api.Planner = {
             surprise = function() return "the plan is played out" end,
             plan = function(_, board, _, _, opts)
+                if o.onPlan then o.onPlan(board.turn) end
                 for _, u in ipairs(board.units) do
                     if u.faction == "blue" and u.acted then return nil end
                 end
@@ -3371,6 +3445,8 @@ do
                     g.quietAt[board.turn] = table.concat(ids, " ")
                 end
                 if g.triedAt[board.turn] == nil then g.triedAt[board.turn] = opts.tried or false end
+                g.flatAt = g.flatAt or {}
+                if g.flatAt[board.turn] == nil then g.flatAt[board.turn] = (opts.marchFlat or {})[0x01] or 0 end
                 g.lowsAt = g.lowsAt or {}
                 if g.lowsAt[board.turn] == nil then
                     local ids = {}
@@ -3384,6 +3460,7 @@ do
                             targetId = st.target, obstacle = st.obstacle }
                 return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
                             nearest = st.nearest or { { id = "objective", turns = 4 } },
+                            march = { { id = 0x01, turns = 4, played = 0 } },
                             ledger = o.ledger and o.ledger[board.turn],
                             explore = o.explore,
                             tried = o.triedOut and o.triedOut[board.turn] }
@@ -3415,6 +3492,10 @@ do
     -- (a) waits and a constant reading: every phase quiet, the count runs up
     local r, ls, evs = shadow(3, {})
     check(r.progress.quiet_max, 3, "progress: three quiet phases")
+    -- the planner is told how many phases a unit's march row has been flat (its tile scan's gate)
+    local _, _, _, fg = shadow(3, {})
+    check(fg.flatAt[1] .. "," .. fg.flatAt[2] .. "," .. fg.flatAt[3], "0,1,2",
+          "march: the flat run a unit's row has had, a phase at a time")
     -- the dice (#510 fwd1 call 1): the record's words at play start, and each phase's words at its start
     check(table.concat(r.dice_start, ","), "4369,8738,13107", "dice: the record keeps the words at play start")
     check(#ls >= 2, true, "dice: two phases closed")
@@ -3430,6 +3511,7 @@ do
     local planAt
     for _, e in ipairs(evs) do if e.t == "plan" and not planAt then planAt = e end end
     check(planAt.nearest[1].id, "objective", "progress: the fresh plan's trace line names `nearest`")
+    check(planAt.march and planAt.march[1].id, 0x01, "progress: the trace's plan line carries the march record")
 
     -- (b) a new low resets and is named; a first reading of an id is not progress
     local near = function(o, v) return { nearest = { { id = "objective", turns = o },
@@ -3615,6 +3697,15 @@ do
           "missed reward: a stalled row's tile says so, another keeps its log reason")
     r = shadow(3, {}, nil, { explorable = open, explore = { { x = 9, y = 0, die = 0 } } })
     check(r.missed_rewards[1].reason, "skipped", "missed reward: with no stalled row it is skipped")
+    -- a tile the game closed keeps its own reason though its goal row stalled (a chest emptied in
+    -- fog stays a goal a decision marches on)
+    local live = { { x = 9, y = 0, kind = "visit" }, { x = 0, y = 9, kind = "visit" } }
+    r = shadow(3, {}, nil, { explorable = live, explore = { { x = 9, y = 0, die = 0 } },
+                              onPlan = function(t) if t == 2 then table.remove(live, 1) end end,
+                              ledger = { [3] = { { id = "visit:9,0", kind = "visit", status = "stalled" } } } })
+    why = {}
+    for _, m in ipairs(r.missed_rewards) do why[m.x .. "," .. m.y] = m.reason end
+    check(why["9,0"], Botrun.REWARD_REASONS.closed, "missed reward: a closed tile's stalled row keeps the referee's reason")
 
     -- a won run's missed recruit whose row was stalled in the last plan: `stalled` (the row's id
     -- carries the unit id, the record the charId); with no stalled row it is not_reached

@@ -3890,6 +3890,13 @@ INSPECT.watchEnemyActs = function()
             cur.act, cur.tile = "chest", { x = d.x, y = d.y }
         end
         cur.dest = nil
+        -- whether a player saw the act: its tile in sight (Sight.seenTile, tested on sight.lua's
+        -- fixture: this body runs only in the emulator). The blue units stand still in an enemy
+        -- phase, so the map RefreshEntityBmMaps (bmmap.c) filled at this unit's decision holds
+        -- for the tile it acted on
+        if cur.tile then
+            cur.tileSeen = INSPECT.Sight.seenTile({ u8 = ru8, u32 = ru32 }, SYM, cur.tile.x, cur.tile.y)
+        end
         local addr = ru32(SYM.gUnitLookup + cur.id * 4)
         if addr ~= 0 then cur.to, cur.hp = { x = rs8(addr + 0x10), y = rs8(addr + 0x11) }, ru8(addr + 0x13) end
         cur.sim, cur.begun, cur.trapped = nil, nil, nil

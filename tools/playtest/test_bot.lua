@@ -281,7 +281,7 @@ local function unit(o)
         minRange = o.minRange == nil and 1 or o.minRange or nil,
         maxRange = o.maxRange == nil and 1 or o.maxRange or nil,
         isBoss = o.isBoss or false, classId = o.classId, weapons = o.weapons, level = o.level,
-        state = o.state,   -- the game's unit-state bits (board.lua), a looter's US_DROP_ITEM
+        state = o.state,   -- the game's unit-state bits (board.lua)
         items = o.items,   -- { { id, uses } }: what a weapon use costs is read by its id (#642)
         mov = o.mov,   -- the fake sight's MOV (turnsTo, mov); 5 when unset
         itemReach = o.itemReach,   -- the widest weapon in the bag when it is wider than `weapons` lists
@@ -3187,6 +3187,29 @@ do
     check(r and r.x .. "," .. r.y, "2,0", "leg: the holder on the door's leg is a release")
 end
 
+-- test_a_chest_closed_in_fog_is_marched_on: the game no longer lists the chest at (4,0) (a thief
+-- emptied it in fog), but no player has seen it gone (opts.hidden): a unit that could use it when
+-- it was last listed is sent to it (ADR 0389: the live menu is the referee's). Once the tile is
+-- seen gone it is no goal.
+do
+    local A = blue(0x01, 0, 0, 0)
+    local K = blue(0x02, 1, 0, 1)
+    local E = red(0x81, 9, 9, { isBoss = true, minRange = false })
+    local o = {
+        objective = { kind = "boss" },
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 0, 1 }) },
+        field = fieldsOf { ["4,0"] = { ["4,0"] = 0, ["0,0"] = 4, ["0,1"] = 5 } },
+        obstacles = {}, doors = {}, explorable = {}, canExplore = {},
+    }
+    local hidden = { { x = 4, y = 0, kind = "chest", users = { [0x01] = true } } }
+    local _, ctx = B.candidates(boardOf(A, K, E), sightOf(o), style("careful"), { hidden = hidden })
+    local g = ctx.exploreGoal[0x01]
+    check(g and g.x .. "," .. g.y, "4,0", "hidden chest: a unit that could use it is sent")
+    check(ctx.exploreGoal[0x02], nil, "hidden chest: one that could not is not")
+    _, ctx = B.candidates(boardOf(A, K, E), sightOf(o), style("careful"), { hidden = {} })
+    check(ctx.exploreGoal[0x01], nil, "hidden chest: seen gone, no goal")
+end
+
 -- test_a_key_holder_opens_the_door_before_a_wall: the same cut, a door at (2,0) as well as a
 -- wall: the opener uses Door; a unit with no key still strikes the wall.
 do
@@ -3227,7 +3250,7 @@ do
 end
 
 -- test_a_looter_gets_a_striker (#767): the thief T (0x83) looted a chest and holds its item last,
--- marked US_DROP_ITEM (Goals.looters), so it is a release at its tile, and K, armed and with no
+-- seen taking it, so it is a release at its tile (Goals.looters), and K, armed and with no
 -- job, is sent to strike it (the stage job). A lord is never sent (Eirika, charId 1, is the game
 -- over's), and once T no longer holds the item it is no release. Vanilla Ch16 R6 s4003 a1: the
 -- west thief looted (3,12) and nothing struck it.
@@ -3236,8 +3259,9 @@ do
         opt = opt or {}
         local L = blue(0x01, 0, 0, 0, { charId = 0x01, weapons = { { slot = 0, min = 1, max = 1 } } })
         local K = blue(0x02, 1, 6, 3, { charId = 0x0E, weapons = { { slot = 0, min = 1, max = 1 } } })
-        local T = red(0x83, 4, 4, { charId = 0x64, state = opt.flag == false and 0 or Board.US_DROP_ITEM,
-                                    items = { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } })
+        local T = red(0x83, 4, 4, { charId = 0x64, state = 0,
+                                    items = opt.flag == false and { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 20 } }
+                                        or { { id = 0x01, uses = 20 }, { id = 0x6C, uses = 1 } } })
         local E = red(0x81, 9, 9, { isBoss = true, minRange = false })
         local o = {
             objective = { kind = "boss", gameOver = { 0x01 } },
@@ -3261,9 +3285,27 @@ do
     check(r and r.need .. " " .. r.x .. "," .. r.y, "1 4,4", "looter: a thief holding a chest's item is a release")
     local g = ctx.exploreGoal[0x02]
     check(g and tostring(g.stage) .. " " .. g.x .. "," .. g.y, "true 4,4", "looter: the free striker is sent to it")
-    check(release(case({ flag = false })), nil, "looter: one the game will not make drop it is none")
+    check(release(case({ flag = false })), nil, "looter: one seen without the item last is none")
     ctx = case({ lordOnly = true })
     check(release(ctx) ~= nil and ctx.exploreGoal[0x01] == nil, true, "looter: the lord is never sent")
+end
+
+-- test_lootersOf_places_a_looter_where_it_was_seen: a looter in fog is a release at the tile a
+-- player saw it last (Goals.looters' `at`, sight.ghostOf), not the tile it stands on.
+do
+    local T = red(0x83, 30, 30, { charId = 0x64, fogged = true, items = { { id = 0x6C, uses = 1 } } })
+    local ctx = { board = { units = { T } }, turn = 4, actors = {}, looted = { { x = 3, y = 12, charId = 0x64, item = 0x6C } },
+                  sight = { ghostOf = function() return { x = 7, y = 8 } end } }
+    local out = {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "7,8", "lootersOf: a fogged looter's release is its last-seen tile")
+    ctx.looterRead, ctx.sight = nil, {}
+    out = {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "3,12", "lootersOf: never seen, the chest it emptied")
+    T.fogged, ctx.looterRead, out = false, nil, {}
+    B.lootersOf(ctx, out)
+    check(out[1] and out[1].x .. "," .. out[1].y, "30,30", "lootersOf: in sight, its tile")
 end
 
 -- test_a_red_holding_a_tiles_way_gets_a_striker (#767): C opens the chest at (3,0), and the
@@ -7576,8 +7618,8 @@ end
 -- that downs it, and the record counts the chest won back (botrun's won_back). D can kill X (20 HP,
 -- holding the (0,9) chest's item 0x6C last) from (0,0) or the bigger Y (40 HP) from (0,4). With
 -- the chest named looted by X's character, D kills X; with none named, the bigger kill. A thief
--- that no longer holds the item (it is not its last), or one the game will not make drop it (no
--- US_DROP_ITEM), is no loot goal.
+-- that no longer holds the item (it is not its last), or a unit other than the one seen to take
+-- it (unitId), is no loot goal.
 do
     local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
     local function target(looted, xo)
@@ -7609,7 +7651,10 @@ do
     check(near ~= nil, true, "loot: the progress read measures the way to the looter")
     check(target(nil), 0x82, "loot: with no chest looted, D takes the bigger kill")
     check(target(looted), 0x81, "loot: D kills the looter that holds the chest's item")
-    check(target(looted, { state = 0 }), 0x82, "loot: not a looter the game will not make drop it")
+    check(target(looted, { items = { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 30 } } }), 0x82,
+          "loot: not one seen without the item last")
+    check(target({ { x = 0, y = 9, charId = 0x40, item = 0x6C, unitId = 0x99 } }), 0x82,
+          "loot: not another unit of the looter's character")
     check(target(looted, { items = { { id = 0x6C, uses = 1 }, { id = 0x01, uses = 30 } } }), 0x82,
           "loot: nor one whose last item is another")
 end
@@ -12804,6 +12849,58 @@ do
     Planner.BEAM = beam
     check(at(a) .. " " .. tostring(plan and plan.kind), "12,2 advance",
           "progress: the advance is judged where the beam cut the step")
+end
+
+-- The march record (best.march, the plan line's `march`): one row for each unit sent to a goal
+-- that can act. L, sent to the House, steps north: its own progress in the played plan, the
+-- best judged plan's the same (the played one, ahead 0), and no tile scan, since a step was cut.
+do
+    local units, o = lordSentAway(tiles({ 12, 7 }, { 12, 2 }, { 15, 7 }))
+    local _, plan = Planner.plan(B, boardOf(table.unpack(units)), sightOf(o),
+                                 gifted("careful", 100), { marchFlat = {} })
+    local row = plan and plan.march and plan.march[1]
+    check(row and row.id, 0x01, "march: a row for the unit sent to the House")
+    check(row and math.abs(row.played - 1) < 1e-9, true, "march: its own progress in the played plan")
+    check(row and row.best and math.abs(row.best.own - 1) < 1e-9 and row.best.played, true,
+          "march: the best judged plan is the played one")
+    check(row and row.best and row.best.ahead, 0, "march: no judged plan outranks it")
+    check(row and row.tiles, nil, "march: a unit that stepped nearer is not scanned")
+end
+
+-- Planner.marchRecord's reading, with the judged plans given: M, whose played plan cuts nothing,
+-- has a judged plan the rank put second that cuts 2 turns (over the cap: not admitted, 0.4 to
+-- die), and a tile of its move set that cuts 3 (a generator gap: no plan marched it there).
+do
+    local assigned = { { u = { id = 7 }, tile = { x = 5, y = 5 }, turns = 6 } }
+    local ctx = { moveTiles = function() return { { x = 1, y = 1 }, { x = 2, y = 2 } } end,
+                  marchFlat = { [7] = Planner.FLAT_SCAN } }
+    -- a rank with every key M.outranks reads; the played plan's is admitted (it outranks)
+    local function rank(admitted, max_die, key)
+        return { admitted = admitted, max_die = max_die, key = key, behind = 0, fog = 0, sum_die = 0,
+                 hp_left = 0, forfeits = 0, fell_recruit = 0, complete = 0, green_die = 0,
+                 progress = 0, value = 0, first_game_over = 0, idle = 0, first_max_exceed = 0,
+                 first_sum_exceed = 0, game_over = 0, max_exceed = 0, sum_exceed = 0 }
+    end
+    local judged = { { st = { ownProgress = { [7] = 0 }, rank = rank(true, 0, "a") } },
+                     { st = { ownProgress = { [7] = 2 }, rank = rank(false, 0.4, "b") } } }
+    local played = judged[1].st
+    local function progress(st, per) per[7] = 0 end
+    local function turnsTo(_, _, from) return from.x == 2 and 3 or 6 end
+    local row = Planner.marchRecord(assigned, ctx, judged, played, turnsTo, progress)[1]
+    check(row.turns .. "/" .. row.played, "6/0", "marchRecord: turns now, its progress in the played plan")
+    check(row.best.own .. "/" .. tostring(row.best.admitted) .. "/" .. row.best.max_die .. "/" .. row.best.ahead,
+          "2/false/0.4/1", "marchRecord: the best plan for it, over the cap, one plan outranks it")
+    check(row.tiles, 3, "marchRecord: a move-set tile nearer than any plan marched it")
+    ctx.marchFlat[7] = Planner.FLAT_SCAN - 1
+    check(Planner.marchRecord(assigned, ctx, judged, played, turnsTo, progress)[1].tiles, nil,
+          "marchRecord: a march flat for one phase only is not scanned")
+    ctx.marchFlat[7] = Planner.FLAT_SCAN
+    local lu, lo = lordSentAway(tiles({ 12, 7 }, { 12, 2 }, { 15, 7 }))
+    local _, plan = Planner.plan(B, boardOf(table.unpack(lu)), sightOf(lo), gifted("careful", 100))
+    check(plan and plan.march, nil, "marchRecord: a caller that keeps no flat count gets no record")
+    ctx.moveTiles = function() return {} end
+    check(#Planner.marchRecord(assigned, ctx, judged, played, turnsTo, progress), 0,
+          "marchRecord: a unit that cannot act has no row")
 end
 
 -- test_no_progressing_step_reassigns_the_goal (FR-016): L, sent to the House, has moves but

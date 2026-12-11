@@ -222,6 +222,19 @@ end
 -- all ask it.
 function Board.playsAsSeen(fogged, knows) return not fogged or knows == true end
 
+-- Where a player places red unit `u`, and how he knows it (ADR 0399, 0455): "seen" on its own
+-- tile in sight; "ghost" on the tile this attempt last saw it, once the fog took it
+-- (`sight.ghostOf`, no retry remembering it); "known" on its own tile when a retry remembers it
+-- (`sight.knows`, played as seen); nil when none. -> kind, { x, y }. The one owner of the order: Bot.enemiesOf plays by
+-- it, and Goals.seenAt places a looter by it.
+function Board.placeOf(u, sight)
+    if not u.fogged then return "seen", { x = u.x, y = u.y } end
+    local g = sight and sight.ghostOf and sight.ghostOf(u)
+    if g then return "ghost", { x = g.x, y = g.y } end
+    if sight and sight.knows and sight.knows(u) then return "known", { x = u.x, y = u.y } end
+    return nil
+end
+
 -- Where a planned act leaves its unit (bot.lua's act shape): the tile a Canto unit moves on
 -- to after it (`canto`, playerphase.c TryMakeCantoUnit), else the act's own (`move`). The one
 -- owner of it: the bot's exposure and the planner's board both read it.
@@ -784,7 +797,7 @@ function Board.bind(mem, SYM)
         distance = Board.distance, weaponFor = Board.weaponFor, inMap = Board.inMap, place = Board.place,
         freeBeside = Board.freeBeside, memoryKey = Board.memoryKey, playsAsSeen = Board.playsAsSeen,
         terrainHealSkips = Board.terrainHealSkips, addHp = Board.addHp,
-        sortedKeys = Board.sortedKeys,
+        sortedKeys = Board.sortedKeys, tileKey = Board.tileKey,
         unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
         statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
         statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
