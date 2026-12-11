@@ -1196,6 +1196,24 @@ function M.expOf(api, call, S, side)
     return { none = count(0, 1), hit = count(1, 1), kill = count(1, 0) }
 end
 
+-- The experience the unit at `uAddr` would earn killing the one at `eAddr`, by the game's own count
+-- (M.expOf's kill read: GetBattleUnitExpGain with its special cases, a gorgon egg's 50, the Demon
+-- King's 0, no gain at the level cap), on battle units holding copies of both units' structs
+-- (the Unit sits at +00 of a battle unit). The blows of the last exchange are cleared
+-- (gBattleHitArray): GetUnitExpMultiplier doubles an Assassin's count for a silencer among
+-- them, and a kill not fought has none. Writes through api.write8 only, so the caller's sandbox
+-- puts it all back (ADR 0414).
+M.BATTLE_HIT_BYTES = 7 * 4   -- struct BattleHit gBattleHitArray[BATTLE_HIT_MAX = 7], 4 bytes each
+function M.killExp(api, call, S, uAddr, eAddr)
+    local mem = api.mem
+    for off = 0, api.Board.UNIT_SIZE - 1 do
+        api.write8(S.gBattleActor + off, mem.u8(uAddr + off))
+        api.write8(S.gBattleTarget + off, mem.u8(eAddr + off))
+    end
+    for off = 0, M.BATTLE_HIT_BYTES - 1 do api.write8(S.gBattleHitArray + off, 0) end
+    return M.expOf(api, call, S, "actor").kill
+end
+
 -- The experience a heal with the staff in item `slot` teaches the unit at `addr`, by the game's
 -- own count (GetBattleUnitStaffExp, bmbattle.c: 10 + the staff's cost per use / 20, halved once
 -- promoted, 0 for a unit that cannot gain levels), on the battle unit the Staff command sets up
@@ -6310,22 +6328,14 @@ function M.new(outer)
         end)
     end
 
-    -- The experience `u` would earn killing `e`, by the game's own count (M.expOf's kill read,
-    -- GetBattleUnitExpGain with its special cases: a gorgon egg's 50, the Demon King's 0, no gain
-    -- at the level cap) on battle units holding copies of both units' structs (the Unit sits at
-    -- +00 of a battle unit). Asked for a unit that strikes nothing this decision (a skirmish's
-    -- trainee, the planner's charge on a strong unit's kill); inside a sandbox, which puts the
-    -- battle units back. Memoised on both units' keys.
+    -- The experience `u` would earn killing `e` (M.killExp), for a unit that strikes nothing this
+    -- decision (a skirmish's trainee: the planner's charge on a strong unit's kill). It runs in a
+    -- sandbox (its own at depth 0, nested otherwise), which puts the battle units back. Memoised
+    -- on both units' keys (ownKey: level, class, status and items, as every per-unit read here).
     function s.killExp(u, e)
         local k = ownKey("killexp", u, "-") .. "|" .. ownKey("killexp", e, "-")
         if own[k] == nil then
-            own[k] = sandbox(function(call)
-                for off = 0, Board.UNIT_SIZE - 1 do
-                    api.write8(S.gBattleActor + off, mem.u8(u.addr + off))
-                    api.write8(S.gBattleTarget + off, mem.u8(e.addr + off))
-                end
-                return M.expOf(api, call, S, "actor").kill
-            end)
+            own[k] = sandbox(function(call) return M.killExp(api, call, S, u.addr, e.addr) end)
         end
         return own[k]
     end

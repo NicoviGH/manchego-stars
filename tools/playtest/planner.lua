@@ -261,15 +261,6 @@ function M.skirmishProgress(W, style, trained)
     return M.SKIRMISH_TRAINEE_TURNS * trained / (W.exp * M.TRAINEE_EXP * 100)
 end
 
--- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
--- skirmish a non-trainee's kill (`kill`: its chance) is charged what it takes from the trainees:
--- `forgone`, the experience a fielded trainee would have earned killing the same enemy (the
--- planner's st.forgoneOf), else the striker's own `exp`. The band's experience is all the
--- skirmish is for, and a kill a strong unit takes is experience no trainee gets (run trs6: two
--- escorts took 16 of 21 kills, most on their own phase while trainees waited). Charging the
--- striker's own experience priced a promoted unit's kill at almost nothing (run tr764: Seth's
--- 2 experience a kill, 25 kills a skirmish, the trainees 1 to 2). Its chip is not charged: it
--- softens for a trainee to finish. Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
 -- style.trainees' ids as a set (nil: no trainees), built once per trainees table
 local function traineeSet(style)
@@ -283,6 +274,16 @@ local function traineeSet(style)
     end
     return set
 end
+
+-- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
+-- skirmish a non-trainee's kill (`kill`: its chance) is charged what it takes from the trainees:
+-- `forgone`, the experience a fielded trainee would have earned killing the same enemy (the
+-- planner's st.forgoneOf), else the striker's own `exp`. The band's experience is all the
+-- skirmish is for, and a kill a strong unit takes is experience no trainee gets (run trs6: two
+-- escorts took 16 of 21 kills, most on their own phase while trainees waited). Charging the
+-- striker's own experience priced a promoted unit's kill at almost nothing (run tr764: Seth's
+-- 2 experience a kill, 25 kills a skirmish, the trainees 1 to 2). Its chip is not charged: it
+-- softens for a trainee to finish. Pure.
 function M.traineeCredit(W, style, charId, exp, kill, forgone)
     local set = traineeSet(style)
     if not set then return 0 end
