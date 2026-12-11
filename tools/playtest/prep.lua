@@ -1107,9 +1107,12 @@ end
 -- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
 -- but the strongest of them (the highest experience level holding a usable weapon), which stays
 -- armed: with none armed no try at Ch12's band came back clean (run trs10: 4 and 2 trainees
--- lost), with one it won clean and every trainee gained (run trs9). A staff stays: a heal is no
--- kill. Stops where the convoy is full. -> the give acts, in order (each { act, unit, item,
--- uses, why }). Pure.
+-- lost), with one it won clean and every trainee gained (run trs9). That one takes a spare: the
+-- weapon given up with the most uses it can use (its `for`, api.convoy's read), when it holds
+-- fewer than two usable weapons. Its kills are the band's, so its weapon breaks first: Seth's
+-- lone Silver Sword broke on turns 2 to 5 and every try after it ended stuck, the spares in
+-- the convoy (run tr764g). A staff stays: a heal is no kill. Stops where the convoy is full.
+-- -> the give and take acts, in order (each { act, unit, item, uses, why }). Pure.
 function M.unarm(party, convoy, trainees)
     local isTrainee = {}
     for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
@@ -1132,6 +1135,23 @@ function M.unarm(party, convoy, trainees)
             end
         end
     end
+    local function held()
+        local n = 0
+        for _, it in ipairs(L.bags[keeper] or {}) do
+            if usableWeapon(it) then n = n + 1 end
+        end
+        return n
+    end
+    if keeper and held() < 2 then
+        local best
+        for i, it in ipairs(L.pool) do
+            if it.kind == "weapon" and not it.staff and forUnit(it, keeper).usable
+                    and (it.uses or 0) > 0 and (not best or it.uses > L.pool[best].uses) then
+                best = i
+            end
+        end
+        if best then L.take(keeper, best, "the skirmish's armed escort: a spare") end
+    end
     return L.acts
 end
 
@@ -1141,7 +1161,9 @@ end
 function M.rearm(given, party, convoy)
     local L = ledger(party, convoy)
     for _, g in ipairs(given or {}) do
-        if L.bags[g.unit] then
+        -- the armed escort's spare (a take) stays with it: its uses are spent, so nothing in the
+        -- convoy is its; the giver short of it is served by the next prep's supply
+        if g.act == "give" and L.bags[g.unit] then
             for i, it in ipairs(L.pool) do
                 if it.id == g.item and it.uses == g.uses then
                     L.take(g.unit, i, "back after the skirmish")

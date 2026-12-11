@@ -14562,6 +14562,29 @@ do
     for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
     check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
           "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
+    -- the armed escort with one weapon takes a spare: the given-up weapon it can use with the
+    -- most uses (its `for`), so a broken blade does not leave the band unkillable
+    local lone = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x0D, 3) } },
+        { charId = 3, level = 12, expLevel = 12, items = { w(0x02, 35), w(0x03, 20) } },
+    }
+    lone[3].items[1]["for"] = { [2] = { usable = true } }
+    lone[3].items[2]["for"] = { [2] = { usable = false } }
+    local spare = {}
+    for _, a in ipairs(B.unarm(lone, {}, { 1 })) do spare[#spare + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(spare, ","), "give 3 0x3,give 3 0x2,take 2 0x2",
+          "wall: the armed escort with one weapon takes the spare it can use")
+    -- back after it: the given weapon still in the convoy returns; the spare's take is no give,
+    -- so a same-id item in the convoy is not handed to the escort for it
+    local back2 = B.rearm(B.unarm(lone, {}, { 1 }),
+        { { charId = 1, items = {} }, { charId = 2, items = { w(0x0D, 1), w(0x02, 30) } },
+          { charId = 3, items = {} } },
+        { w(0x03, 20), w(0x02, 35), w(0x02, 35) })
+    local said2 = {}
+    for _, a in ipairs(back2) do said2[#said2 + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said2, ","), "take 3 0x3,take 3 0x2",
+          "wall: back after it, the givers' weapons return; the spare's take hands the escort nothing")
     -- a full convoy stops the gives
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end

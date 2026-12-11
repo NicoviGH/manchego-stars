@@ -1306,8 +1306,10 @@ test_style_carries_the_trainees()
 -- one band at node 9; a node answered is a skirmish arrival (chapter 40) until the stop is done.
 -- `tries` scripts each skirmish try's outcome ("won" | "dead" | "lost"); a won one raises unit
 -- 0x04 by `gain` levels (the trainee catching up).
-local function skirmishGame(tries, growth, gain, cap)
-    local g = fakeGame({ chapters = { { id = 1 }, { id = 2 } }, cap = cap or 4 })
+local function skirmishGame(tries, growth, gain, cap, extra)
+    local o = { chapters = { { id = 1 }, { id = 2 } }, cap = cap or 4 }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    local g = fakeGame(o)
     local arrivals, story, n = 0, 0, 0
     g.restores, g.lines, g.skirmishPlays = 0, {}, {}
     local units = {}
@@ -1329,11 +1331,11 @@ local function skirmishGame(tries, growth, gain, cap)
         arrivals = arrivals + 1
         if story >= 1 and skirmish and not g.stopDone then
             local node = skirmish(g.offer or { { node = 9, classId = 0x50 } })
-            if node then return { chapter = 40, skirmish = { node = node } } end
+            if node then g.phase = "skirmish"; return { chapter = 40, skirmish = { node = node } } end
             g.stopDone = true
         end
         story = story + 1
-        g.stopDone = nil
+        g.stopDone, g.phase = nil, "story"
         if story > 2 then return "end" end
         g.at = story
         g.attempt = 0
@@ -1561,6 +1563,36 @@ test_a_resumed_start_takes_the_wall_back()
 local function test_a_stop_trains_until_its_bound()
 
 local function test_the_tower_comes_after_the_bands()
+
+local function test_a_skirmish_prep_buys_no_upgrade()
+    -- every unit holds five Iron Swords and may use a Steel Sword: the upgrade's buy. A skirmish's
+    -- prep buys none (the money is the next chapter's); the story's prep still does
+    local iron = { id = 0x10, kind = "weapon", type = "sword", usable = true, uses = 40,
+                   maxUses = 40, might = 5, hit = 90, crit = 0 }
+    local stock = { { item = 0x11, price = { 450, 450, 450, 450 }, kind = "weapon", type = "sword",
+                      maxUses = 40, might = 9, hit = 80, crit = 0 } }
+    local g = skirmishGame({ "won" }, GROWING, 3, nil, { gold = 10000, stock = stock })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        for _, u in ipairs(r) do
+            u.canUse = { [0x11] = true }
+            u.items = { iron, iron, iron, iron, iron }
+        end
+        return r
+    end
+    g.api.convoy = function() return {} end
+    local by = { story = 0, skirmish = 0 }
+    local buy = g.api.buy
+    g.api.buy = function(p)
+        by[g.phase] = by[g.phase] + 1
+        return buy(p)
+    end
+    Campaign.run(g.api)
+    check(by.skirmish, 0, "upgrade: a skirmish's prep buys none")
+    check(by.story > 0, true, "upgrade: a story chapter's prep still buys")
+end
+test_a_skirmish_prep_buys_no_upgrade()
     -- arrive offers the band, then the Tower of Valni's node (harness arrive: last). The band
     -- fails both tries and is skipped; the stop goes on to the Tower, whose line says so
     local g = skirmishGame({ "lost", "lost", "won" }, GROWING, 3)

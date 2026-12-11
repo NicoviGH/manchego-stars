@@ -5480,7 +5480,8 @@ INSPECT.campaignApi = function(game)
     -- the map too) as `for[charId] = { usable, promotes, gains, opens = { doors, chests } }`
     -- (`opens`: a non-weapon's key read, Sight.keyReader); in the copy every non-weapon
     -- bag item gets the same `for` and its full kind (unitItemFacts: the key, heal and money
-    -- reads Bot.fullBag weighs when a full bag gives first). A convoy item is only ever taken as
+    -- reads Bot.fullBag weighs when a full bag gives first), and every weapon its `for` alone
+    -- (Bot.unarm hands the skirmish's armed escort a spare another escort gives up). A convoy item is only ever taken as
     -- a weapon, a seal or a booster, so a non-weapon's kind there is "other", as in a bag.
     api.convoy = function(roster)
         if INSPECT.gameCalls(function(call) return call(SYM.HasConvoyAccess, {}) end) == 0 then
@@ -5533,6 +5534,8 @@ INSPECT.campaignApi = function(game)
                     local c = BOARD.copy(it)
                     if c.kind ~= "weapon" then
                         c = BOT.weighed(c, facts(addrOf[e.charId], it, true), forAll(it))
+                    else
+                        c["for"] = forAll(it)
                     end
                     copy.items[j] = c
                 end

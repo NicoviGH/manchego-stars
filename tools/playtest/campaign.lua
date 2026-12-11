@@ -447,7 +447,12 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()
+    -- a skirmish's prep buys the essentials alone: an upgrade there spends the next chapter's
+    -- money on a five-unit training team before the story's team is picked (run tr764g: the
+    -- first kept skirmish after Ch8 spent 9,900 of 11,440 gold, Ch9 and Ch10 bought nothing
+    -- more, and Seth reached Ch10 with a 6-use Silver Sword and stalled at its boss)
     local plan, info = Bot.upgrade(now, gold1 - now, stock, after)
+    if style.skirmish then plan = {} end
     team.shop.reserve = info.reserve
     ok, why = purchase(plan)
     if not ok then return nil, why, team end
