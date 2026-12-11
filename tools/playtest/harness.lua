@@ -5097,6 +5097,8 @@ INSPECT.campaignApi = function(game)
                 return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
+                -- the battle played before is over: no question after it is its own
+                INSPECT.skirmishAt = nil
                 local wm = obs.world_map
                 if walking and selected and selected.node == walking
                         and wm.lord_node == selected.lord then
@@ -5161,10 +5163,13 @@ INSPECT.campaignApi = function(game)
                 local picked, pwhy = INSPECT.pickMenuRow(r - 1, obs, "route")
                 if picked == nil then return nil, "route menu: " .. pwhy end
                 menuPicked = picked
-            elseif state == "yes_no_choice" and INSPECT.Sight.inTower(ch) and INSPECT.towerProceed() then
+            elseif state == "yes_no_choice" and INSPECT.skirmishAt
+                    and INSPECT.Sight.inTower(INSPECT.skirmishAt) and INSPECT.towerProceed() then
                 -- a Tower of Valni floor won: "Proceed to next floor?" takes No, which leaves for
                 -- the world map (StartRetreatProcessing), so a trip is one floor and a failed
-                -- try loads back that floor alone (campaign.lua's skirmish)
+                -- try loads back that floor alone (campaign.lua's skirmish). Only right after a
+                -- floor played (botApi's skirmishAt), never by the chapter index: Ch8's route
+                -- split asks its Yes/No on index 0x2B, the eighth floor's (run tr764f)
                 local ok
                 if obs.choice.current ~= "no" then
                     ok = guardedInput("select_no", "RIGHT", "No is highlighted", function(after)
@@ -5175,6 +5180,7 @@ INSPECT.campaignApi = function(game)
                         INSPECT.promptClosed, 120)
                 end
                 if not ok then return nil, "a Tower floor's question refused No" end
+                if INSPECT.promptClosed(observeController()) then INSPECT.skirmishAt = nil end
             elseif state == "yes_no_choice" and menuPicked ~= nil then
                 -- the pick's confirmation: "Will <lead> lead the party?", or the route's
                 if not INSPECT.answerYes("the pick's prompt takes Yes") then
