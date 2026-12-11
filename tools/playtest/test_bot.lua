@@ -2133,11 +2133,6 @@ local function test_team_forced_past_the_ceiling_claims_under_it()
 end
 test_team_forced_past_the_ceiling_claims_under_it()
 
--- the unit that refreshes an ally (roster `refresher`, the game's CA_DANCE | CA_PLAY) is fielded
--- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
--- never ahead of a demand's answerer
-local function test_team_fields_the_dancer_while_a_slot_is_left()
-
 -- the trainees (t.trainees, Bot.trainees' order) are fielded after the map's demands and the
 -- dancer, ahead of a stronger fill, while fewer than TRAINEES_MAX of them are fielded (one in
 -- for a demand counts)
@@ -2168,6 +2163,11 @@ local function test_team_fields_the_trainees_ahead_of_the_fill()
     check(csv(p.deploy), "3,1,2", "trainees: none named, the strongest fill")
 end
 test_team_fields_the_trainees_ahead_of_the_fill()
+
+-- the unit that refreshes an ally (roster `refresher`, the game's CA_DANCE | CA_PLAY) is fielded
+-- while a slot is left, ahead of a fill unit that is stronger on the map's biggest demand, and
+-- never ahead of a demand's answerer
+local function test_team_fields_the_dancer_while_a_slot_is_left()
     local roster = { teamUnit(1, 0x01, "magic"), teamUnit(2, 0x02, "sword"),
                      teamUnit(3, 0x03, "dancer", { refresher = true }) }
     local demands = { { id = "enemy1", need = 1 } }

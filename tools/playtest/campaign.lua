@@ -475,8 +475,11 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- read after the seals (a promotion changes who is behind). Only a fielded unit earns in a
     -- chapter, so a benched one takes no slot here (it trains in a skirmish). The curve is the
     -- carried team's (the army that played the last chapter), the fielded team's when nothing
-    -- is carried: the fielded trainees (Bot.team's "train") would pull a curve of their own
-    -- down to their level and credit nobody.
+    -- is carried or no carried unit is in the roster (Bot.trainees reads a nil curve off the
+    -- fielded team): the fielded trainees (Bot.team's "train") would pull a curve of their own
+    -- down to their level and credit nobody. This list can differ from the pick's (read
+    -- before the seals): a unit fielded to train that a seal lifts past the curve is not
+    -- credited.
     local inTeam, onField, curveTeam = {}, {}, {}
     for _, charId in ipairs(team.deploy) do inTeam[charId] = true end
     local curveSet = next(carried) and carried or inTeam
@@ -515,7 +518,7 @@ M.SKIRMISHES_PER_STOP = 3
 -- the most to gain first) and SKIRMISH_ESCORTS escorts, the strongest units, a forced lord among
 -- them: a wall of strong units around a trainee or two (docs/research 0010, GF-TRAINQA), the
 -- strongest armed and the others' weapons put away (Bot.unarm), so the kills fall to the
--- trainees. Every trainee behind and the escorts least above the curve (the earlier rule)
+-- trainees. Every trainee behind and the weakest escorts at or over the curve (the earlier rule)
 -- fielded up to seven weak units: of the 73 stops of the four Ch19-start campaigns 7 won, 57
 -- failed both tries, most losing four to seven units, and the trainee named at 20 of 20 stops
 -- (s4005's Ross) reached Ch19 at level 2. Three escorts: the

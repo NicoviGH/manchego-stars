@@ -1265,10 +1265,6 @@ local function test_api_attempts_bounds_the_retries()
 end
 test_api_attempts_bounds_the_retries()
 
--- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
--- team's level curve, never a benched one (it earns nothing in the chapter)
-local function test_style_carries_the_trainees()
-
 -- A story chapter fields the army's trainees (Bot.trainees over the roster, behind the carried
 -- team's curve) ahead of the fill: a weak growing unit is benched for its strength no more
 -- (vanilla s4005: the named trainee Ross fielded in 2 of 58 story attempts, level 2 at Ch19)
@@ -1291,6 +1287,10 @@ local function test_a_story_chapter_fields_the_trainees()
     check(p and table.concat(p.style.trainees.ids, ","), "4,5,2", "story: the fielded trainees are credited")
 end
 test_a_story_chapter_fields_the_trainees()
+
+-- The trainees (Bot.trainees) ride on the style each attempt plays: the fielded units behind the
+-- team's level curve, never a benched one (it earns nothing in the chapter)
+local function test_style_carries_the_trainees()
     local g = fakeGame({ chapters = { { id = 3 } }, cap = 4 })
     g.api.roster = function()
         local r = roster()
@@ -1621,7 +1621,7 @@ local function test_no_trainee_no_skirmish()
 end
 test_no_trainee_no_skirmish()
 
--- the escorts: forced first, then the least far above the curve; no trainee, no non-fighter
+-- the escorts: forced first, then the strongest; no trainee, no non-fighter
 check(table.concat(Campaign.escorts({
     { charId = 1, expLevel = 30, forced = false }, { charId = 2, expLevel = 8, forced = true },
     { charId = 3, expLevel = 12 }, { charId = 4, expLevel = 2 }, { charId = 5, expLevel = 11, fights = false },
