@@ -2534,6 +2534,16 @@ local function test_the_shop_sells_money_for_the_wanted_plan()
     check(line(B.sales(1640, { full, u2 }, { stored })), "take 2:74, sell 2:74=10000",
         "sales: a convoy gem is taken to a unit with a free slot, then sold from it")
     check(line(B.sales(1640, { full }, { stored })), "", "sales: no unit with room, the convoy's gem stays")
+    -- room is exact: two convoy gems and one free slot go take, sell, take, sell (a sale gives
+    -- the slot back), and a convoy gem that finds no room waits for a bag sale to free one
+    local one = bagOf(1, { vuln, vuln, vuln, vuln })
+    check(line(B.sales(15000, { one }, { gem(10000), gem(10000, 0x75) })),
+        "take 1:75, sell 1:75=10000, take 1:74, sell 1:74=10000",
+        "sales: two convoy gems, one free slot: each is taken, sold, and the slot is free again")
+    local crammed = bagOf(1, { vuln, vuln, vuln, vuln, gem(1000, 0x76) })
+    check(line(B.sales(10500, { crammed }, { gem(10000) })),
+        "sell 1:76=1000, take 1:74, sell 1:74=10000",
+        "sales: a convoy gem with no room waits for a bag sale to free a slot")
 end
 test_the_shop_sells_money_for_the_wanted_plan()
 

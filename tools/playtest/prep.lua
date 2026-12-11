@@ -804,10 +804,12 @@ end
 -- items are the fielded bags' and the convoy's money items (`sellable`). The smallest sell price
 -- that closes the gap alone goes first; when none does, the largest, and the rule runs again on
 -- what is left, until the gap closes or nothing is left. A convoy item is taken first by the unit
--- with the most room (the supply's own take), then sold from that bag. acts = { act = "take" |
--- "sell", unit, item, uses, price (sell only), why }. Pure.
+-- with the most room (the supply's own take), then sold from that bag. Room is modelled exactly:
+-- a take uses a slot, and every sale gives one back, so a take and its sale leave a bag as it was,
+-- and a convoy item with no room anywhere waits until a sale frees a slot, then is tried again.
+-- acts = { act = "take" | "sell", unit, item, uses, price (sell only), why }. Pure.
 function M.sales(gap, party, convoy)
-    local list = {}
+    local list, blocked = {}, {}
     for _, u in ipairs(party) do
         for _, it in ipairs(u.items or {}) do
             if sellable(it) then list[#list + 1] = { it = it, unit = u.charId } end
@@ -820,34 +822,41 @@ function M.sales(gap, party, convoy)
     end
     -- a stable order, so equal prices sell the same item each run
     for i, e in ipairs(list) do e.i = i end
-    table.sort(list, function(a, b)
+    local function byPrice(a, b)
         if a.it.sell ~= b.it.sell then return a.it.sell < b.it.sell end
         return a.i < b.i
-    end)
+    end
+    table.sort(list, byPrice)
     local acts, lacking = {}, gap
     while gap > 0 and #list > 0 do
         local pick
         for k, e in ipairs(list) do
             if e.it.sell >= gap then pick = k break end
         end
-        pick = pick or #list
-        local e = table.remove(list, pick)
+        local e = table.remove(list, pick or #list)
         if e.from == "convoy" then
             local at
             for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
                 if room[o.u.charId] > 0 then at = o.u break end
             end
-            -- no room anywhere: this one stays; the next is tried
             if at then
                 e.unit = at.charId
+                room[e.unit] = room[e.unit] - 1
                 acts[#acts + 1] = { act = "take", unit = e.unit, item = e.it.id, uses = e.it.uses,
                                     why = "a money item to sell" }
+            else
+                blocked[#blocked + 1] = e
             end
         end
         if e.unit then
             acts[#acts + 1] = { act = "sell", unit = e.unit, item = e.it.id, uses = e.it.uses,
                 price = e.it.sell, why = "the wanted plan costs " .. lacking .. " more than the purse" }
             gap = gap - e.it.sell
+            room[e.unit] = room[e.unit] + 1
+            -- the freed slot may take a convoy item that found no room before
+            for _, w in ipairs(blocked) do list[#list + 1] = w end
+            blocked = {}
+            table.sort(list, byPrice)
         end
     end
     return acts
@@ -1037,6 +1046,10 @@ local function takeKeys(L, party, demands, most)
             if want > 0 then short[d.kind] = (short[d.kind] or 0) + want end
         end
     end
+    -- The reserve applies in a chapter with no chests too, and so may be what a sale funds (Bot.sales
+    -- sells a gem for the wanted plan, keys included). That is meant: the key stock is what vanilla
+    -- Ch19 lacked, the chapters before it had no use for the gold, and a gem's sell price does not
+    -- change by waiting.
     local extra = (most or 0) - M.chestLocks(demands)
     if extra > 0 then
         -- the uses still unspent that open a chest: a bag's, for the unit holding it (a Lockpick

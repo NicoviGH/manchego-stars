@@ -776,21 +776,16 @@ function M.legalActions(observation)
         -- START only launches with someone deployed; on an empty field FE8 just buzzes.
         if pick.deployed > 0 then add(actions, "fight", "START", "prep_units.deployed") end
         add(actions, "cancel_pick", "B", "prep_units.on_b")
-    elseif state == "shop_buy" then
-        -- Shop_Loop_BuyKeyHandler: the hand walks the list (head_loc), A asks the price of the
-        -- row under it, B leaves the list for the "anything else?" prompt.
+    elseif state == "shop_buy" or state == "shop_sell" then
+        -- Shop_Loop_BuyKeyHandler and Shop_Loop_SellKeyHandler: the hand walks the list
+        -- (head_loc), A asks the price of the row under it (the intention is the state's name),
+        -- B leaves the list for the "anything else?" prompt. The buy list's rows are the stock
+        -- (`count`), the sell list's the buyer's bag (`bag`).
         local shop = observation.shop
+        local rows = state == "shop_buy" and shop.count or shop.bag
         if shop.cursor > 0 then add(actions, "shop_previous", "UP", "shop.head_loc") end
-        if shop.cursor < shop.count - 1 then add(actions, "shop_next", "DOWN", "shop.head_loc") end
-        add(actions, "shop_buy", "A", "shop.head_loc", shop.cursor)
-        add(actions, "shop_leave", "B", "shop.on_b")
-    elseif state == "shop_sell" then
-        -- Shop_Loop_SellKeyHandler: the hand walks the buyer's bag (`bag` rows), A asks the price
-        -- of the row under it, B leaves the list for the "anything else?" prompt.
-        local shop = observation.shop
-        if shop.cursor > 0 then add(actions, "shop_previous", "UP", "shop.head_loc") end
-        if shop.cursor < shop.bag - 1 then add(actions, "shop_next", "DOWN", "shop.head_loc") end
-        add(actions, "shop_sell", "A", "shop.head_loc", shop.cursor)
+        if shop.cursor < rows - 1 then add(actions, "shop_next", "DOWN", "shop.head_loc") end
+        add(actions, state, "A", "shop.head_loc", shop.cursor)
         add(actions, "shop_leave", "B", "shop.on_b")
     elseif state == "world_map_idle" then
         -- WorldMap_LoopExt: L on a node moves the cursor to the next open one (and off a node,

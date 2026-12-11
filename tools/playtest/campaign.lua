@@ -416,12 +416,16 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- A wanted plan the purse cannot pay (essentials and keys: never the upgrades) sells money
     -- items first: the gap is the plan's list price over the purse, and the bags and convoy are
     -- weighed (api.convoy: each item's kind and sell price) only when there is a gap. A convoy
-    -- item is taken to a bag, then sold from it, through the game's own shop screen.
+    -- item is taken to a bag, then sold from it, through the game's own shop screen. A sale
+    -- frees a slot, so the plan is priced again against the new purse and bags, and sold for
+    -- again while it is short; each round sells at least one of the money items there are.
     local stock = api.stock()
     local gap = Bot.wanted(stock, fielded, short) - gold0
-    if gap > 0 then
+    while gap > 0 do
         local weighed, stored = fieldedNow(true)
-        for _, a in ipairs(Bot.sales(gap, weighed, stored or {})) do
+        local sales = Bot.sales(gap, weighed, stored or {})
+        if #sales == 0 then break end
+        for _, a in ipairs(sales) do
             local before = api.gold()
             local ok, why = api[a.act](a)
             if not ok then
@@ -436,6 +440,7 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
             end
         end
         fielded = fieldedNow(false)
+        gap = Bot.wanted(stock, fielded, short) - api.gold()
     end
     local gold1 = api.gold()
     local ok, why = purchase(Bot.shop(gold1, stock, fielded, short))
@@ -778,10 +783,15 @@ function M.run(api)
             local ch = at.chapter
             -- a resumed start or New Game's first map says who played before it; any later start
             -- was reached by this run playing the chapter before
-            if arrived then bots = M.withBot(bots, info.instrument) else bots = at.bots end
+            -- the chest memory is the same: the first start's own (none when its record predates
+            -- the field), then this run's, which no later arrival carries
+            if arrived then
+                bots = M.withBot(bots, info.instrument)
+            else
+                bots, chestsSeen = at.bots, at.chests or 0
+            end
             arrived = true
             api.seed(ch)
-            chestsSeen = at.chests or chestsSeen
             if at.carried then
                 carried = {}
                 for _, charId in ipairs(at.carried) do carried[charId] = true end

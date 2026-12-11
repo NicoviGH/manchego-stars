@@ -27,6 +27,18 @@ issues: [711, 764, 510]
    list, the price asked). Each sale is in the record's `shop.sold` as item, the purse's rise,
    the unit it was sold from and why.
 
+**The reserve applies in a chapter with no chests too, and so may be what a sale funds.** That is
+meant: the key stock is what vanilla Ch19 lacked, the chapters before it had no use for the gold,
+and a gem's sell price does not change by waiting. A sale frees a slot, so after the sales the wanted
+plan is priced again against the new purse and bags, and sold for again while it is short, until no
+money item is left.
+
+**What the sell rule trusts.** The game's own kind read: a "money" item is one with no use effect
+(and no key, passive or heal read), as `unitItemFacts` reads it, and a shop buys it when
+`IsItemSellable` says so (its price is `GetItemSellPrice`). No reward-gate item is guarded beyond
+that: no clean-clear reward or gate item is checked separately, so one the game reads as money
+would be sold. None is known to be; the sale is bounded by the wanted plan's gap alone.
+
 **Keys are never sold.** Only `money` is sold, and an item the game reads as a key for any roster
 unit is held back: a Lockpick in a bag that is no thief's reads as `money` for its holder, and
 would otherwise be sold. Seals, potions, weapons and staves are not money.
