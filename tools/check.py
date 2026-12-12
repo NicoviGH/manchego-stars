@@ -95,9 +95,12 @@ DEAD_CONCEPTS = [
     # retired by ADR 0514 (#764): a skirmish's escorts are the strongest, not the least above
     # the curve
     r'\bleast (far )?above the curve\b',
-    # retired by ADR 0515 (#764): admission reads the next enemy phase alone; the wear only
-    # ranks ("the cap reads / admitted on the next phase and the wear", any wording)
-    r'next\s+(?:enemy\s+)?phase\s+and\s+the\s+wear',
+    # retired by ADR 0517 (#764): admission has two stages (the wear read, then the next phase
+    # alone), and the wear ranks nowhere; ADR 0515's wording ("admission reads the next phase
+    # alone", "the wear only ranks", the wear a tie-breaker among the admitted) is false now
+    r'\bthe wear only ranks\b',
+    r'\bwear\b.{0,40}\b(?:ranks?|tie-?break\w*)\b.{0,40}\badmitted\b',
+    r'\badmission reads the next (?:enemy )?phase alone\b',
     # retired by ADR 0513 (#711): the prep shop sells a money item for a wanted plan the purse
     # cannot pay (Bot.sales), so the record's `sold` is no longer always empty
     r'\(none: nothing is sold\)',

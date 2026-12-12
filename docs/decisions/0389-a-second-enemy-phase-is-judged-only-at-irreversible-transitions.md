@@ -206,3 +206,7 @@ died.
 reads the next enemy phase alone, but for a unit a retry remembers losing, read over the next
 phase and the lookahead's second (ADR 0514). The wear ranks admitted plans after the fog, and
 over the cap only after the next phase's own numbers (`first_*`).
+
+**Amended again 2026-12-12 (#764, ADR 0517):** ADR 0515's note above is stage 2 of two.
+Admission reads the wear first (stage 1, as ADRs 0421 and 0495 decided) and the next phase alone
+only where no plan passes it; the wear ranks nowhere.

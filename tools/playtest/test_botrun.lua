@@ -2606,6 +2606,10 @@ do
                                                          { id = 2, die = 0.2 } } }), 0.2,
           "capMax: the admission's largest death")
     check(Botrun.capMax and Botrun.capMax(nil), 0, "capMax: no plan, 0")
+    -- stage 1 reads the wear (`capWear`), stage 2 the next phase (ADR 0517)
+    local entry = { protected = { { id = 1, die = 0.9, capDie = 0.1, capWear = 0.6 } } }
+    check(Botrun.capMax(entry, 1) .. " " .. Botrun.capMax(entry, 2) .. " " .. Botrun.capMax(entry),
+          "0.6 0.1 0.1", "capMax: stage 1 the wear's read, stage 2 and the default the next phase's")
 end
 
 -- test_only_a_protected_death_has_a_cap (FR-009): the cap is on blue units and on units whose
@@ -2695,6 +2699,70 @@ do
     end
     check(n, 1, "fallback: one anomaly a turn, however often it replans")
     check(fb and fb.plans, 2, "fallback: counting the plans made over the cap that turn")
+end
+
+-- test_stage2_admits_are_counted (ADR 0517): a committed plan the planner's stage 2 admitted (its
+-- rank's admit_stage) is counted in the attempt's `stage2_admits`; a stage 1 plan is not.
+do
+    local function count(stage)
+        local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
+                             enemy = function(g) g.over = true return {} end }
+        g.api.Planner = {
+            CAPS = { careful = 0.01 },
+            admits = dofile(here .. "planner.lua").admits,
+            surprise = function() return "the plan is played out" end,
+            plan = function(_, board)
+                local u
+                for _, x in ipairs(board.units) do
+                    if x.faction == "blue" and not x.acted and not u then u = x end
+                end
+                if not u then return nil end
+                local a = { unit = u.id, unitId = u.id, act = "wait", move = { x = u.x, y = u.y } }
+                return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
+                            rank = { admitted = true, admit_stage = stage }, protected = {},
+                            predict = {} }
+            end,
+        }
+        Botrun.run(g.api)
+        return recordOf(g).stage2_admits
+    end
+    check(count(2), 1, "stage 2: the plan it admitted is counted")
+    check(count(1), 0, "stage 2: a stage 1 plan is not")
+end
+
+-- test_fallback_anomaly_names_its_stage (ADR 0517): the playout judge can play a plan over the cap
+-- while stage 1 still holds (a plan passes it), so the plan was refused on the wear read; the
+-- anomaly says the stage and reads `max_die` as that stage does.
+do
+    local function anomalyOf(stage)
+        local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
+                             enemy = function(g) g.over = true return {} end }
+        g.api.Planner = {
+            CAPS = { careful = 0.01 },
+            admits = dofile(here .. "planner.lua").admits,
+            surprise = function() return "the plan is played out" end,
+            plan = function(_, board)
+                local u
+                for _, x in ipairs(board.units) do
+                    if x.faction == "blue" and not x.acted and not u then u = x end
+                end
+                if not u then return nil end
+                local a = { unit = u.id, unitId = u.id, act = "wait", move = { x = u.x, y = u.y } }
+                return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
+                            fallback = "FALLBACK_SACRIFICE",
+                            rank = { admitted = false, stage = stage, max_die = 0.9, max_exceed = 0.5 },
+                            protected = { { id = u.id, die = 0.9, capDie = 0.3, capWear = 0.6 } },
+                            predict = {} }
+            end,
+        }
+        Botrun.run(g.api)
+        for _, x in ipairs(recordOf(g).anomalies) do
+            if x.kind == "fallback_sacrifice" then return x end
+        end
+    end
+    local one, two = anomalyOf(1), anomalyOf(2)
+    check(one and one.stage .. " " .. one.max_die, "1 0.6", "fallback stage 1: the wear's read, named")
+    check(two and two.stage .. " " .. two.max_die, "2 0.3", "fallback stage 2: the next phase's read")
 end
 
 -- test_missed_reasons_under_the_planner: offered and never taken is skipped; closed by another

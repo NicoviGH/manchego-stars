@@ -868,11 +868,17 @@ function Board.intersect(set, other)
 end
 
 -- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
--- is admitted by: the next phase alone, kept as `capDie` before the wear or the lookahead
--- raise `die` (ADR 0470, 0515), except a unit a retry remembers losing, read over two phases
--- (ADR 0514). A record from before ADR 0515 kept it only when extended, the wear in it.
--- The planner's admission and reseat and botrun's grading all read it here
+-- is admitted by at stage 2, and graded by: the next phase alone, kept as `capDie` before the
+-- wear or the lookahead raise `die` (ADR 0470, 0515), except a unit a retry remembers losing,
+-- read over two phases (ADR 0514). Stage 1 reads the wear too (Board.capDieWear, ADR 0517). A
+-- record from before ADR 0515 kept it only when extended, the wear in it. The planner's stage 2
+-- and over-cap reads, its reseat at stage 2, and botrun's grading read it here
 function Board.capDie(pr) return pr.capDie or pr.die end
+
+-- the death stage 1 of admission reads (ADR 0517): the next phase and the wear, `capWear`, kept
+-- once the wear read raised `die` and again for a unit a retry remembers losing; before then,
+-- and for a plan whose wear was not read (`wear_unread`), the next phase's own (Board.capDie)
+function Board.capDieWear(pr) return pr.capWear or Board.capDie(pr) end
 
 -- whether `v` is one of `list`'s entries
 function Board.listed(list, v)
