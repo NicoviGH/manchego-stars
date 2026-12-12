@@ -735,7 +735,9 @@ function M.fogRead(board, sight, seen)
     return { die = die, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
 
-local function context(board, sight)
+-- `opts`: botrun's memory of the run (M.candidates' opts), nil for none; the context keeps what
+-- every reader of it shares: `sawTiles`, the tiles seen this attempt (objectiveTile's fog march)
+local function context(board, sight, opts)
     local cache = sight.cache or {}
     cache.attacks, cache.strikes = cache.attacks or {}, cache.strikes or {}
     local ctx = { sight = sight, map = board.map, actors = {}, enemies = {}, blues = {}, standing = {},
@@ -746,6 +748,7 @@ local function context(board, sight)
     if o and o.kind == "seize" and o.tile then ctx.seizeTile = o.tile end
     -- the map the phase memos are kept on (sight.mapKey): a door or wall the phase opened
     ctx.mapKey = sight.mapKey and sight.mapKey() or "-"
+    ctx.sawTiles = opts and opts.sawTiles
     ctx.enemies, ctx.threats = M.enemiesOf(board, sight)
     -- the fog read (M.fogRead), built when first asked: ctx.seen is M.candidates' opts.seen
     local fog
@@ -1566,9 +1569,21 @@ objectiveTile = function(ctx, u, objective)
             end
             if best then return best end
         end
-        for _, t in ipairs(fog.unseen) do
-            local d = manhattan(u.x, u.y, t.x, t.y)
-            if not bestD or d < bestD then best, bestD = t, d end
+        -- else the nearest hidden tile the army has never seen this attempt (ctx.sawTiles,
+        -- botrun's): each step then reveals ground for good and the goals only shrink. The
+        -- hidden tiles alone flip as a step leaves one behind in the fog (run tr764l: four units
+        -- paced on the map's north edge for ten turns while the last enemy, never seen, stood
+        -- to the south, and the try ended stuck). With every hidden tile seen before, the
+        -- nearest hidden one: an enemy may have walked into ground seen empty
+        local saw = ctx.sawTiles or {}
+        for pass = 1, 2 do
+            for _, t in ipairs(fog.unseen) do
+                local d = manhattan(u.x, u.y, t.x, t.y)
+                if (pass == 2 or not saw[tileKey(t.x, t.y)]) and (not bestD or d < bestD) then
+                    best, bestD = t, d
+                end
+            end
+            if best then return best end
         end
         return best
     end
@@ -3183,7 +3198,7 @@ function M.decide(board, sight, style, opts)
     if #Timeline.holdTurns(style.memory) > 0 and board.turn == nil then
         error("bot.lua: a remembered arrival (Timeline.holdTurns) needs board.turn")
     end
-    local ctx = context(board, sight)
+    local ctx = context(board, sight, opts)
     ctx.style, ctx.turn = style, board.turn
     ctx.unpaid = opts and opts.unpaid
     -- this attempt's first board turn per arrival (botrun's stamps): a retry dates a loss by a
@@ -4756,7 +4771,8 @@ end
 -- (`spent`).
 -- opts (botrun's memory of the run, nil for none): `sent`, the last plan's goals, the tiles
 -- units were already sent to (exploring keeps them); `explored`, the "x,y" tiles this run
--- has visited or opened (never offered again); `lost`, the "x,y" tiles closed before we took
+-- has visited or opened (never offered again); `sawTiles`, the "x,y" tiles a player phase began
+-- with out of fog (a fog march's goal is ground never seen, objectiveTile); `lost`, the "x,y" tiles closed before we took
 -- them ("x,y" -> kind; a reward needing one is gone); `stalled`, the board repeats (an avoid
 -- claim gives way); `quietGoals`, the ledger goal ids no unit has neared over GOAL_QUIET waiting player
 -- phases (goals.lua's ledger marks their rows stalled); `stuck`, the last call's ctx.stuck ("unit id>x,y" -> { id, x, y, since }:
@@ -4768,7 +4784,7 @@ end
 -- ids, are the units a player blow must not kill; ctx.recruitTalkers who may Talk each over;
 -- ctx.looseRecruits the owed ones no one may Talk yet, whose death is a forfeit all the same).
 function M.candidates(board, sight, style, opts)
-    local ctx = context(board, sight)
+    local ctx = context(board, sight, opts)
     ctx.style, ctx.turn = style, board.turn
     -- the units whose class or character refreshes an ally (the game's CA_DANCE | CA_PLAY): the
     -- planner offers each a Dance on an ally that has acted (M.danceActs)

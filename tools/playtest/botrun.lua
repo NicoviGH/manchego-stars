@@ -1440,6 +1440,10 @@ function M.run(api)
     -- board showed, kept by its whole key (Board.memoryKey): a unit killed and a reinforcement
     -- later loaded into its slot are both remembered
     local seenReds, enemiesSeen = {}, {}
+    -- every "x,y" tile a player phase began with out of fog this attempt (Planner.plan's
+    -- opts.sawTiles): a fog map's march goes to ground the army has never seen, not merely
+    -- ground the fog hides now, which flips back as each step leaves a tile behind (run tr764l)
+    local sawTiles = {}
     -- the turn each slot's present red unit arrived on (ADR 0449): slot -> { charId, classId,
     -- turn }; 0 for one on the field at the first board. An enemy is remembered by it
     -- (Board.memoryKey): the slot an arrival lands in is not the same between attempts
@@ -2101,9 +2105,17 @@ function M.run(api)
                     end
                 end
             end
+            local unseen = sight.unseenSet and sight.unseenSet()
+            if unseen and board.map then
+                for y = 0, board.map.h - 1 do
+                    for x = 0, board.map.w - 1 do
+                        local k = Board.tileKey(x, y)
+                        if not unseen[k] then sawTiles[k] = true end
+                    end
+                end
+            end
             if sight.explorable then
                 -- whether any unit could use each tile now: every unit can act at phase start
-                local unseen = sight.unseenSet and sight.unseenSet()
                 explore.open(sight.explorable(), turn, function(t)
                     local users, any = {}, false
                     for _, u in ipairs(board.units) do
@@ -2160,7 +2172,7 @@ function M.run(api)
                                      appeared = appearedOn,
                                      budget = { attempt = callsLeft("LOOK_ATTEMPT", "calls"),
                                                 wear = callsLeft("WEAR_ATTEMPT", "wear") },
-                                     seen = seenReds,
+                                     seen = seenReds, sawTiles = sawTiles,
                                      quietGoals = quietGoals,
                                      marchFlat = marchFlatNow(),
                                      -- PT_REPLY=hold: the second phases' old control

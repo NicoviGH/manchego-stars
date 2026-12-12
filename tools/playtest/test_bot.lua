@@ -6131,6 +6131,24 @@ do
     check(march("rout", true, true), "1,0", "rout march: toward an enemy a retry remembers, in fog")
 end
 
+-- test_a_fog_march_goes_to_ground_never_seen (#764, run tr764l): with no enemy in sight and none
+-- seen, the march heads for the nearest hidden tile the army has never seen this attempt
+-- (opts.sawTiles), not a nearer one it saw before and left behind in the fog; with every hidden
+-- tile seen before, the nearest hidden one.
+do
+    local function march(saw)
+        local A = blue(0x01, 0, 0, 0)
+        local E = red(0x81, 5, 0, { fogged = true })
+        local sight = sightOf({ objective = { kind = "rout" },
+                                reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
+                                unseen = { { x = 0, y = 3 }, { x = 6, y = 0 } } })
+        return at(B.decide(boardOf(A, E), sight, style("bold"), { sawTiles = saw }))
+    end
+    check(march(nil), "0,1", "fog march: no tile seen yet, the nearest hidden")
+    check(march({ ["0,3"] = true }), "1,0", "fog march: past a hidden tile seen before, to ground never seen")
+    check(march({ ["0,3"] = true, ["6,0"] = true }), "0,1", "fog march: every hidden tile seen before, the nearest")
+end
+
 -- ── The planner ─────────────────────────────────────────────────────────────────────────
 
 -- test_planner_takes_the_sure_kill: E1 dies to A's blow, E2 only takes a chip.
