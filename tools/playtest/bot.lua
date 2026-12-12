@@ -548,7 +548,8 @@ end
 --     where it went. Counted in full against every unit, every wave read as lethal on every tile
 --     (#713 comment 7087475499: 0.66 to 0.88 on each tile Artur was offered).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
--- unseen: every tile the fog hides }. Its strikes are memoised for the decision.
+-- unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
+-- memoised for the decision.
 -- A sight's odds (sight.odds), or none where a sight carries no odds (a test's bare board).
 local function oddsOf(sight) return sight.odds or function() return 0 end end
 
@@ -731,10 +732,13 @@ function M.fogRead(board, sight, seen)
         if #dists == 0 then return 0 end
         return (odds(dists, hp))
     end
-    return { die = die, unseen = unseen }
+    return { die = die, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
 
-local function context(board, sight)
+-- `opts`: botrun's memory of the run (M.candidates' opts), nil for none; the context keeps what
+-- every reader of it shares: `neverSeen`, the tiles never seen this attempt (objectiveTile's fog
+-- march)
+local function context(board, sight, opts)
     local cache = sight.cache or {}
     cache.attacks, cache.strikes = cache.attacks or {}, cache.strikes or {}
     local ctx = { sight = sight, map = board.map, actors = {}, enemies = {}, blues = {}, standing = {},
@@ -745,6 +749,7 @@ local function context(board, sight)
     if o and o.kind == "seize" and o.tile then ctx.seizeTile = o.tile end
     -- the map the phase memos are kept on (sight.mapKey): a door or wall the phase opened
     ctx.mapKey = sight.mapKey and sight.mapKey() or "-"
+    ctx.neverSeen = opts and opts.neverSeen
     ctx.enemies, ctx.threats = M.enemiesOf(board, sight)
     -- the fog read (M.fogRead), built when first asked: ctx.seen is M.candidates' opts.seen
     local fog
@@ -1526,8 +1531,11 @@ end
 -- nearest remembered enemy instead reached vanilla Ch6's boss turns late (ADR 0401). A
 -- remembered boss is aimed at where it stands now, as every remembered unit is read (ADR 0399).
 -- With no enemy in sight (fog) and no boss known, the nearest tile the party cannot see: a
--- player knows no more than the fog shows, so it pushes the fog back.
+-- player knows no more than the fog shows, so it pushes the fog back. On a Rout map an enemy
+-- seen before in fog comes first (below).
 local objectiveTile
+-- defined below; objectiveTile's fog march asks turnsFor
+local keyWay, turnsFor, turnsOn, strikersNear
 local function goalFor(ctx, u, objective)
     local explore = ctx.exploreGoal and ctx.exploreGoal[u.id]
     if explore then return explore end
@@ -1547,11 +1555,52 @@ objectiveTile = function(ctx, u, objective)
     end
     if #ctx.enemies == 0 and ctx.sight.unseen then
         local best, bestD
-        for _, t in ipairs(ctx.fogRead().unseen) do
-            local d = manhattan(u.x, u.y, t.x, t.y)
-            if not bestD or d < bestD then best, bestD = t, d end
+        local fog = ctx.fogRead()
+        -- a Rout map's enemies seen this attempt (ghosts) or remembered by a retry, gone into
+        -- the fog (every threat is, with none in sight): the nearest whose tile the fog still
+        -- hides. A player who saw where the last enemies stood walks there; the nearest hidden
+        -- tile alone flips as each step reveals it (run tr764i: Seth paced between two tiles
+        -- for ten turns while three enemies he had seen held their ground, and the try ended
+        -- stuck). A tile now seen and empty is no goal: the enemy left it. Not on a Defeat Boss
+        -- map, which marches on the boss alone (ADR 0401)
+        if kind == "rout" then
+            for _, e in ipairs(ctx.threats) do
+                local d = manhattan(u.x, u.y, e.x, e.y)
+                if fog.hidden[tileKey(e.x, e.y)] and (not bestD or d < bestD) then
+                    best, bestD = e, d
+                end
+            end
+            if best then return best end
         end
-        return best
+        -- else the nearest hidden tile the army has never seen this attempt (ctx.neverSeen,
+        -- botrun's; every hidden tile before the first phase's record): each step then reveals
+        -- ground for good and the goals only shrink. The hidden tiles alone flip as a step
+        -- leaves one behind in the fog (run tr764l: four units paced on the map's north edge
+        -- for ten turns while the last enemy, never seen, stood to the south, and the try ended
+        -- stuck). With every hidden tile seen before, the nearest hidden one: an enemy may have
+        -- walked into ground seen empty. Nearest by the map's distance, the first `u` has a
+        -- way to (turnsFor): a never-seen tile in a wall or past a cliff would hold the goal
+        -- for good; the nearest by the map's distance alone when none has one
+        local never = ctx.neverSeen
+        local nearest
+        for pass = 1, 2 do
+            local list = {}
+            for _, t in ipairs(fog.unseen) do
+                if pass == 2 or not never or never[tileKey(t.x, t.y)] then
+                    list[#list + 1] = { t = t, d = manhattan(u.x, u.y, t.x, t.y) }
+                end
+            end
+            table.sort(list, function(a, b)
+                if a.d ~= b.d then return a.d < b.d end
+                if a.t.y ~= b.t.y then return a.t.y < b.t.y end
+                return a.t.x < b.t.x
+            end)
+            for _, c in ipairs(list) do
+                if turnsFor(ctx, u, c.t) then return c.t end
+            end
+            nearest = nearest or (list[1] and list[1].t)
+        end
+        return nearest
     end
     local best, bestD
     for _, e in ipairs(ctx.enemies) do
@@ -1730,8 +1779,6 @@ local function bagHolders(ctx, u, lock, tile)
     end
     return ctx.bagSrc[k]
 end
-
-local keyWay, turnsFor, turnsOn, strikersNear
 
 -- The goal kind of a recruit a Talk is made to (goals.lua's), carried on the goal tiles the march
 -- reads (Goals.beside).
@@ -3164,7 +3211,7 @@ function M.decide(board, sight, style, opts)
     if #Timeline.holdTurns(style.memory) > 0 and board.turn == nil then
         error("bot.lua: a remembered arrival (Timeline.holdTurns) needs board.turn")
     end
-    local ctx = context(board, sight)
+    local ctx = context(board, sight, opts)
     ctx.style, ctx.turn = style, board.turn
     ctx.unpaid = opts and opts.unpaid
     -- this attempt's first board turn per arrival (botrun's stamps): a retry dates a loss by a
@@ -4737,11 +4784,13 @@ end
 -- (`spent`).
 -- opts (botrun's memory of the run, nil for none): `sent`, the last plan's goals, the tiles
 -- units were already sent to (exploring keeps them); `explored`, the "x,y" tiles this run
--- has visited or opened (never offered again); `lost`, the "x,y" tiles closed before we took
--- them ("x,y" -> kind; a reward needing one is gone); `stalled`, the board repeats (an avoid
--- claim gives way); `quietGoals`, the ledger goal ids no unit has neared over GOAL_QUIET waiting player
--- phases (goals.lua's ledger marks their rows stalled); `stuck`, the last call's ctx.stuck ("unit id>x,y" -> { id, x, y, since }:
--- each goal a unit was found with no step toward, and the turn it was first found so); `only`
+-- has visited or opened (never offered again); `neverSeen`, the "x,y" tiles every player phase
+-- began with in fog (a fog march's goal is ground never seen, objectiveTile); `lost`, the "x,y"
+-- tiles closed before we took them ("x,y" -> kind; a reward needing one is gone); `stalled`,
+-- the board repeats (an avoid claim gives way); `quietGoals`, the ledger goal ids no unit has
+-- neared over GOAL_QUIET waiting player phases (goals.lua's ledger marks their rows stalled);
+-- `stuck`, the last call's ctx.stuck ("unit id>x,y" -> { id, x, y, since }: each goal a unit was
+-- found with no step toward, and the turn it was first found so); `only`
 -- ({ [unit id] = true }) and `tiles` ({ [unit id] = { ["x,y"] = true } }), the planner's
 -- re-listing (#661, #670): only those units' acts are listed, each over those tiles of its
 -- reach alone, every other unit standing as it is.
@@ -4749,7 +4798,7 @@ end
 -- ids, are the units a player blow must not kill; ctx.recruitTalkers who may Talk each over;
 -- ctx.looseRecruits the owed ones no one may Talk yet, whose death is a forfeit all the same).
 function M.candidates(board, sight, style, opts)
-    local ctx = context(board, sight)
+    local ctx = context(board, sight, opts)
     ctx.style, ctx.turn = style, board.turn
     -- the units whose class or character refreshes an ally (the game's CA_DANCE | CA_PLAY): the
     -- planner offers each a Dance on an ally that has acted (M.danceActs)

@@ -797,7 +797,7 @@ function Board.bind(mem, SYM)
         distance = Board.distance, weaponFor = Board.weaponFor, inMap = Board.inMap, place = Board.place,
         freeBeside = Board.freeBeside, memoryKey = Board.memoryKey, playsAsSeen = Board.playsAsSeen,
         terrainHealSkips = Board.terrainHealSkips, addHp = Board.addHp,
-        sortedKeys = Board.sortedKeys, tileKey = Board.tileKey,
+        sortedKeys = Board.sortedKeys, tileKey = Board.tileKey, tileSet = Board.tileSet,
         unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
         statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
         statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
@@ -844,6 +844,28 @@ end
 
 -- a tile's key in a set or map keyed by tile
 function Board.tileKey(x, y) return x .. "," .. y end
+-- A list of tiles ({ x, y }) as a set { ["x,y"] = true }: the one conversion (sight's unseenSet,
+-- Bot.fogRead's `hidden`)
+function Board.tileSet(list)
+    local out = {}
+    for _, t in ipairs(list) do out[Board.tileKey(t.x, t.y)] = true end
+    return out
+end
+
+-- The keys of set `set` that `other` holds too, in `set` itself (a key set: { [k] = true }); a nil
+-- `set` (none narrowed yet) is a copy of `other`. botrun narrows the tiles never seen this
+-- attempt by each phase's unseen tiles (sight.unseenSet).
+function Board.intersect(set, other)
+    if not set then
+        local out = {}
+        for k in pairs(other) do out[k] = true end
+        return out
+    end
+    for k in pairs(set) do
+        if not other[k] then set[k] = nil end
+    end
+    return set
+end
 
 -- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
 -- is admitted by: the next phase's, kept as `capDie` once the lookahead adds a second (ADR

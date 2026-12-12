@@ -116,8 +116,10 @@
 -- admission and the idle rule read: ADR 0470), wear (what the
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
--- { trigger = the kinds M.triggers found | nil, extended, skipped, calls, deep, wear (the wear's
--- calls, ADR 0421), wear_skipped (its plans past the budget) }, audit = the
+-- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
+-- the field, Timeline.lossesFrom), extended, skipped, passed (a plan that outranked the best one
+-- asked the second phase and found no room left), calls, deep, wear (the wear's calls, ADR
+-- 0421), wear_skipped (its plans past the budget) }, audit = the
 -- failure audit's (FR-020): { offered_n = how many acts Bot.candidates offered, mend_rounds =
 -- { before, now } (whether a plan judged without the mend's later rounds was under the cap,
 -- and whether the played one is: #510 PR A), visibility =
@@ -126,7 +128,7 @@
 -- = the uncertain kills its judged phase played both ways, averaged = the ones past BRANCH left
 -- to the likeliest way, opts = { stalled = bool, idle (botrun's quiet reached M.GOAL_QUIET), lows
 -- (botrun's least turns read per goal id this attempt: the idle rule's march exemption, #698), sent,
--- tried, explored (all Bot.candidates'), quietGoals = the ledger ids
+-- tried, explored, neverSeen (all Bot.candidates'), quietGoals = the ledger ids
 -- no unit has neared for M.GOAL_QUIET readings (botrun's rule 1, ADR 0403) } | nil,
 -- explore = every Visit and Chest offered: { id, charId, x, y, kind, die (its standing chance
 -- to die), played, judgedDie (the judged phase's, when played) }, goals = the recruit, village
@@ -153,8 +155,10 @@
 -- and area_truncated (the CHAI_AT commands, #727, and the walks the budget cut short in the Misc
 -- scripts the plans' waits ran, which the judged phase did not play: M.areaWake), floored (the ways of the plan's
 -- uncertain kills left unsplit below that floor of the plan, ADR 0415), look = { decisions, triggered,
--- extended, skipped_budget, calls, cpu_s, wear, wear_cpu_s, wear_skipped } (the lookahead's and
--- the wear's; absent when no unit can act) }.
+-- remembered (read for a unit the retry remembers losing, Timeline.lossesFrom), remembered_calls
+-- (that read's calls, on their own attempt budget), extended,
+-- skipped_budget, calls, cpu_s, wear, wear_cpu_s, wear_skipped } (the lookahead's and the wear's;
+-- absent when no unit can act) }.
 -- opts.at = {} (optional; botrun's): written as the call goes, { stage ("propose", "search",
 -- "judge <kind>", "lookahead"), judged (the plans judged so far), phases }: what a decision
 -- cut short by its frame budget was doing (botrun's M.DECISION_FRAMES).
@@ -261,11 +265,6 @@ function M.skirmishProgress(W, style, trained)
     return M.SKIRMISH_TRAINEE_TURNS * trained / (W.exp * M.TRAINEE_EXP * 100)
 end
 
--- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
--- skirmish a non-trainee's kill (`kill`: its chance) is charged the same credit: the band's
--- experience is all the skirmish is for, and a kill a strong unit takes is experience no trainee
--- gets (run trs6: two escorts took 16 of 21 kills, most on their own phase while trainees
--- waited). Its chip is not charged: it softens for a trainee to finish. Pure.
 local traineeSets = setmetatable({}, { __mode = "k" })
 -- style.trainees' ids as a set (nil: no trainees), built once per trainees table
 local function traineeSet(style)
@@ -279,11 +278,24 @@ local function traineeSet(style)
     end
     return set
 end
-function M.traineeCredit(W, style, charId, exp, kill)
+
+-- The credit for `charId`'s blow teaching `exp` (0 for a unit that is no trainee). In a
+-- skirmish a non-trainee's kill (`kill`: its chance) is charged what it takes from the trainees:
+-- `forgone`, the experience a fielded trainee would have earned killing the same enemy (the
+-- planner's st.forgoneOf), else the striker's own `exp`. The band's experience is all the
+-- skirmish is for, and a kill a strong unit takes is experience no trainee gets (run trs6: two
+-- escorts took 16 of 21 kills, most on their own phase while trainees waited). Charging the
+-- striker's own experience priced a promoted unit's kill at almost nothing (run tr764: Seth's
+-- 2 experience a kill, 25 kills a skirmish, the trainees 1 to 2). Its chip is not charged: it
+-- softens for a trainee to finish. Pure.
+function M.traineeCredit(W, style, charId, exp, kill, forgone)
     local set = traineeSet(style)
-    if not set or exp <= 0 then return 0 end
-    if set[charId] then return W.exp * M.TRAINEE_EXP * exp end
-    if style.skirmish and kill and kill > 0 then return -W.exp * M.TRAINEE_EXP * exp * kill end
+    if not set then return 0 end
+    if set[charId] then return exp > 0 and W.exp * M.TRAINEE_EXP * exp or 0 end
+    if style.skirmish and kill and kill > 0 then
+        local taken = forgone or exp
+        if taken > 0 then return -W.exp * M.TRAINEE_EXP * taken * kill end
+    end
     return 0
 end
 
@@ -661,7 +673,8 @@ local function score(act, st, W, style, reads)
             -- at the HP the plan leaves the target: a kill an earlier blow of the plan set up is
             -- this unit's, so the plan's chip and finish train the finisher
             local exp = taught(f.exp, f.joint, hp, act.unitHp)
-            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill)
+            fx.trained = M.traineeCredit(W, style, act.unit, exp, kill,
+                                         st.forgoneOf and st.forgoneOf(e))
             v = v + W.dealt * earned * target + W.kill * kill * worth + W.exp * exp + fx.trained
         end
         if f.counters then
@@ -1261,6 +1274,13 @@ function M.plan(Bot, board, sight, style, opts)
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
     -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
     local function capOf(charId) return M.unitCap(style, cap, charId) end
+    -- the units this retry remembers losing on this turn or later (Timeline.lossesFrom): a
+    -- player who lost one to a trap set a turn or two before reads it further ahead on the
+    -- retry. The lookahead reads them on every decision until then. A protected one's admission
+    -- (the army's, and a green whose death ends the game) takes its second phase (below), the one
+    -- place the cap reads it (ADR 0514; ADR 0470 stands for every other unit); another green's
+    -- death is priced as always (green_die, value), now on the second phase too
+    local remembered = style.memory and Bot.Timeline.lossesFrom(style.memory, board.turn)
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
     local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
@@ -1311,9 +1331,35 @@ function M.plan(Bot, board, sight, style, opts)
         if h == nil then h = sight.terrainHeal(e); healMemo[e.id] = h end
         return h
     end
+    -- in a skirmish, the experience a strong unit's kill of red `e` takes from the trainees: the
+    -- most a fielded trainee would earn killing it (sight.killExp, the game's count), read once
+    -- an enemy for the whole search. Required there: without it the charge would fall back on
+    -- the striker's own experience, the near-nothing a promoted unit earns (run tr764: Seth
+    -- took 25 kills a skirmish, his own 2 experience each charged ~0.06 turns)
+    local forgoneOf
+    local trainingSet = style and style.skirmish and traineeSet(style)
+    if trainingSet then
+        local killExp = assert(sight.killExp, "planner.lua: a skirmish's sight gives no killExp")
+        local learners = {}
+        for _, u in ipairs(board.units) do
+            if u.faction == "blue" and u.onField and not u.dead and trainingSet[u.charId] then
+                learners[#learners + 1] = u
+            end
+        end
+        local memo = {}
+        forgoneOf = function(e)
+            local x = memo[e.id]
+            if x == nil then
+                x = 0
+                for _, u in ipairs(learners) do x = math.max(x, killExp(u, e)) end
+                memo[e.id] = x
+            end
+            return x
+        end
+    end
     local start = { score = 0, base = 0, acts = {}, expect = {}, used = {}, tiles = {},
                     gone = {}, enemyHp = {}, hp = {}, took = {}, recruitHit = {}, win = 0,
-                    fought = {}, healed = {}, healOf = healOf,
+                    fought = {}, healed = {}, healOf = healOf, forgoneOf = forgoneOf,
                     walls = {}, opened = {}, objective = objective, winBoss = winBoss,
                     recruits = ctx.recruits or {}, loose = ctx.looseRecruits or {},
                     gameOver = gameOver, kill = {}, carry = {}, wear = {}, redWear = {},
@@ -1518,8 +1564,15 @@ function M.plan(Bot, board, sight, style, opts)
         local beside = tile and ctx.beside and ctx.beside(tile) or false
         local t = tile and turnsTo(u, tile, nil, beside)
         if t then
+            -- in a skirmish a trainee with no weapon (a healer: its experience is the staff's)
+            -- brings the rout no nearer by marching, so its march is no progress: ranked before
+            -- the score, the march outranked every heal it could make off its way (run tr764i:
+            -- Natasha's heal plans lost on progress 3 to 5 turns a skirmish, a level in five)
+            local unarmed = trainingSet and trainingSet[u.charId] and sight.weapons
+                and #sight.weapons(u) == 0
             assigned[#assigned + 1] = { u = u, tile = tile, turns = t, beside = beside,
-                                        chest = chestAt[tile.x .. "," .. tile.y] }
+                                        chest = chestAt[tile.x .. "," .. tile.y],
+                                        noProgress = unarmed or nil }
             goalOf[u.id] = assigned[#assigned]
         end
     end
@@ -1538,8 +1591,9 @@ function M.plan(Bot, board, sight, style, opts)
         for _, a in ipairs(assigned) do
             local t = read(a.u, a.tile, pos[a.u.id], a.beside)
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
-            if t then out = out + (a.turns - t) * keep end
-            if per then per[a.u.id] = t and (a.turns - t) * keep or 0 end
+            local share = (t and not a.noProgress) and (a.turns - t) * keep or 0
+            out = out + share
+            if per then per[a.u.id] = share end
         end
         return out
     end
@@ -2097,7 +2151,8 @@ function M.plan(Bot, board, sight, style, opts)
                     recruits = st.recruits, loose = st.loose, loots = st.loots,
                     gameOver = st.gameOver,
                     kill = copy(st.kill), carry = copy(st.carry), wear = copy(st.wear),
-                    redWear = copy(st.redWear), changeKey = st.changeKey, healOf = st.healOf }
+                    redWear = copy(st.redWear), changeKey = st.changeKey, healOf = st.healOf,
+                    forgoneOf = st.forgoneOf }
         n.acts[#n.acts + 1] = a
         -- what the board should show after it (M.surprise): a Talk or a kill takes its target
         -- off the enemy side (score's fx.gone)
@@ -2504,7 +2559,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
     local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
                    area_positional = 0, area_truncated = 0,
-                   look = { decisions = 1, triggered = 0, extended = 0, skipped_budget = 0,
+                   look = { decisions = 1, triggered = 0, remembered = 0, remembered_calls = 0,
+                            extended = 0, skipped_budget = 0,
                             calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0, wear_skipped = 0 } }
     -- a green unit's death is paid at a player unit's price (ADR 0381: vanilla Ch2's Ross, a
     -- Talk recruit, killed on turn 2 in every style while only blue deaths were paid), though
@@ -2599,8 +2655,24 @@ function M.plan(Bot, board, sight, style, opts)
             rank.sum_exceed = rank.sum_exceed + over
             rank.max_die = math.max(rank.max_die, pr.die)
             rank.sum_die = rank.sum_die + pr.die
+            if firstCall then pr.firstOver = over end
         end
         if firstCall then rank.first_max_exceed, rank.first_sum_exceed = rank.max_exceed, rank.sum_exceed end
+        -- a unit the retry remembers losing (pr.remembered, set where the lookahead's second
+        -- phase reaches its cap) has its first excess, the one that orders plans over the cap
+        -- (M.outranks), read as its cap reads it: both phases. Else a plan that keeps it safe
+        -- one phase and dead the next leads every plan over the cap that moves it (run tr764o:
+        -- band 6's retry, turn 2, Amelia's 1.0 plans led the 0.25 ones on a first excess of 0)
+        for _, pr in ipairs(st.protected) do
+            if pr.remembered and not pr.firstBoth then
+                pr.firstBoth = true
+                local pcap = capOf(pr.charId)
+                local capDie = capDieOf(pr)
+                local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
+                rank.first_max_exceed = math.max(rank.first_max_exceed, capOver)
+                rank.first_sum_exceed = rank.first_sum_exceed + capOver - (pr.firstOver or 0)
+            end
+        end
         st.capExceed = capExceed
         -- a plan that does not advance is no plan once the stall reading fired (ADR 0439); one
         -- under the cap that brings a goal nearer than the army has ever had it is not idle
@@ -3668,8 +3740,21 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
         local any, lives = false, 1
+        -- where the reply stepped each worn unit (the trace's read of the wear, below)
+        local stepOf = {}
+        for _, sp in ipairs((r.reply or {}).steps or {}) do stepOf[sp.unit] = sp end
         for _, pr in ipairs(st.protected) do
             local more = math.max(0, (all3[pr.id] or 0) - (one[pr.id] or 0))
+            -- each unit this wear read, kept on the trace even when it adds nothing: its next
+            -- phase's death, its death through every phase read, the HP the reply begins the
+            -- second at, and the tile it stepped to (#764: a trainee the wear read as safe died).
+            -- A plan the wear did not read (none worn, a Seize, past its budget) has none
+            if worn[pr.id] then
+                local sp = stepOf[pr.id]
+                pr.wear_read = { one = one[pr.id] or 0, all = all3[pr.id] or 0,
+                                 hp = (r.hp or {})[pr.id],
+                                 step = sp and { x = sp.x, y = sp.y } or nil }
+            end
             if more > M.DUST then
                 pr.wear, pr.phases = more, st.wearFor[pr.id]
                 pr.die, any = math.min(1, pr.die + more), true
@@ -4221,11 +4306,32 @@ function M.plan(Bot, board, sight, style, opts)
         -- the board and the budget, so a replay can ask whether one more cycle saw the death
         local deep = opts and opts.diag == "deep"
         look.deep = deep or nil
-        if look.trigger or deep then
+        -- a unit the retry remembers losing is on the field (Timeline.lossesFrom): the second
+        -- phase is read on every decision until the turn it died, as a player who lost it to a
+        -- trap set a turn before looks further ahead for it (run tr764k: band 6's retry marched
+        -- Amelia at 0% death on turn 2, every plan was over the cap on turn 3 at full HP, and she
+        -- died as in the try before)
+        if remembered and not look.trigger then
+            for _, u in ipairs(board.units) do
+                if u.onField and not u.dead and (u.faction == "blue" or u.faction == "green")
+                        and remembered[u.charId] then
+                    look.remembered = true
+                end
+            end
+        end
+        if look.trigger or deep or look.remembered then
             if look.trigger then cost.look.triggered = 1 end
+            if look.remembered then cost.look.remembered = 1 end
             local budget = opts and opts.budget or {}
+            -- a read for a remembered loss alone spends its own attempt budget
+            -- (opts.budget.remembered), so a retry that reads one on every turn up to its death
+            -- leaves the triggers theirs (a boss fight after it is still read)
+            local attemptLeft = budget.attempt or M.LOOK_ATTEMPT
+            if look.remembered and not look.trigger then
+                attemptLeft = budget.remembered or M.LOOK_ATTEMPT
+            end
             local room = deep and math.huge or math.min(budget.decision or M.LOOK_DECISION,
-                                                        budget.attempt or M.LOOK_ATTEMPT)
+                                                        attemptLeft)
             -- a finalist that takes the Seize meets no second phase, as it met no first: the
             -- chapter is over (ADR 0405). It costs no call and stays a finalist, ranked again
             -- beside the others
@@ -4238,7 +4344,8 @@ function M.plan(Bot, board, sight, style, opts)
                 cost.look.skipped_budget = 1
             else
                 local clock = os.clock()
-                for _, st in ipairs(fin) do
+                -- one plan's second phase: its reading folded into its rank
+                local function extend(st)
                     local r = {}
                     if st.wearNext then
                         -- the wear asked this phase (ADR 0421), its worn units stepping in the
@@ -4272,8 +4379,13 @@ function M.plan(Bot, board, sight, style, opts)
                     for _, pr in ipairs(st.protected) do
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
-                        -- the cap's reading stays the one before this phase (ADR 0470)
+                        -- the cap's reading stays the one before this phase (ADR 0470), but
+                        -- for a unit the retry remembers losing, whose cap reads both phases
                         pr.capDie = capDieOf(pr)
+                        if remembered and remembered[pr.charId] then
+                            pr.capDie = M.either(pr.capDie, pr.second)
+                            pr.remembered = true
+                        end
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)
                     end
@@ -4310,19 +4422,55 @@ function M.plan(Bot, board, sight, style, opts)
                     admit(st)
                     st.extended = true
                 end
+                for _, st in ipairs(fin) do extend(st) end
+                -- the one best progress (pick()'s `behind`) over every judged plan's rank
+                local ranks = {}
+                for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
+                local function rebase()
+                    M.rebase(ranks, function(k) return judgedPlans[k].ok end)
+                end
+                local function bestOf()
+                    rebase()
+                    local b = fin[1]
+                    for _, st in ipairs(fin) do
+                        if M.outranks(st.rank, b.rank) then b = st end
+                    end
+                    return b
+                end
+                -- a second phase only adds to a death, a game over, a green's death and the HP
+                -- lost, so a plan's first-phase rank bounds its second on every rank key but
+                -- `value`, which a win the second phase reads (lookWin) can raise. While a plan
+                -- never asked the second outranks the best one so read, it is asked too, best
+                -- first, within the same room. A plan behind only on `value` is not asked: its
+                -- win would lift it past the best only where the second phase ends the chapter,
+                -- and asking every plan tied ahead of `value` would spend the room on most
+                -- decisions (it was never asked before this read either). A finalist the second
+                -- phase drops is no reason to play it over a plan the first phase put just
+                -- behind it (run tr764m: band 6's retry, turn 2,
+                -- read Amelia's four finalists at 1.0 death in the second phase and played one,
+                -- while two plans that moved her, at 0.25, were never asked)
+                best = bestOf()
+                for _, i in ipairs(idx) do
+                    local st = judgedPlans[i].st
+                    if not st.extended then
+                        if not M.outranks(st.rank, best.rank) then break end
+                        local ask = (seizesIn(st) or st.wearNext) and 0 or 1
+                        if asks + ask > room then
+                            look.passed = (look.passed or 0) + 1
+                            break
+                        end
+                        asks = asks + ask
+                        extend(st)
+                        fin[#fin + 1] = st
+                        best = bestOf()
+                    end
+                end
                 cost.look.cpu_s = os.clock() - clock
                 cost.look.extended = 1
                 look.extended = true
-                -- every rank's `behind` from the one best progress, as pick() sets it, then
-                -- the best of the finalists alone: a plan outside them lost to each on the
-                -- first phase, and was never asked the second
-                local ranks = {}
-                for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
-                M.rebase(ranks, function(k) return judgedPlans[k].ok end)
-                best = fin[1]
-                for _, st in ipairs(fin) do
-                    if M.outranks(st.rank, best.rank) then best = st end
-                end
+                -- every rank's `behind` from the one best progress, as pick() sets it, and the
+                -- best of the plans asked the second phase: a plan outside them is outranked by
+                -- it already on the first phase (above)
                 look.reply = best.replied
                 for _, c in ipairs(considered) do
                     for _, st in ipairs(fin) do
@@ -4331,6 +4479,9 @@ function M.plan(Bot, board, sight, style, opts)
                 end
             end
             cost.look.calls = look.calls
+            if look.remembered and not look.trigger and not deep then
+                cost.look.remembered_calls = look.calls
+            end
         end
     end
     -- the wear's calls, time and plans past its budget, beside the lookahead's and outside its

@@ -31,7 +31,8 @@
 -- (botrun's rec.timeline, timeline.lua: who appeared when and after what, where each enemy
 -- walked, who killed whom, which tile closed when, who left the map), oldest first (#765, ADR
 -- 0467). Every reader asks timeline.lua (the march's hold, the remembered enemies, the pending
--- recruits, the deadlines); nothing here keeps a second copy. Never a dice result.
+-- recruits, the deadlines); nothing here keeps a second copy. Never a dice result. A skirmish's
+-- retry remembers its band's failed tries the same way (M.memoryOf).
 -- One attempt alone (api.only = k, montecarlo.py's pool, #510 step 9 PR F): the k-th style
 -- this chapter start would draw is played, and nothing else. Every attempt loads the same
 -- start state; the style draws restart at each chapter start (api.seed) and never read a
@@ -214,14 +215,14 @@ end
 -- The chapter-start record kept beside the saved state (references/sim/<game>/.../<n>.json):
 -- the game's snapshot (gold, each unit's bag with its uses left, the convoy's items, the open
 -- shops) and the team carried in (nil = unknown, left out; see arrive). Pure, so a test reads
--- it without an emulator.
--- bots = the bot versions (montecarlo.py's instrument) that played the chapters before this
--- start, oldest first, each once in a row; nil when a start it was resumed from never kept them
--- (ADR 0417: montecarlo.py resume says such a start is stale). unarmed = the give acts of a
--- skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes them back, a
--- resumed one too. chests = the most chest tiles any chapter before this start had (Bot.supply's
--- `most`: a key reserve for the next chapter's chests); nil in a start saved before it was kept,
--- which resumes with none until a chapter with chests is played.
+-- it without an emulator. bots = the bot versions (montecarlo.py's instrument) that played the
+-- chapters before this start, oldest first, each once in a row; nil when a start it was resumed
+-- from never kept them (ADR 0417: montecarlo.py resume says such a start is stale). unarmed =
+-- the acts of a skirmish's wall (Bot.unarm) no prep has undone yet: this start's prep takes its
+-- gives back (Bot.rearm; the armed escort's spare, a take, stays with it), a resumed one too.
+-- chests = the most chest tiles any chapter before this start had (Bot.supply's `most`: a key
+-- reserve for the next chapter's chests); nil in a start saved before it was kept, which
+-- resumes with none until a chapter with chests is played.
 function M.startRecord(game, ch, snap, carried, bots, unarmed, chests)
     return { game = game, chapter = ch, gold = snap.gold, party = snap.party,
              convoy = snap.convoy, shops = snap.shops, carried = carried, bots = bots,
@@ -447,7 +448,12 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()
-    local plan, info = Bot.upgrade(now, gold1 - now, stock, after)
+    -- a skirmish's prep buys the essentials alone: an upgrade there spends the next chapter's
+    -- money on a five-unit training team before the story's team is picked (run tr764g: the
+    -- first kept skirmish after Ch8 spent 9,900 of 11,440 gold, Ch9 and Ch10 bought nothing
+    -- more, and Seth reached Ch10 with a 6-use Silver Sword and stalled at its boss)
+    local plan, info = {}, { reserve = 0 }
+    if not style.skirmish then plan, info = Bot.upgrade(now, gold1 - now, stock, after) end
     team.shop.reserve = info.reserve
     ok, why = purchase(plan)
     if not ok then return nil, why, team end
@@ -463,7 +469,9 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- their weapons in the convoy, last, so the supply above does not hand them back
     if unarm and convoy then
         local now, stored = fieldedNow(true)
-        team.unarmed = Bot.unarm(now, stored or {}, unarm)
+        local note
+        team.unarmed, note = Bot.unarm(now, stored or {}, unarm)
+        if note then api.log("campaign: skirmish wall: " .. note) end
         ok, why = apply(team.unarmed)
         if not ok then return nil, "unarm: " .. why, team end
     end
@@ -492,26 +500,55 @@ end
 -- fight it with the trainees first and the strongest units filling the rest (Bot.team, its
 -- `claim` slots); the state before the walk is kept, and a try that loses a unit, or does not
 -- win, is loaded back. A lost try is tried again on other dice (diceFor), at most
--- SKIRMISH_TRIES times, then the stop skips its skirmish. At most one skirmish a stop.
+-- SKIRMISH_TRIES times, then the stop skips its skirmish and goes on to the next band, or the
+-- Tower of Valni once no band is left, up to SKIRMISHES_PER_STOP a stop.
 -- The skirmish's record is its own `SKIRMISH <json>` line: never a BOTRUN line, never a chapter
 -- attempt, so a lap's chapter records stay comparable with one played without skirmishes.
 M.SKIRMISH_TRIES = 2
+
+-- A retry's style.memory from the failed attempts' timelines (`list`, oldest first): its own
+-- list, so no reader edits the one kept; nil for none (attempt 1, or an attempt alone). The
+-- one builder: a chapter's retry and a skirmish's retry both take it
+function M.memoryOf(list)
+    if #list == 0 then return nil end
+    return { attempts = table.move(list, 1, #list, 1, {}) }
+end
+
+-- A failed attempt's timeline (botrun's rec.timeline) onto the retry's memory `list`. Every
+-- attempt botrun finished hands one back: one missing would shrink the retry's memory with
+-- nothing said, so it is refused. -> true, or false when the record has none. The one keeper:
+-- a chapter's attempt and a skirmish's try both take it
+function M.remember(list, rec)
+    if not rec.timeline then return false end
+    list[#list + 1] = rec.timeline
+    return true
+end
 M.SKIRMISH_PREFIX = "SKIRMISH "
 -- A stop plays skirmishes until its trainees reach the curve they were behind, at most
--- SKIRMISHES_PER_STOP: the game shows at most three bands at once (WM_MONS_AMT), and each band
--- fought is gone until the next chapter, so three is every band a stop can hold (about 60 s of
--- CPU each, run trs3)
-M.SKIRMISHES_PER_STOP = 3
--- A skirmish fields the trainees still behind and SKIRMISH_ESCORTS strong units, a forced lord
--- among them: enough to hold a monster band off a trainee (the careful style's cap still
--- guards every unit, and a loss is loaded back), few enough that the kills fall to the trainees
-M.SKIRMISH_ESCORTS = 2
+-- SKIRMISHES_PER_STOP. The game shows at most three bands at once (WM_MONS_AMT; one a stop
+-- before Ch9 to Ch11, two before Ch13 to Ch16: worldmap_timemons.c) and each band fought is
+-- gone, but the Tower of Valni is offered after them (harness arrive), each trip one floor, and
+-- a trip with no band left spawns a new set (worldmap_main.c). Six: twice the most bands a stop
+-- shows; a skirmish costs 350 to 800 s of CPU over its tries (runs tr764c, tr764d)
+M.SKIRMISHES_PER_STOP = 6
+-- A skirmish fields the first SKIRMISH_TRAINEES of the trainees still behind (the stop's order:
+-- the most to gain first) and SKIRMISH_ESCORTS escorts, the strongest units, a forced lord among
+-- them: a wall of strong units around a trainee or two (docs/research 0010, GF-TRAINQA), the
+-- strongest armed and the others' weapons put away (Bot.unarm), so the kills fall to the
+-- trainees. Every trainee behind and the weakest escorts at or over the curve (the earlier rule)
+-- fielded up to seven weak units: of the 73 stops of the four Ch19-start campaigns 7 won, 57
+-- failed both tries, most losing four to seven units, and the trainee named at 20 of 20 stops
+-- (s4005's Ross) reached Ch19 at level 2. Three escorts: the
+-- forced lord takes one whatever its level (s4005's Eirika was level 3 after Ch8), leaving the
+-- armed keeper and one wall.
+M.SKIRMISH_TRAINEES = 2
+M.SKIRMISH_ESCORTS = 3
 
 -- The escorts: units of the carried team (`carried`, a set) alive in `growth`, no trainee
 -- (`trainees`, ids), able to fight and at or above the curve `target` (a forced unit at any
--- level); a forced unit first
--- (the game fields it anyway), then the least far above the curve (the strongest, a promoted
--- unit or a lord, last: they would take the kills). At most `n`. Pure.
+-- level); a forced unit first (the game fields it anyway), then the strongest (the highest
+-- experience level: the wall that holds a band off the trainees; the planner charges a
+-- skirmish kill it takes, and Bot.unarm leaves only the strongest a weapon). At most `n`. Pure.
 function M.escorts(growth, carried, trainees, target, n)
     local skip = {}
     for _, id in ipairs(trainees) do skip[id] = true end
@@ -527,7 +564,7 @@ function M.escorts(growth, carried, trainees, target, n)
     end
     table.sort(list, function(a, b)
         if a.forced ~= b.forced then return a.forced end
-        if a.level ~= b.level then return a.level < b.level end
+        if a.level ~= b.level then return a.level > b.level end
         return a.i < b.i
     end)
     local out = {}
@@ -654,8 +691,9 @@ function M.run(api)
                     stop.done = true
                     return nil
                 end
-                cur = { node = band.node, token = api.keep(), tries = {}, reloads = 0,
-                        deathsReloaded = 0, clock = os.clock(), before = growth, behind = left }
+                cur = { node = band.node, tower = band.tower, token = api.keep(), tries = {}, reloads = 0,
+                        deathsReloaded = 0, clock = os.clock(), before = growth, behind = left,
+                        memory = {} }
             end
             api.log(string.format("campaign: skirmish %d at node %d after chapter %s, try %d; "
                 .. "trainees behind %s", stop.count + 1, cur.node, tostring(stop.after),
@@ -691,7 +729,9 @@ function M.run(api)
             api.emit(M.SKIRMISH_PREFIX .. Json.encode({
                 campaign = info.campaign, game = info.game, seed = info.seed,
                 after_chapter = stop.after, index = stop.count + 1, node = cur.node,
+                tower = cur.tower,
                 chapter = cur.chapter, trainees = stop.trainees, behind = cur.behind,
+                training = cur.training,
                 units = deploy, outcome = outcome, why = why,
                 exp = Bot.growthRecord(start, growth, rec and rec.kills),
                 kills_enemy_phase = rec and rec.kills_enemy_phase,
@@ -700,8 +740,9 @@ function M.run(api)
                 tries = cur.tries, reloads = cur.reloads, deaths_reloaded = cur.deathsReloaded,
                 turns = last and last.turns, cpu_s = os.clock() - cur.clock }))
         end
-        -- one try at the skirmish `at` arrived at (its prep screen): the trainees still behind,
-        -- then SKIRMISH_ESCORTS strong units (M.escorts), no more
+        -- one try at the skirmish `at` arrived at (its prep screen): the first
+        -- SKIRMISH_TRAINEES trainees still behind, then SKIRMISH_ESCORTS strong units
+        -- (M.escorts), no more
         local function skirmish(at)
             cur.chapter = at.chapter
             local style = { aggression = "careful", claims = {}, route = route,
@@ -714,19 +755,26 @@ function M.run(api)
                 need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0,
                                                    api.convoy(roster0) or {}))
             end
-            local first = { table.unpack(cur.behind) }
+            local train = { table.unpack(cur.behind, 1, math.min(#cur.behind, M.SKIRMISH_TRAINEES)) }
+            local first = { table.unpack(train) }
+            -- the other trainees still behind are no escort: they wait for the next skirmish
             for _, id in ipairs(M.escorts(api.growth(), carried, cur.behind,
                                           stop.trainees.target, M.SKIRMISH_ESCORTS)) do
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #cur.behind + M.SKIRMISH_ESCORTS, cur.behind, unarmed,
+                                       #train + M.SKIRMISH_ESCORTS, train, unarmed,
                                        chestsSeen)
             if not team then return nil, bwhy end
             cur.unarmed, cur.rearmed = team.unarmed or {}, #(team.rearmed or {})
-            -- the trainees credited are the stop's still behind, whatever the curve of this
-            -- small team says
-            style.trainees = { ids = cur.behind, target = stop.trainees.target }
+            cur.training = train
+            -- the trainees credited are the ones this skirmish fields, whatever the curve of
+            -- this small team says
+            style.trainees = { ids = train, target = stop.trainees.target }
+            -- a retry remembers what the failed tries showed, as a chapter's retry does (#765):
+            -- the reload puts the same band on the same tiles (run tr764i: band 6's second try
+            -- lost three units to enemies the first had seen, in fog, with no memory of them)
+            style.memory = M.memoryOf(cur.memory)
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n))
             local rec = api.play(style, {}, n, team.pick, dice)
@@ -746,7 +794,13 @@ function M.run(api)
                 stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true
             end
-            -- a try that lost a unit or did not win: the world map before the walk is loaded back
+            -- a try that lost a unit or did not win: the world map before the walk is loaded back,
+            -- its timeline kept for the retry (M.remember; a crash or timeout ends the band below)
+            if not M.remember(cur.memory, rec) and rec.outcome ~= "crashed"
+                    and rec.outcome ~= "timeout" then
+                return nil, string.format("skirmish at node %d try %d: no timeline in its record",
+                                          cur.node, n)
+            end
             cur.reloads = cur.reloads + 1
             cur.deathsReloaded = cur.deathsReloaded + #dead
             local ok, rwhy = api.restore(cur.token)
@@ -901,9 +955,7 @@ function M.run(api)
                 style.trainees = team.trainees
                 -- what the failed attempts before it showed (#765); attempt 1, and any attempt
                 -- alone, has none. Its own list: no reader edits a timeline
-                if #memory.attempts > 0 then
-                    style.memory = { attempts = table.move(memory.attempts, 1, #memory.attempts, 1, {}) }
-                end
+                style.memory = M.memoryOf(memory.attempts)
                 -- after the prep screen and before the first move, so the draws land on the
                 -- play's dice whatever the screens above drew (they run the same every attempt)
                 -- a replay burns what its original's record says (api.diag.dice_advanced; a
@@ -961,15 +1013,13 @@ function M.run(api)
                     return "timeout", string.format("chapter %d attempt %d: %s", ch,
                         entry.attempts, tostring(rec.why))
                 end
-                -- every attempt botrun finished hands its timeline back; one missing would
-                -- shrink the next retry's memory with nothing said
-                if not rec.timeline then
+                -- its timeline kept for the retry (M.remember)
+                if not M.remember(memory.attempts, rec) then
                     entry.outcome = "crashed"
                     line(entry)
                     return "crashed", string.format("chapter %d attempt %d: no timeline in its record",
                         ch, entry.attempts)
                 end
-                memory.attempts[#memory.attempts + 1] = rec.timeline
                 if entry.attempts >= attemptCap then
                     if not kept then return noClean(entry) end
                     -- a state that does not read back as kept is the harness failing (the

@@ -30,7 +30,7 @@
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
 -- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
--- M.threats);
+-- M.threats, M.lossesFrom);
 -- nothing else keeps a copy of what an earlier attempt saw.
 
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
@@ -535,6 +535,22 @@ function compute.releases(memory)
     table.sort(order)
     local out = {}
     for _, k in ipairs(order) do out[#out + 1] = byAct[k] end
+    return out
+end
+
+-- The units an earlier attempt lost on `turn` or later: { [charId] = true } for each blue or
+-- green death M.threats lists (its `turn`, the enemy phase's), nil for none; `turn` nil reads
+-- every death as ahead. The planner reads a unit lost before further ahead on the retry, until
+-- the turn it died (#764). Not memoised: `turn` moves; M.threats is.
+function M.lossesFrom(memory, turn)
+    local out
+    for _, d in ipairs(M.threats(memory)) do
+        if (d.faction == "blue" or d.faction == "green") and d.charId
+                and (turn == nil or (d.turn or 0) >= turn) then
+            out = out or {}
+            out[d.charId] = true
+        end
+    end
     return out
 end
 

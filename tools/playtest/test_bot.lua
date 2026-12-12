@@ -417,6 +417,15 @@ local function sightOf(o)
     end
     local s = {
         objective = o.objective or { kind = "rout" },
+        -- the experience `u` would earn killing `e` (sight.killExp, the game's count): the
+        -- test's, else the kill count of `u`'s forecasts on `e`, 0 without one
+        killExp = o.killExp or function(u, e)
+            local best = 0
+            for _, f in pairs(((o.fc or {})[u.id] or {})[e.id] or {}) do
+                if f.exp then best = math.max(best, f.exp.kill or 0) end
+            end
+            return best
+        end,
         -- the march field from a tile (sight.march): the test's field, none when it has none
         -- `open` (no holder bars it): the test's openField when it gives one
         march = function(u, tile, open)
@@ -6098,6 +6107,55 @@ do
     check(at(a), "0,1", "fog: toward the unseen, not the hidden enemy")
 end
 
+-- test_a_rout_march_seeks_an_enemy_it_saw: with no enemy in sight on a Rout map, the march
+-- heads for an enemy seen this attempt (a ghost on its last-seen tile) the fog still hides,
+-- not the nearer unseen tile; once that tile is seen (the enemy left it) the fog's pull again.
+-- A Defeat Boss map keeps the fog's pull (ADR 0401).
+do
+    local function march(kind, hiddenTile, remembered)
+        local A = blue(0x01, 0, 0, 0)
+        local E = red(0x81, 5, 0, { fogged = true })
+        local o = { objective = { kind = kind }, known = remembered and { [0x81] = true } or nil,
+                    reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
+                    unseen = { { x = 0, y = 3 } } }
+        if hiddenTile then o.unseen[#o.unseen + 1] = { x = 5, y = 0 } end
+        local sight = sightOf(o)
+        if not remembered then
+            sight.ghostOf = function(u) return u.id == 0x81 and { x = 5, y = 0 } or nil end
+        end
+        return at(B.decide(boardOf(A, E), sight, style("bold")))
+    end
+    check(march("rout", true), "1,0", "rout march: toward the enemy seen, in fog")
+    check(march("rout", false), "0,1", "rout march: its tile seen empty, the fog's pull again")
+    check(march("boss", true), "0,1", "rout march: a Defeat Boss map keeps the fog's pull")
+    check(march("rout", true, true), "1,0", "rout march: toward an enemy a retry remembers, in fog")
+end
+
+-- test_a_fog_march_goes_to_ground_never_seen (#764, run tr764l): with no enemy in sight and none
+-- seen, the march heads for the nearest hidden tile the army has never seen this attempt
+-- (opts.neverSeen), not a nearer one it saw before and left behind in the fog; with every hidden
+-- tile seen before, the nearest hidden one.
+do
+    local function march(never, walled)
+        local A = blue(0x01, 0, 0, 0)
+        local E = red(0x81, 5, 0, { fogged = true })
+        local sight = sightOf({ objective = { kind = "rout" },
+                                reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
+                                unseen = { { x = 0, y = 3 }, { x = 6, y = 0 } },
+                                -- walled: (0,3) has no way to it, the rest Manhattan
+                                turnsTo = function(u, tile, from)
+                                    if walled and tile.x == 0 and tile.y == 3 then return nil end
+                                    from = from or u
+                                    return math.abs(tile.x - from.x) + math.abs(tile.y - from.y)
+                                end })
+        return at(B.decide(boardOf(A, E), sight, style("bold"), { neverSeen = never }))
+    end
+    check(march(nil), "0,1", "fog march: no record yet, the nearest hidden")
+    check(march({ ["6,0"] = true }), "1,0", "fog march: past a hidden tile seen before, to ground never seen")
+    check(march({}), "0,1", "fog march: every hidden tile seen before, the nearest")
+    check(march(nil, true), "1,0", "fog march: a never-seen tile with no way to it is no goal")
+end
+
 -- ── The planner ─────────────────────────────────────────────────────────────────────────
 
 -- test_planner_takes_the_sure_kill: E1 dies to A's blow, E2 only takes a chip.
@@ -6199,9 +6257,9 @@ do
     local b2, s2 = sureKills(taught(1, 20, 40), taught(1, 8, 15))
     local _, rec, cost = Planner.plan(B, b2, s2, sk)
     check(attacker(rec), 2, "skirmish credit: in a skirmish the trainee kills")
-    -- (cost.steered stays a floor: the strong kill's charge screens its plan out before the
-    -- judge, and only judged plans are compared, so this pick is not counted as steered)
-    check(cost and cost.steered, nil, "skirmish credit: a plan screened out is not counted")
+    -- the strong kill is charged the trainee's forgone 15 (not A's own 40), so its plan is
+    -- judged beside the trainee's, and the pick is counted as the credit's
+    check(cost and cost.steered, true, "skirmish credit: the judged strong kill lost to the credit")
     local W = Planner.WEIGHTS.careful
     check(Planner.skirmishProgress(W, sk, W.exp * 100), Planner.SKIRMISH_TRAINEE_TURNS,
           "skirmish credit: a level's credit is SKIRMISH_TRAINEE_TURNS turns")
@@ -6217,6 +6275,28 @@ do
     local b3, s3 = sureKills(taught(1, 20, 40), taught(1, 8, 10))
     local _, r3 = Planner.plan(B, b3, s3, sk)
     check(attacker(r3), 2, "skirmish credit: the trainee kills, not the strong unit")
+    -- the charge is what the kill takes from the trainees, not what it teaches the striker: a
+    -- promoted unit's kill teaches it 2 (run tr764: Seth, 25 kills a skirmish, the trainees 1 to
+    -- 2), the trainee's of the same enemy 40. Charged at the striker's 2, the plan by the strong
+    -- unit (no march) outranked the trainee's march; charged at the trainee's 40 it does not
+    check(Planner.traineeCredit(W, sk, 0x01, 2, 1, 40), -W.exp * 40,
+          "skirmish credit: a strong kill is charged the trainee's forgone experience")
+    check(Planner.traineeCredit(W, sk, 0x01, 2, 1), -W.exp * 2,
+          "skirmish credit: with no forgone read, the striker's own")
+    -- in the rank: the promoted A's sure kill teaches A 2, the trainee C's of the same E 40. The
+    -- trainee's plan leads A's by both experiences in skirmish progress (its credit 40, A's
+    -- charge the 40 C forgoes), never by 40 + A's own 2
+    local b5, s5 = sureKills(taught(1, 1, 2), taught(1, 20, 40))
+    local _, r5 = Planner.plan(B, b5, s5, sk)
+    local function progressOf(rec, unitId)
+        for _, c in ipairs(rec and rec.considered or {}) do
+            if (" " .. c.rank.key):find(" " .. unitId .. ">attack@") then return c.rank.progress end
+        end
+    end
+    local pA, pC = progressOf(r5, 1), progressOf(r5, 2)
+    local want = Planner.skirmishProgress(W, sk, W.exp * (40 + 40))
+    check(pA and pC and math.abs((pC - pA) - want) < 1e-9, true,
+          "skirmish credit: a strong kill's charge is the trainee's forgone 40, not the striker's 2")
     -- with no trainee in reach the strong unit still kills: the rout outranks the charge
     local A = blue(0x01, 0, 0, 0)
     local C = blue(0x02, 1, 2, 0)
@@ -6376,6 +6456,31 @@ do
     check(heal(nil):find("2>staff@", 1, true) ~= nil, true, "trainee heal: the tie goes to H")
     check(heal({ ids = { 0x03 }, target = 9 }):find("3>staff@0,1>1", 1, true) ~= nil, true,
           "trainee heal: the trainee healer heals")
+end
+
+-- test_a_skirmish_healer_trainee_heals_off_its_way (#764): K, a trainee with a staff and no
+-- weapon, can heal A at (0,1) or march to (3,0) toward the enemy at (9,0). In a skirmish its
+-- march is no progress (it brings the rout no nearer), so the heal is played; in a chapter the
+-- march's progress, ranked before the score, still wins.
+do
+    local function plan(skirmish)
+        local A = blue(0x01, 0, 0, 0, { hp = 10, maxhp = 20, minRange = false, acted = true })
+        local K = blue(0x03, 2, 0, 1, { minRange = false })
+        local E = red(0x81, 9, 0, { minRange = false })
+        local sight = sightOf {
+            reach = { [0x03] = tiles({ 0, 1 }, { 3, 0 }) },
+            staves = { [0x03] = { { slot = 0, amount = 10, exp = 13 } } },
+            heals = { [0x03] = { ["0,1"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 13 } } } },
+        }
+        local st = style("careful")
+        st.trainees, st.skirmish = { ids = { 0x03 }, target = 9 }, skirmish or nil
+        local _, rec = Planner.plan(B, boardOf(A, K, E), sight, st)
+        return rec and rec.rank.key or ""
+    end
+    check(plan(true):find("3>staff@0,1>1", 1, true) ~= nil, true,
+          "skirmish healer: the trainee healer heals off its way: " .. plan(true))
+    check(plan(false):find("3>wait@3,0", 1, true) ~= nil, true,
+          "skirmish healer: in a chapter its march still wins: " .. plan(false))
 end
 
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
@@ -13049,7 +13154,7 @@ end
 -- one after it kills a unit there for sure (o.nextPhase). `boss`: a boss stands at (2,0), so
 -- (1,0) is a first step into its reach -- the lookahead's trigger. `replyPhase`: the second
 -- phase with the army's reply played between (sightOf's), the hold's when nil.
-local function looksAhead(boss, replyPhase)
+local function looksAhead(boss, replyPhase, holdHit)
     local A = blue(0x01, 0, 0, 0, { minRange = false })
     local X = red(0x81, 0, 9, { minRange = false })
     local K = boss and red(0x82, 2, 9, { isBoss = true, minRange = 1, maxRange = 1 })
@@ -13060,7 +13165,16 @@ local function looksAhead(boss, replyPhase)
         end,
         explorable = { { x = 9, y = 0, kind = "visit" } },
         canExplore = { [0x01] = { ["9,0"] = "visit" } },
-        enemyPhase = function() return {} end,
+        -- holdHit: the next phase strikes A where it holds, at that chance to kill
+        enemyPhase = function(plan)
+            for _, b in ipairs(holdHit and plan.blues or {}) do
+                if b.x == 0 then
+                    return { { target = b.unit.id, takenHit = holdHit, takenDmg = 99, takenHits = 1,
+                               takenCrit = 0 } }
+                end
+            end
+            return {}
+        end,
         nextPhase = function(plan)
             for _, b in ipairs(plan.blues) do
                 if b.x == 1 then
@@ -13073,6 +13187,84 @@ local function looksAhead(boss, replyPhase)
         replyPhase = replyPhase,
     }
     return boardOf(A, X, K), sightOf(o), gifted("careful", 1000)
+end
+
+-- test_a_retry_reads_a_unit_it_lost_two_phases_ahead (#764): with no trigger a chapter's
+-- decision plays the march to (1,0), which the phase after next kills (ADR 0470: the cap reads
+-- the next phase). On a retry whose memory saw A die on turn 5, A's admission reads both phases
+-- until turn 5, so A holds; on turn 6, past the death, the march goes again, and a death of
+-- another unit changes nothing for A.
+do
+    local function memoryOf(charId, turn)
+        return { attempts = { { deaths = { { charId = charId, faction = "blue", turn = turn } } } } }
+    end
+    local function play(memory, turn)
+        local board, sight, st = looksAhead(nil)
+        board.turn, st.memory = turn, memory
+        local a, plan, cost = Planner.plan(B, board, sight, st)
+        return at(a), plan, cost
+    end
+    local where, plan, cost = play(memoryOf(0x01, 5), 3)
+    check(where, "0,0", "remembered loss: A, lost on turn 5 before, holds on turn 3")
+    check(plan.lookahead.remembered and cost.look.remembered, 1,
+          "remembered loss: the second phase read for it, counted")
+    check(plan.protected[1].remembered, true, "remembered loss: its record says why its cap read both")
+    check((play(memoryOf(0x01, 5), 6)), "1,0", "remembered loss: past the turn it died, as before")
+    check((play(memoryOf(0x02, 5), 3)), "1,0", "remembered loss: another unit's death changes nothing for A")
+    check((play(nil, 3)), "1,0", "remembered loss: a first attempt, as before")
+    -- a green the retry lost, on the field: the second phase is read for it too
+    local function greenRead(onField)
+        local board, sight, st = looksAhead(nil)
+        board.units[#board.units + 1] = blue(0x30, 5, 5, 0, { faction = "green", onField = onField })
+        board.turn = 3
+        st.memory = { attempts = { { deaths = { { charId = 0x30, faction = "green", turn = 5 } } } } }
+        local _, p = Planner.plan(B, board, sight, st)
+        return p.lookahead.remembered
+    end
+    check(greenRead(true), true, "remembered loss: a green lost before, on the field, is read ahead")
+    check(greenRead(false), nil, "remembered loss: a green lost before, off the field, is not")
+    -- the pure read: blue deaths on the turn or later, over every attempt
+    local mem = { attempts = { { deaths = { { charId = 1, faction = "blue", turn = 2 },
+                                            { charId = 0x81, faction = "red", turn = 9 } } },
+                               { deaths = { { charId = 3, faction = "blue", turn = 7 } } } } }
+    local got = B.Timeline.lossesFrom(mem, 4)
+    check(got and got[3] and not got[1] and not got[0x81], true,
+          "remembered loss: our deaths from this turn on, every attempt")
+    check(B.Timeline.lossesFrom(nil, 4), nil, "remembered loss: no memory, none")
+    check((B.Timeline.lossesFrom({ attempts = { { deaths = { { charId = 0x40, faction = "green",
+                                                               turn = 6 } } } } }, 4) or {})[0x40],
+          true, "remembered loss: a green's death too")
+    -- one finalist (Planner.FINAL = 1): the march, best on the first phase, dies in the second;
+    -- the hold, outranking it once so read, is asked the second phase too and played (run
+    -- tr764m: the plans that moved Amelia were never asked)
+    local final = Planner.FINAL
+    Planner.FINAL = 1
+    local okHeld, held, heldPlan = pcall(play, memoryOf(0x01, 5), 3)
+    Planner.FINAL = final
+    assert(okHeld, held)
+    check(held, "0,0", "lookahead best first: a plan the first phase put second is asked and played")
+    check(heldPlan.lookahead.passed, nil, "lookahead best first: within the room")
+    -- every plan over the cap (the hold at a hit of 20 next phase, a death past the careful cap, the march at 0% then and dead
+    -- the phase after): the unit remembered lost is ordered by both phases, so the hold leads
+    -- (run tr764o: Amelia's 1.0 plans led the 0.25 ones on a first-phase excess of 0)
+    local board, sight, st = looksAhead(nil, nil, 20)
+    board.turn, st.memory = 3, memoryOf(0x01, 5)
+    local over, overPlan = Planner.plan(B, board, sight, st)
+    check(at(over), "0,0", "remembered loss over the cap: the least death over both phases leads")
+    check(overPlan.rank.admitted, false, "remembered loss over the cap: no plan admitted")
+    -- one unit: its first excess counted once over both phases, not its first phase's on top
+    check(math.abs(overPlan.rank.first_sum_exceed - overPlan.rank.first_max_exceed) < 1e-9, true,
+          "remembered loss over the cap: its first excess replaced, not added")
+    -- no room left (a decision budget of one call): the plan that outranks the read one is
+    -- passed, and counted
+    local b2, s2, st2 = looksAhead(nil, nil, 20)
+    b2.turn, st2.memory = 3, memoryOf(0x01, 5)
+    local final2 = Planner.FINAL
+    Planner.FINAL = 1
+    local okP, _, passedPlan = pcall(Planner.plan, B, b2, s2, st2, { budget = { decision = 1 } })
+    Planner.FINAL = final2
+    assert(okP, passedPlan)
+    check(passedPlan.lookahead.passed, 1, "lookahead best first: no room, the next plan passed and counted")
 end
 
 -- #712: the lookahead's first phase stages through the same waits, so what its Misc scripts left
@@ -13671,7 +13863,13 @@ do
 
     -- 40 HP outlasts three blows: no death in them, the march goes
     board, sight, st = wears(40)
-    check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: 40 HP outlasts three blows of 12")
+    a, plan = Planner.plan(B, board, sight, st)
+    check(at(a), "1,0", "wear: 40 HP outlasts three blows of 12")
+    -- the trace keeps the read that added nothing (#764): no death in the next phase or after
+    local wr = plan.protected[1].wear_read
+    check(wr and string.format("%s %s", wr.one, wr.all), "0 0",
+          "wear: the read that added nothing is kept on the played plan's record")
+    check(plan.protected[1].wear, nil, "wear: and adds no later death")
 
     -- a heal of its own that brings it back to 27 after the blow of 12: the next phase alone is
     -- read, and no second phase is asked for it
@@ -14531,6 +14729,41 @@ do
     for _, a in ipairs(acts) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
     check(table.concat(said, ","), "give 3 0x15,give 3 0x2,give 4 0x38",
           "wall: escorts give their weapons; the strongest, a trainee, a staff and a Vulnerary stay")
+    -- the armed escort with one weapon takes a spare: the given-up weapon it can use with the
+    -- most uses (its `for`), so a broken blade does not leave the band unkillable
+    local lone = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x0D, 3) } },
+        { charId = 3, level = 12, expLevel = 12, items = { w(0x02, 35), w(0x03, 20) } },
+    }
+    lone[3].items[1]["for"] = { [2] = { usable = true } }
+    lone[3].items[2]["for"] = { [2] = { usable = false } }
+    local spare = {}
+    for _, a in ipairs(B.unarm(lone, {}, { 1 })) do spare[#spare + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(spare, ","), "give 3 0x3,give 3 0x2,take 2 0x2",
+          "wall: the armed escort with one weapon takes the spare it can use")
+    -- a staff is no spare: the escort with one sword and a Heal staff still takes one
+    lone[2].items = { w(0x0D, 3), w(0x4B, 30, { staff = true }) }
+    local withStaff = {}
+    for _, a in ipairs(B.unarm(lone, {}, { 1 })) do withStaff[#withStaff + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(withStaff[#withStaff], "take 2 0x2", "wall: a staff is no spare; the escort takes a weapon")
+    -- a full bag has no room: no take, and the note says so
+    lone[2].items = { w(0x0D, 3), w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }),
+                      w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }) }
+    local acts5, note5 = B.unarm(lone, {}, { 1 })
+    check(acts5[#acts5].act, "give", "wall: a full bag takes no spare")
+    check(note5, "0x02 has no room for a spare", "wall: and the note says so")
+    lone[2].items = { w(0x0D, 3) }
+    -- back after it: the given weapon still in the convoy returns; the spare's take is no give,
+    -- so a same-id item in the convoy is not handed to the escort for it
+    local back2 = B.rearm(B.unarm(lone, {}, { 1 }),
+        { { charId = 1, items = {} }, { charId = 2, items = { w(0x0D, 1), w(0x02, 30) } },
+          { charId = 3, items = {} } },
+        { w(0x03, 20), w(0x02, 35), w(0x02, 35) })
+    local said2 = {}
+    for _, a in ipairs(back2) do said2[#said2 + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said2, ","), "take 3 0x3,take 3 0x2",
+          "wall: back after it, the givers' weapons return; the spare's take hands the escort nothing")
     -- a full convoy stops the gives
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end

@@ -284,9 +284,13 @@ INSPECT.finishReads = {
     menuUp = function() return procActive(SYM.gProcScr_SaveMenuPostChapter) end,
     menuByte = function() return ru8(SYM.gPlaySt + Controller.SAVE_MENU_TYPE_OFFSET) end,
     -- a skirmish (INSPECT.skirmishAt: its chapter index, set by botApi) ends back on the world
-    -- map with its index unchanged (Controller.won)
+    -- map with its index unchanged (Controller.won). A Tower of Valni floor is won when its
+    -- "Proceed to next floor?" opens (the campaign's arrive answers it), or, with no question,
+    -- back on the world map like a skirmish
     skirmishBack = function(start)
-        return INSPECT.skirmishAt == start and procActive(SYM.ProcScr_WorldMapMain)
+        if INSPECT.skirmishAt ~= start then return false end
+        if procActive(SYM.ProcScr_WorldMapMain) then return true end
+        return INSPECT.Sight.floorQuestion(start, INSPECT.towerProceed())
     end,
 }
 function INSPECT.chapterWon(start) return Controller.chapterWon(start, INSPECT.finishReads) end
@@ -2413,6 +2417,14 @@ end
 -- locked box 8 wraps in two; its substitute is two authored boxes). Read it during a dialogue
 -- wait -- unit names and menus decode through the same function and overwrite it.
 INSPECT.activeMsg = function() return ru32(SYM.sActiveMsg) end
+-- A Tower of Valni floor's "Proceed to next floor?" (MSG_8FD) is up: on a tower floor, any
+-- yes/no or talk choice. The message id is not read: the last message decoded when the choice
+-- opens can be its Yes/No labels (run tr764e: a floor won by a counter ended on the choice, and
+-- the id check missed it twice). The floor's only other question, "Retreat?" (MSG_8FC), opens
+-- from a map menu the bot never picks.
+INSPECT.towerProceed = function()
+    return procActive(SYM.gProcScr_TalkChoice) or procActive(SYM.gProcScr_YesNoChoice)
+end
 -- The active message's first line as GetStringFromIndex decoded it into sMsgString: its bytes up
 -- to the first control code (below 0x20), at most 64. Read it while the box is up, as activeMsg.
 INSPECT.msgLine = function()
@@ -4139,9 +4151,10 @@ INSPECT.botApi = function(game)
     local start = INSPECT.startChapter()
     -- a skirmish (GetBattleMapKind): its win is the world map back (Controller.won); its record
     -- is the campaign's SKIRMISH line, never a BOTRUN line (botrun's info.skirmish)
-    local skirmish = SYM.GetBattleMapKind ~= nil and INSPECT.gameCalls(function(call)
-        return call(SYM.GetBattleMapKind, {})
-    end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
+    local skirmish = INSPECT.Sight.inTower(start) or SYM.GetBattleMapKind ~= nil
+        and INSPECT.gameCalls(function(call)
+            return call(SYM.GetBattleMapKind, {})
+        end) == INSPECT.Sight.BATTLEMAP_KIND_SKIRMISH
     INSPECT.skirmishAt = skirmish and start or nil
     local function won() return INSPECT.chapterWon(start) end
     local lost = INSPECT.chapterLost
@@ -4986,11 +4999,13 @@ INSPECT.campaignApi = function(game)
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
-    -- own L and A; it never enters any other node.
-    -- `skirmish` (optional, campaign.lua's): asked once a call, on the world map, with the
-    -- monster bands it shows (INSPECT.monsters); a node it answers is walked to instead of the
-    -- story node, and its battle's start is handed back as { chapter, skirmish = { node } }. A
-    -- node the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
+    -- own L and A; it never enters any other node. `skirmish` (optional, campaign.lua's): asked
+    -- once a call, on the world map, with the monster bands it shows (INSPECT.monsters), then
+    -- the Tower of Valni's node when it is open ({ node, tower = true }, last: a trip there
+    -- respawns the bands only once none is left, worldmap_main.c
+    -- WorldMap_GenerateRandomMonsters); a node it answers is walked to instead of the story
+    -- node, and its battle's start is handed back as { chapter, skirmish = { node } }. A node
+    -- the cursor's L cycle never reaches, whose walk the game refuses, or whose A leaves the
     -- lord standing, is given up: `skirmish` is asked again with the other bands and why
     -- (skirmish(bands, refused)), and the next chapter's arrival says it (`skirmishRefused`).
     api.arrive = function(route, skirmish)
@@ -5082,6 +5097,8 @@ INSPECT.campaignApi = function(game)
                 return { chapter = ch, bots = first and {} or nil, skirmishRefused = refused }
             end
             if state == "world_map_idle" then
+                -- the battle played before is over: no question after it is its own
+                INSPECT.skirmishAt = nil
                 local wm = obs.world_map
                 if walking and selected and selected.node == walking
                         and wm.lord_node == selected.lord then
@@ -5103,6 +5120,10 @@ INSPECT.campaignApi = function(game)
                     end
                     log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
                         #said > 0 and (": " .. table.concat(said, ", ")) or ""))
+                    local tower = INSPECT.Sight.TOWER.node
+                    if open[tower] and not writtenOff[tower] then
+                        bands[#bands + 1] = { node = tower, tower = true }
+                    end
                     -- asked again after a refusal even with no band left: it writes that one off
                     if #bands > 0 or refused then walking, cycled = skirmish(bands, refused), 0 end
                 end
@@ -5142,6 +5163,23 @@ INSPECT.campaignApi = function(game)
                 local picked, pwhy = INSPECT.pickMenuRow(r - 1, obs, "route")
                 if picked == nil then return nil, "route menu: " .. pwhy end
                 menuPicked = picked
+            elseif state == "yes_no_choice"
+                    and INSPECT.Sight.floorQuestion(INSPECT.skirmishAt, INSPECT.towerProceed()) then
+                -- a Tower of Valni floor won: "Proceed to next floor?" takes No, which leaves for
+                -- the world map (StartRetreatProcessing), so a trip is one floor and a failed
+                -- try loads back that floor alone (campaign.lua's skirmish). Only right after a
+                -- floor played (Sight.floorQuestion on botApi's skirmishAt)
+                local ok
+                if obs.choice.current ~= "no" then
+                    ok = guardedInput("select_no", "RIGHT", "No is highlighted", function(after)
+                        return after.choice ~= nil and after.choice.current == "no"
+                    end, 60)
+                else
+                    ok = guardedInput("answer_no", "A", "the floor's question takes No",
+                        INSPECT.promptClosed, 120)
+                end
+                if not ok then return nil, "a Tower floor's question refused No" end
+                if INSPECT.promptClosed(observeController()) then INSPECT.skirmishAt = nil end
             elseif state == "yes_no_choice" and menuPicked ~= nil then
                 -- the pick's confirmation: "Will <lead> lead the party?", or the route's
                 if not INSPECT.answerYes("the pick's prompt takes Yes") then
@@ -5435,15 +5473,17 @@ INSPECT.campaignApi = function(game)
         return shopVisit(SHOP_MODES.sell, s.shop, u, row)
     end
 
-    -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster
-    -- (a copy; the one handed in is not changed), or nil when the game gives the party no
-    -- convoy (HasConvoyAccess: bmcontainer.c, by chapter). Every convoy item gets the game's
-    -- facts for every unit of the whole roster (MakePrepUnitList's, benched units included, on
-    -- the map too) as `for[charId] = { usable, promotes, gains, opens = { doors, chests } }`
-    -- (`opens`: a non-weapon's key read, Sight.keyReader); in the copy every non-weapon
-    -- bag item gets the same `for` and its full kind (unitItemFacts: the key, heal and money
-    -- reads Bot.fullBag weighs when a full bag gives first). A convoy item is only ever taken as
-    -- a weapon, a seal or a booster, so a non-weapon's kind there is "other", as in a bag.
+    -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster (a
+    -- copy; the one handed in is not changed), or nil when the game gives the party no convoy
+    -- (HasConvoyAccess: bmcontainer.c, by chapter). Every convoy item gets the game's facts for
+    -- every unit of the whole roster (MakePrepUnitList's, benched units included, on the map
+    -- too) as `for[charId] = { usable, promotes, gains, opens = { doors, chests } }` (`opens`:
+    -- a non-weapon's key read, Sight.keyReader); in the copy every non-weapon bag item gets the
+    -- same `for` and its full kind (unitItemFacts: the key, heal and money reads Bot.fullBag
+    -- weighs when a full bag gives first), and every weapon its `for` alone (Bot.unarm hands
+    -- the skirmish's armed escort a spare another escort gives up). A convoy item is only ever
+    -- taken as a weapon, a seal or a booster, so a non-weapon's kind there is "other", as in a
+    -- bag.
     api.convoy = function(roster)
         if INSPECT.gameCalls(function(call) return call(SYM.HasConvoyAccess, {}) end) == 0 then
             return nil
@@ -5477,7 +5517,11 @@ INSPECT.campaignApi = function(game)
                 return memo[key]
             end
             local opens = lockReads(call)
+            -- one read an item and its uses: two Iron Swords at the same uses share it
+            local forMemo = {}
             local function forAll(it)
+                local fkey = string.format("%d:%d", it.id, it.uses or -1)
+                if forMemo[fkey] then return forMemo[fkey] end
                 local f = {}
                 for _, u in ipairs(all) do
                     local x = facts(u.addr, it)
@@ -5485,6 +5529,7 @@ INSPECT.campaignApi = function(game)
                                     -- which lock it opens for this unit (Bot.supply's key take)
                                     opens = opens(u.addr, it) }
                 end
+                forMemo[fkey] = f
                 return f
             end
             local bags = {}
@@ -5492,9 +5537,11 @@ INSPECT.campaignApi = function(game)
                 local copy = BOARD.copy(e)
                 copy.items = {}
                 for j, it in ipairs(e.items) do
-                    local c = BOARD.copy(it)
+                    local c, f = BOARD.copy(it), forAll(it)
                     if c.kind ~= "weapon" then
-                        c = BOT.weighed(c, facts(addrOf[e.charId], it, true), forAll(it))
+                        c = BOT.weighed(c, facts(addrOf[e.charId], it, true), f)
+                    else
+                        c["for"] = f
                     end
                     copy.items[j] = c
                 end

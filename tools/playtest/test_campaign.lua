@@ -1306,8 +1306,10 @@ test_style_carries_the_trainees()
 -- one band at node 9; a node answered is a skirmish arrival (chapter 40) until the stop is done.
 -- `tries` scripts each skirmish try's outcome ("won" | "dead" | "lost"); a won one raises unit
 -- 0x04 by `gain` levels (the trainee catching up).
-local function skirmishGame(tries, growth, gain)
-    local g = fakeGame({ chapters = { { id = 1 }, { id = 2 } }, cap = 4 })
+local function skirmishGame(tries, growth, gain, cap, extra)
+    local o = { chapters = { { id = 1 }, { id = 2 } }, cap = cap or 4 }
+    for k, v in pairs(extra or {}) do o[k] = v end
+    local g = fakeGame(o)
     local arrivals, story, n = 0, 0, 0
     g.restores, g.lines, g.skirmishPlays = 0, {}, {}
     local units = {}
@@ -1328,12 +1330,12 @@ local function skirmishGame(tries, growth, gain)
     g.api.arrive = function(route, skirmish)
         arrivals = arrivals + 1
         if story >= 1 and skirmish and not g.stopDone then
-            local node = skirmish({ { node = 9, classId = 0x50 } })
-            if node then return { chapter = 40, skirmish = { node = node } } end
+            local node = skirmish(g.offer or { { node = 9, classId = 0x50 } })
+            if node then g.phase = "skirmish"; return { chapter = 40, skirmish = { node = node } } end
             g.stopDone = true
         end
         story = story + 1
-        g.stopDone = nil
+        g.stopDone, g.phase = nil, "story"
         if story > 2 then return "end" end
         g.at = story
         g.attempt = 0
@@ -1355,7 +1357,8 @@ local function skirmishGame(tries, growth, gain)
                 end
             end
             return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
-                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2 }
+                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2,
+                     timeline = { try = n } }
         end
         return play(style, claims, attempt, pick, dice)
     end
@@ -1396,7 +1399,7 @@ local function test_a_skirmish_trains_and_writes_its_own_line()
         if u.why ~= "benched" then fielded = fielded + 1 end
     end
     table.sort(claimed)
-    check(table.concat(claimed, ","), "2,4", "skirmish: the trainee and the escort least above the curve")
+    check(table.concat(claimed, ","), "2,3,4", "skirmish: the trainee and the strongest escorts")
     check(fielded, 1 + Campaign.SKIRMISH_ESCORTS, "skirmish: the trainees and their escorts only")
     local l = first[1] or {}
     check(l.outcome, "won", "skirmish: won")
@@ -1559,6 +1562,80 @@ end
 test_a_resumed_start_takes_the_wall_back()
 
 local function test_a_stop_trains_until_its_bound()
+
+local function test_the_tower_comes_after_the_bands()
+
+local function test_a_skirmish_retry_remembers_the_failed_tries()
+
+local function test_a_skirmish_try_with_no_timeline_stops_the_campaign()
+    -- a lost try botrun finished with no timeline would shrink the retry's memory unsaid: it
+    -- stops the campaign with its reason, as a chapter's attempt does
+    local g = skirmishGame({ "lost", "won" }, GROWING, 3)
+    local play = g.api.play
+    g.api.play = function(style, ...)
+        local rec = play(style, ...)
+        if style.skirmish then rec.timeline = nil end
+        return rec
+    end
+    local ok, why = Campaign.run(g.api)
+    check(ok, false, "skirmish timeline: a missing one stops the campaign")
+    check(tostring(why):find("no timeline", 1, true) ~= nil, true, "skirmish timeline: and says why")
+end
+test_a_skirmish_try_with_no_timeline_stops_the_campaign()
+    -- a try that lost a unit is reloaded; the retry's style carries that try's timeline, as a
+    -- chapter's retry does, and the first try none
+    local g = skirmishGame({ "lost", "won" }, GROWING, 3)
+    Campaign.run(g.api)
+    local p = g.skirmishPlays
+    check(p[1].style.memory, nil, "skirmish memory: the first try has none")
+    check(p[2].style.memory and #p[2].style.memory.attempts, 1, "skirmish memory: the retry has one")
+    check(p[2].style.memory.attempts[1].try, 1, "skirmish memory: the failed try's timeline")
+end
+test_a_skirmish_retry_remembers_the_failed_tries()
+
+local function test_a_skirmish_prep_buys_no_upgrade()
+    -- every unit holds five Iron Swords and may use a Steel Sword: the upgrade's buy. A skirmish's
+    -- prep buys none (the money is the next chapter's); the story's prep still does
+    local iron = { id = 0x10, kind = "weapon", type = "sword", usable = true, uses = 40,
+                   maxUses = 40, might = 5, hit = 90, crit = 0 }
+    local stock = { { item = 0x11, price = { 450, 450, 450, 450 }, kind = "weapon", type = "sword",
+                      maxUses = 40, might = 9, hit = 80, crit = 0 } }
+    local g = skirmishGame({ "won" }, GROWING, 3, nil, { gold = 10000, stock = stock })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        for _, u in ipairs(r) do
+            u.canUse = { [0x11] = true }
+            u.items = { iron, iron, iron, iron, iron }
+        end
+        return r
+    end
+    g.api.convoy = function() return {} end
+    local by = { story = 0, skirmish = 0 }
+    local buy = g.api.buy
+    g.api.buy = function(p)
+        by[g.phase] = by[g.phase] + 1
+        return buy(p)
+    end
+    Campaign.run(g.api)
+    check(by.skirmish, 0, "upgrade: a skirmish's prep buys none")
+    check(by.story > 0, true, "upgrade: a story chapter's prep still buys")
+end
+test_a_skirmish_prep_buys_no_upgrade()
+    -- arrive offers the band, then the Tower of Valni's node (harness arrive: last). The band
+    -- fails both tries and is skipped; the stop goes on to the Tower, whose line says so
+    local g = skirmishGame({ "lost", "lost", "won" }, GROWING, 3)
+    g.offer = { { node = 9, classId = 0x50 }, { node = 0x1A, tower = true } }
+    Campaign.run(g.api)
+    local first = after(g, 1)
+    check(first[1] and first[1].node, 9, "tower: the band is fought first")
+    check(first[1] and first[1].outcome, "skipped", "tower: the band failed both tries")
+    check(first[2] and first[2].node, 0x1A, "tower: then the Tower")
+    check(first[2] and first[2].tower, true, "tower: its line names the Tower")
+    check(first[2] and first[2].outcome, "won", "tower: the floor won")
+    check(first[1] and first[1].tower, nil, "tower: a band's line does not")
+end
+test_the_tower_comes_after_the_bands()
     -- the trainee never catches up: SKIRMISHES_PER_STOP skirmishes, then the stop goes on
     local g = skirmishGame({}, GROWING, 0)
     Campaign.run(g.api)
@@ -1598,12 +1675,57 @@ local function test_no_trainee_no_skirmish()
 end
 test_no_trainee_no_skirmish()
 
--- the escorts: forced first, then the least far above the curve; no trainee, no non-fighter
+-- the escorts: forced first, then the strongest; no trainee, no non-fighter
 check(table.concat(Campaign.escorts({
     { charId = 1, expLevel = 30, forced = false }, { charId = 2, expLevel = 8, forced = true },
     { charId = 3, expLevel = 12 }, { charId = 4, expLevel = 2 }, { charId = 5, expLevel = 11, fights = false },
     { charId = 6, expLevel = 10 } }, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true },
-    { 4 }, 9, 3), ","), "2,6,3", "escorts: the forced lord, then the least far above the curve")
+    { 4 }, 9, 3), ","), "2,1,3", "escorts: the forced lord, then the strongest")
+
+-- A skirmish fields SKIRMISH_TRAINEES of the trainees behind, the stop's first, and credits
+-- those alone: three behind field two, the third waits (seven weak units fielded at once lost
+-- 57 of the 73 stops of the four Ch19-start campaigns)
+local function test_a_skirmish_fields_two_trainees()
+    local many = {
+        { charId = 0x01, level = 9, exp = 0, promoted = false, expLevel = 9, forced = true },
+        { charId = 0x02, level = 1, exp = 0, promoted = false, expLevel = 1 },
+        { charId = 0x03, level = 9, exp = 0, promoted = false, expLevel = 9 },
+        { charId = 0x04, level = 1, exp = 0, promoted = false, expLevel = 1 },
+        { charId = 0x05, level = 2, exp = 0, promoted = false, expLevel = 2 },
+        { charId = 0x06, level = 9, exp = 0, promoted = false, expLevel = 9 },
+        { charId = 0x07, level = 9, exp = 0, promoted = false, expLevel = 9 },
+        { charId = 0x08, level = 9, exp = 0, promoted = false, expLevel = 9 },
+    }
+    -- chapter 1 fields all eight: the carried curve is 9, and 0x02, 0x04, 0x05 are behind
+    local g = skirmishGame({ "won" }, many, 0, 8)
+    g.api.roster = function()
+        local r = {}
+        for i, u in ipairs(many) do
+            r[i] = { id = i, charId = u.charId, classId = u.charId == 0x01 and 2 or 0x26,
+                     level = u.level, expLevel = u.expLevel, exp = 0, promoted = false,
+                     forced = u.forced, canUse = {}, items = {} }
+        end
+        return r
+    end
+    Campaign.run(g.api)
+    local p = g.skirmishPlays[1]
+    local l = after(g, 1)[1] or {}
+    check(#(l.behind or {}), 3, "skirmish: three trainees behind")
+    check(p and #p.style.trainees.ids, Campaign.SKIRMISH_TRAINEES, "skirmish: two of them trained and credited")
+    local fielded = {}
+    for _, u in ipairs(p and p.pick and p.pick.units or {}) do
+        if u.why ~= "benched" then fielded[#fielded + 1] = u.charId end
+    end
+    table.sort(fielded)
+    local want = { table.unpack(p and p.style.trainees.ids or {}) }
+    for _, id in ipairs({ 0x01, 0x03, 0x06 }) do want[#want + 1] = id end
+    table.sort(want)
+    check(table.concat(fielded, ","), table.concat(want, ","),
+          "skirmish: the two trainees and the three strongest escorts, the lord among them")
+    check(table.concat(l.training or {}, ","), table.concat(p and p.style.trainees.ids or {}, ","),
+          "skirmish: its line says who it trained")
+end
+test_a_skirmish_fields_two_trainees()
 
 print(string.format("%s -- %d assertions", fails == 0 and "ok" or (fails .. " FAILED"), tests))
 os.exit(fails == 0 and 0 or 1)

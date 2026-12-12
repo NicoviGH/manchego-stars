@@ -1102,9 +1102,11 @@ function M.run(api)
                   trades = {},
                   board_repeats = 0, arrivals_seen = {}, enemies_seen = {},
                   -- the planner's lookahead, summed over the attempt (FR-018): decisions
-                  -- planned, triggered, extended, skipped for budget, its calls and CPU
-                  -- and the wear's own calls, CPU and plans past its budget (ADR 0421)
-                  lookahead = { decisions = 0, triggered = 0, extended = 0, skipped_budget = 0,
+                  -- planned, triggered, read for a unit the retry remembers losing (#764) and
+                  -- those reads' calls, extended, skipped for budget, its calls and CPU and
+                  -- the wear's own calls, CPU and plans past its budget (ADR 0421)
+                  lookahead = { decisions = 0, triggered = 0, remembered = 0,
+                                remembered_calls = 0, extended = 0, skipped_budget = 0,
                                 calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0,
                                 wear_skipped = 0 },
                   seize_skips = {}, stall_events = {}, anomalies = {},
@@ -1438,6 +1440,11 @@ function M.run(api)
     -- board showed, kept by its whole key (Board.memoryKey): a unit killed and a reinforcement
     -- later loaded into its slot are both remembered
     local seenReds, enemiesSeen = {}, {}
+    -- the "x,y" tiles every player phase so far began with in fog (Planner.plan's
+    -- opts.neverSeen; nil before the first, and on a map with no fog): a fog map's march goes to
+    -- ground the army has never seen, not merely ground the fog hides now, which flips back as
+    -- each step leaves a tile behind (run tr764l)
+    local neverSeen
     -- the turn each slot's present red unit arrived on (ADR 0449): slot -> { charId, classId,
     -- turn }; 0 for one on the field at the first board. An enemy is remembered by it
     -- (Board.memoryKey): the slot an arrival lands in is not the same between attempts
@@ -2099,9 +2106,10 @@ function M.run(api)
                     end
                 end
             end
+            local unseen = sight.unseenSet and sight.unseenSet()
+            if unseen then neverSeen = Board.intersect(neverSeen, unseen) end
             if sight.explorable then
                 -- whether any unit could use each tile now: every unit can act at phase start
-                local unseen = sight.unseenSet and sight.unseenSet()
                 explore.open(sight.explorable(), turn, function(t)
                     local users, any = {}, false
                     for _, u in ipairs(board.units) do
@@ -2137,6 +2145,9 @@ function M.run(api)
                             -- the ledger goals no unit has neared for M.GOAL_QUIET readings: the
                             -- plan's ledger marks their rows stalled (goals.lua). Read before the
                             -- plan, which is why botrun keeps the run of readings
+                            -- the attempt's lookahead calls left: a trigger's reads spend
+                            -- it, a remembered loss's alone their own (Planner's budget)
+                            local lookLeft = callsLeft("LOOK_ATTEMPT", "calls")
                             local quietGoals = {}
                             for id, n in pairs(goalQuiet) do
                                 if n >= M.GOAL_QUIET then quietGoals[id] = true end
@@ -2156,9 +2167,11 @@ function M.run(api)
                                      pending = pendingRecruits(sight),
                                      owedRecruits = owedCharIds(),
                                      appeared = appearedOn,
-                                     budget = { attempt = callsLeft("LOOK_ATTEMPT", "calls"),
+                                     budget = { attempt = lookLeft + rec.lookahead.remembered_calls,
+                                                remembered = lookLeft + rec.lookahead.calls
+                                                    - rec.lookahead.remembered_calls,
                                                 wear = callsLeft("WEAR_ATTEMPT", "wear") },
-                                     seen = seenReds,
+                                     seen = seenReds, neverSeen = neverSeen,
                                      quietGoals = quietGoals,
                                      marchFlat = marchFlatNow(),
                                      -- PT_REPLY=hold: the second phases' old control

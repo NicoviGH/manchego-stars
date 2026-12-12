@@ -262,6 +262,17 @@ class TestAwaitControllerState(unittest.TestCase):
         self.assertEqual(harness.count('~= "yes_no_choice"'), 1, 'INSPECT.promptClosed owns it')
         self.assertIn('INSPECT.promptClosed = function(after)', harness)
 
+    def test_a_tower_floors_question_is_read_on_the_floor_played_not_the_chapter(self):
+        # Run tr764f: Ch8's route split asks its Yes/No on chapter index 0x2B (the Tower's eighth
+        # floor); a No keyed on the index answered it 1212 times and the run never left Ch8.
+        harness = _read_harness()
+        self.assertEqual(harness.count('INSPECT.Sight.floorQuestion('), 2,
+                         'the floor win and the arrive answer read the one rule')
+        self.assertIn('INSPECT.Sight.floorQuestion(INSPECT.skirmishAt, INSPECT.towerProceed())', harness)
+        self.assertNotIn('INSPECT.Sight.inTower(ch)', harness)
+        arrive = _block(harness, 'api.arrive = function(route, skirmish)', 'no chapter start within the boot allowance')
+        self.assertRegex(arrive, r'if state == "world_map_idle" then\s+--[^\n]*\n\s+INSPECT\.skirmishAt = nil')
+
     def test_an_act_is_done_only_once_the_map_is_idle_past_canto(self):
         # The act sets US_UNSELECTABLE before TryMakeCantoUnit clears it and hands a Canto unit
         # its second move (playerphase.c). awaitActed read the bit in that window after a

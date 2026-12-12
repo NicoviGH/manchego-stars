@@ -9,7 +9,8 @@ issues: [766, 743, 510]
 # The death cap reads the next enemy phase and the wear, never the lookahead's second phase
 
 **Decided (Nicolas, 2026-11-24, on #766, option A).** This amends ADR 0389 and ADR 0384. ADR 0421
-(the wear) stands.
+(the wear) stands. ADR 0514 (rule 6) makes one exception: on a retry, a unit an earlier attempt
+lost has its cap read both phases until the turn it died.
 
 **Why.** Vanilla Ch14 s4003, run `r766i`, attempt 2, turn 11:
 - The lookahead (ADR 0389) sent its four finalists to a second enemy phase. All four were copies

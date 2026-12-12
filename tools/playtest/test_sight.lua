@@ -3162,6 +3162,53 @@ do
           0x0202BE4C, S.GetBattleUnitStaffExp, S.gBattleActor), "staffExp: set up, then counted")
 end
 
+-- M.inTower: the Tower of Valni's eight floors, no chapter beside them
+check(Sight.inTower(0x24) and Sight.inTower(0x2B), true, "inTower: its first and last floors")
+check(Sight.inTower(0x23) or Sight.inTower(0x2C), false, "inTower: not the chapters beside them")
+
+-- M.floorQuestion: a choice is a floor's "Proceed?" only right after a tower floor played. Ch8's
+-- route split opens its Yes/No on index 0x2B (the eighth floor's) with no floor played: not it
+check(Sight.floorQuestion(nil, true), false, "floorQuestion: no floor played (Ch8's route split)")
+check(Sight.floorQuestion(0x24, true), true, "floorQuestion: a floor played, a choice open")
+check(Sight.floorQuestion(0x24, false), false, "floorQuestion: no choice open")
+check(Sight.floorQuestion(0x09, true), false, "floorQuestion: a band or a chapter, not a floor")
+
+-- M.killExp: both units' structs copied onto the battle units, the last exchange's blows cleared
+-- (an Assassin's silencer would double the count), then M.expOf's kill read: the actor alive,
+-- dealing damage, the target at 0 HP
+do
+    local S = { gBattleActor = 0x0203A4EC, gBattleTarget = 0x0203A56C, gBattleHitArray = 0x0203A5EC,
+                GetBattleUnitExpGain = 0x0802B000 }
+    local ram = {}
+    local api = { Board = { UNIT_SIZE = 0x48 },
+                  mem = { u8 = function(a) return ram[a] or 0 end },
+                  write8 = function(a, v) ram[a] = v end }
+    local U, E = 0x0202BE4C, 0x0202C000
+    for off = 0, 0x47 do ram[U + off], ram[E + off] = 0x10 + off % 7, 0x40 + off % 5 end
+    ram[U + 0x13], ram[E + 0x13] = 0, 25   -- our unit at 0 HP (a count reads it alive), theirs full
+    for off = 0, Sight.BATTLE_HIT_BYTES - 1 do ram[S.gBattleHitArray + off] = 0xFF end
+    local seen
+    local function call(addr, args)
+        if addr ~= S.GetBattleUnitExpGain then return 0 end
+        local copied = true
+        for off = 0, 0x47 do
+            if off ~= 0x13 and (ram[S.gBattleActor + off] ~= ram[U + off]
+                    or ram[S.gBattleTarget + off] ~= ram[E + off]) then copied = false end
+        end
+        local cleared = true
+        for off = 0, Sight.BATTLE_HIT_BYTES - 1 do
+            if ram[S.gBattleHitArray + off] ~= 0 then cleared = false end
+        end
+        seen = { copied = copied, cleared = cleared }
+        -- the kill case: our side dealing damage, alive, theirs at 0 HP
+        local dealt = ram[S.gBattleActor + 0x7C] == 1
+        return (dealt and ram[S.gBattleTarget + 0x13] == 0 and ram[S.gBattleActor + 0x13] > 0) and 47 or 3
+    end
+    check(Sight.killExp(api, call, S, U, E), 47, "killExp: the count's kill case")
+    check(seen and seen.copied, true, "killExp: both structs on the battle units")
+    check(seen and seen.cleared, true, "killExp: the last exchange's blows cleared")
+end
+
 -- M.strikeAt / M.strikeOf (ADR 0414): a judged strike keeps its exchange's ways and its
 -- target's count, and the HPs and level they were read at.
 do
