@@ -3727,7 +3727,9 @@ class Calibration(unittest.TestCase):
         plan = {'protected': [{'id': 1, 'die': 0.6, 'counter': 0.2}]}
         self.assertAlmostEqual(mc.death_read(plan, 1), 0.5, msg='(0.6 - 0.2) / (1 - 0.2)')
         plan = {'protected': [{'id': 1, 'die': 0.9, 'capDie': 0.02}]}
-        self.assertEqual(mc.death_read(plan, 1), 0.02, "an extended plan: the cap's own reading (ADR 0470)")
+        # an unchanged guard (ADR 0470): `die` raised past `capDie` is graded on `capDie`. That
+        # the planner's own record carries the next phase there is test_bot's (ADR 0515)
+        self.assertEqual(mc.death_read(plan, 1), 0.02, "a capDie: the cap's own reading")
 
     @unittest.skipUnless(shutil.which('lua'), 'no lua on PATH')
     def test_death_read_agrees_with_botrun(self):

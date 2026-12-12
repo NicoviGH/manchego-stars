@@ -3744,12 +3744,19 @@ CALIBRATION_BINS = ((0.0, '0'), (0.01, 'up to 1%'), (0.05, '1 to 5%'), (0.15, '5
 
 def death_read(plan, uid, field='die'):
     """The death chance trace plan event `plan` read for unit slot `uid` once its own acts were
-    played: its `protected` entry's `field` (`die`: what admission read, its `capDie` where the
-    lookahead's second phase raised `die` (ADR 0470), as botrun grades a death; `first`, the next
-    enemy phase alone) given the unit lived through the plan's own counters
+    played: its `protected` entry's `field` given the unit lived through the plan's own counters
     (`counter`), else its predict's `die` for a unit it does not protect, or whose entry lacks
-    `field` (a trace from before ADR 0389 kept no `first`); None when it read neither. The twin of botrun.lua's M.deathRead and M.givenCounter: botrun grades the run in
-    Lua, this reads the kept traces, and the two must agree (ADR 0454)."""
+    `field` (a trace from before ADR 0389 kept no `first`); None when it read neither.
+
+    `die` reads what admission read: the entry's `capDie` where it has one, as botrun grades a
+    death. Since ADR 0515 `capDie` is on every entry, the next enemy phase alone (except a unit
+    a retry remembers losing, read over two phases, ADR 0514), while `die` carries the wear and
+    the lookahead's second phase. Before ADR 0515 it was kept only where
+    the lookahead extended the plan (ADR 0470), and it included the wear. `first` is the next
+    enemy phase alone in both.
+
+    The twin of botrun.lua's M.deathRead and M.givenCounter: botrun grades the run in Lua, this
+    reads the kept traces, and the two must agree (ADR 0454)."""
     for pr in (plan or {}).get('protected') or []:
         if pr.get('id') == uid and pr.get(field) is not None:
             die, counter = pr[field], pr.get('counter') or 0

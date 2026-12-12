@@ -201,3 +201,8 @@ The lookahead still runs at the same transitions and its reading still counts in
 two-phase numbers and `value`), but a plan is admitted on the next enemy phase and the wear
 alone. Over 300 stored traces its readings of 0.05 or more summed to 345 deaths where 54 units
 died.
+
+**Amended 2026-12-11 (#764, ADR 0515, an experiment):** admission no longer reads the wear. It
+reads the next enemy phase alone, but for a unit a retry remembers losing, read over the next
+phase and the lookahead's second (ADR 0514). The wear ranks admitted plans after the fog, and
+over the cap only after the next phase's own numbers (`first_*`).

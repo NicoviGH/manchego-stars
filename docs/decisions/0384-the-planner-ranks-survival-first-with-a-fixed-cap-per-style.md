@@ -298,3 +298,8 @@ CPU is still reported beside it.
 
 **Amended 2026-11-24 (Nicolas, #766, ADR 0470):** admission reads each protected unit's death
 chance on the next enemy phase and the wear (ADR 0421), never the lookahead's second phase.
+
+**Amended 2026-12-11 (#764, ADR 0515, an experiment):** admission no longer reads the wear. It
+reads the next enemy phase alone, but for a unit a retry remembers losing, read over the next
+phase and the lookahead's second (ADR 0514). The wear ranks admitted plans after the fog, and
+over the cap only after the next phase's own numbers (`first_*`).
