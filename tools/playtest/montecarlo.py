@@ -35,7 +35,7 @@ HARDER, EASIER or INCONCLUSIVE. `pilot` plays one chapter cell on the 50 pilot s
 reports the discordance a cell would face; `cell` then plays the confirmatory seeds.
 
     python3 tools/playtest/montecarlo.py starts --game ours|vanilla [--count 10] [--jobs 8]
-    python3 tools/playtest/montecarlo.py resume --game vanilla --tag <tag> \
+    python3 tools/playtest/montecarlo.py resume --game vanilla [--tag <tag>] \
         [--campaigns cs-s4001,...] [--chapter <i>] [--last <i>] [--attempts <n>] [--jobs 8]
     python3 tools/playtest/montecarlo.py pilot --chapter 3 [--starts 10]
     python3 tools/playtest/montecarlo.py cell \
@@ -378,8 +378,8 @@ def launch(task, tag, log_path):
     if task.get('mode'):
         env['PT_DIFFICULTY'] = task['mode']
     env['PT_INSTRUMENT'] = task_instrument(task)
-    if 'bot_commit' not in task:   # the code this game starts on (#764)
-        task['bot_commit'] = bot_commit()
+    for key, val in bot_stamp(task).items():   # the code this game starts on (#764)
+        task.setdefault(key, val)
     if task.get('diag'):   # a diagnostic replay (`replay`): harness.lua prints DIAG lines only
         env['PT_DIAG'] = json.dumps(task['diag'])
     if task.get('pinned'):   # a snapshot's check (`suite`): one PINNED line, nothing played
@@ -437,7 +437,7 @@ def records_of(task, text, where, log_path):
     end is a `crashed` record in run.sh's words (#665). Each attempt's prep (a chapter line's
     `prep`: what the convoy gave and took and the shop bought) goes on that attempt's BOTRUN
     record as `supply`, `buys` and `shop`. Every record names the bot commit that played it
-    (`bot_commit`, #764). A worker that left neither says why it has none, from its log."""
+    (`bot_commit`) and its version (`bot_version`), both from bot_stamp (#764). A worker that left neither says why it has none, from its log."""
     recs = parse_lines(text, BOTRUN)
     lines = parse_lines(text, CAMPAIGN)
     chapters = [c for c in lines if c.get('chapter') is not None]
@@ -491,10 +491,10 @@ def records_of(task, text, where, log_path):
         recs.append(end)
     attempt = (camp or {}).get('attempt')
     bot = any(is_bot(r) for r in recs)
-    commit = task.get('bot_commit') or bot_commit()
+    stamp = bot_stamp(task)
     for r in recs:
         r['run_dir'] = where
-        r['bot_commit'] = commit
+        r.update(stamp)
         if r.get('outcome') in NO_RESULT:
             r['log'], r['log_tail'] = log_path, log_tail(log_path)
         # the campaign crashed (load, arrive, save, cap) before its bot reported: the
@@ -504,7 +504,7 @@ def records_of(task, text, where, log_path):
     if recs:
         return recs
     return [{'outcome': 'crashed', 'attempt': attempt, 'seed': task.get('seed'), 'run_dir': where,
-             'bot_commit': commit, 'campaign': (camp or {}).get('id'), 'log': log_path,
+             'campaign': (camp or {}).get('id'), 'log': log_path, **stamp,
              'log_tail': log_tail(log_path),
              'env_status': unread(),
              'why': 'the worker left no BOTRUN or CAMPAIGN record%s'
@@ -589,7 +589,7 @@ class Pool:
                 recs = records_of(task, text, where, log_path)
                 skirmishes = parse_lines(text, SKIRMISH)
                 for k in skirmishes:
-                    k['bot_commit'] = task.get('bot_commit') or bot_commit()
+                    k.update(bot_stamp(task))
                     k.update(task.get('stamp') or {})
                     append_record(os.path.join(os.path.dirname(out) or '.', SKIRMISH_RUNS), k)
             wall = time.monotonic() - began
@@ -1081,34 +1081,108 @@ def bot_commit(root=HERE, repo=REPO):
     own (matrix.driver_source + harness.lua), not a second list. Read when a task launches
     (launch), as PT_INSTRUMENT is, so a tree edited mid-sweep labels each game by the code
     it started on. 'unknown' when git cannot say. An older record has no field."""
-    import matrix
-    if os.path.dirname(HERE) not in sys.path:
-        sys.path.insert(0, os.path.dirname(HERE))
-    import build_tree   # its _git strips the GIT_* a hook or a parent git sets (ADR: gotchas)
-    names = sorted(matrix.driver_source(root)) + ['harness.lua']
-    names = [n for n in names if os.path.exists(os.path.join(root, n))]
+    names = bot_paths(root)
     if not names:   # `--` with no path would ask about the whole repo
         return 'unknown'
     try:
-        out = build_tree._git(repo, 'rev-parse', 'HEAD', capture=True)[:12]
-        # edited since HEAD (staged or not), then new and not yet committed; both name each
-        # file from `root`, as bot_hash does (diff's --relative; ls-files does so already)
-        changed = (build_tree._git(root, 'diff', '--name-only', '--relative', 'HEAD', '--', *names,
-                                   capture=True)
-                   + '\n' + build_tree._git(root, 'ls-files', '--others', '--exclude-standard',
-                                             '--', *names, capture=True))
+        out = _git(repo, 'rev-parse', 'HEAD', capture=True)[:12]
+        dirty = bot_dirty(root, names)
     except (OSError, subprocess.CalledProcessError):
         return 'unknown'
-    dirty = sorted(set(l for l in changed.split() if l))
     return out + ('+dirty:' + ','.join(dirty) if dirty else '')
 
 
+def _git(*args, **kw):
+    if os.path.dirname(HERE) not in sys.path:
+        sys.path.insert(0, os.path.dirname(HERE))
+    import build_tree   # its _git strips the GIT_* a hook or a parent git sets (ADR: gotchas)
+    return build_tree._git(*args, **kw)
+
+
+def bot_paths(root=HERE):
+    """The files that are the bot, by name from `root`: bot_hash's own set (matrix.driver_source
+    + harness.lua) that exist. The one list bot_commit and bot_version both ask git about."""
+    import matrix
+    names = sorted(matrix.driver_source(root)) + ['harness.lua']
+    return [n for n in names if os.path.exists(os.path.join(root, n))]
+
+
+def bot_dirty(root, names):
+    """The bot files that differ from HEAD: edited (staged or not), then new and not yet
+    committed; both name each file from `root`, as bot_hash does (diff's --relative; ls-files
+    does so already). May raise what git raises."""
+    changed = (_git(root, 'diff', '--name-only', '--relative', 'HEAD', '--', *names, capture=True)
+               + '\n' + _git(root, 'ls-files', '--others', '--exclude-standard', '--', *names,
+                              capture=True))
+    return sorted(set(l for l in changed.split() if l))
+
+
+MAIN_REF = 'origin/main'
+
+
+def bot_version(root=HERE, repo=REPO, ref=MAIN_REF):
+    """The bot's version, a number a person can read in place of a hash (a record's
+    `bot_version`, #764): `v<n>`, n the count of first-parent commits on `ref` (origin/main), up
+    to the bot's commit, that changed a bot file (bot_paths). Each merged bot change is one
+    more, so v330 is newer than v329 and two runs of one version ran one bot. A commit not on
+    `ref` is its merge-base's version plus `+branch` (SemVer build suffix: it is a branch's
+    code, no number of main's); bot files that differ from HEAD add `+edits` (`+branch.edits`
+    on both). The number counts what the local `ref` holds and nothing is fetched (a launch
+    needs no network): offline or stale, a commit the ref does not hold yet reads as
+    `+branch` of an older version, never as a wrong plain number. 'unknown' (and a line on
+    stderr) when git cannot say: no `ref`, no repo, no bot file; a caller that needs a number
+    refuses on it."""
+    names = bot_paths(root)
+    if not names:
+        return 'unknown'
+    try:
+        head = _git(repo, 'rev-parse', 'HEAD', capture=True)
+        base = _git(repo, 'merge-base', head, ref, capture=True)
+        count = _git(root, 'rev-list', '--first-parent', '--count', base, '--', *names,
+                     capture=True)
+        edited = bool(bot_dirty(root, names))
+    except (OSError, subprocess.CalledProcessError):
+        print('bot_version: git cannot place HEAD against %s (git fetch origin?); '
+              'the version is unknown' % ref, file=sys.stderr)
+        return 'unknown'
+    return 'v%s%s%s' % (count, '' if base == head else '+branch',
+                        ('.edits' if base != head else '+edits') if edited else '')
+
+
+def version_tag(version):
+    """A bot version as a campaign id's prefix: `+` is not path-safe, so `v330+branch.edits`
+    reads `v330be`, `v330+branch` `v330b`, `v330+edits` `v330e`; a plain `v330` stays."""
+    return (version.replace('+branch.edits', 'be').replace('+branch', 'b')
+            .replace('+edits', 'e'))
+
+
+def bot_stamp(task=None):
+    """The two fields every record carries for the code that played it: `bot_commit` (the sha,
+    for git) and `bot_version` (the number, for people), each the task's own when launch
+    stamped it, else the checkout's now. The one place that writes them."""
+    task = task or {}
+    return {key: task.get(key) or read() for key, read in (
+        ('bot_commit', bot_commit), ('bot_version', bot_version))}
+
+
+def default_tag(store, names, version):
+    """The id prefix `resume` uses without --tag: the version's tag (version_tag), and
+    `<tag>.2`, `.3`... when a game of that version already carried one of `names` on from this
+    store, so a second run of one version never overwrites or refuses."""
+    base, n = version_tag(version), 1
+    while any(os.path.exists(os.path.join(store, 'states', '%s-%s' % (
+            base if n == 1 else '%s.%d' % (base, n), name))) for name in names):
+        n += 1
+    return base if n == 1 else '%s.%d' % (base, n)
+
+
 def end_line(rec):
-    """resume's line for one campaign's end: its outcome and the bot commit that played it
-    (`unrecorded` for a record from before #764)."""
+    """resume's line for one campaign's end: its outcome and the bot that played it, its
+    version and commit (`unrecorded` for a record from before #764)."""
     return '%s (from %s): %s%s (%s) [bot %s]' % (
         rec.get('campaign'), rec.get('resumed_from'), 'scout lap ' if rec.get('scout') else '',
-        rec.get('outcome'), rec.get('why'), rec.get('bot_commit') or 'unrecorded')
+        rec.get('outcome'), rec.get('why'),
+        ' '.join(filter(None, [rec.get('bot_version'), rec.get('bot_commit')])) or 'unrecorded')
 
 
 def cell_stamp(env, mode, bot):
@@ -3295,6 +3369,13 @@ def resume_main(args, pool=None):
     store, vanilla = simdirs[args.game], args.game == 'vanilla'
     pins = {c['campaign']: c for c in cell_pins(store)}
     names = args.campaigns.split(',') if args.campaigns else sorted(pins)
+    if not args.tag:   # the bot's version names the run (#764); a number git cannot give is no tag
+        version = bot_version()
+        if version == 'unknown':
+            print('refused: no --tag, and the bot version is unknown (git fetch origin, or pass '
+                  '--tag)')
+            return 1
+        args.tag = default_tag(store, names, version)
     from matrix import ManifestError
     try:
         tasks = resume_tasks(store, envs()[args.game], names, pins, args.tag, args.chapter,
@@ -4374,8 +4455,11 @@ def main(argv=None):
     ru = sub.add_parser('resume', help='carry campaigns on from a chapter start they saved, '
                         'each under a new id (ADR 0399)')
     ru.add_argument('--game', required=True, choices=('ours', 'vanilla'))
-    ru.add_argument('--tag', required=True,
-                    help='the new ids\' prefix: <tag>-<campaign> (its states are copied there)')
+    ru.add_argument('--tag',
+                    help='the new ids\' prefix: <tag>-<campaign> (its states are copied there). '
+                    'Default: the bot version, v<n> (n counts the origin/main commits that '
+                    'changed a bot file; a branch adds b, edited bot files e: v330, v330b, '
+                    'v330e, v330be), with .2, .3 when that version already ran from this store')
     ru.add_argument('--campaigns', help='comma-separated campaign ids (default: every pinned one)')
     ru.add_argument('--chapter', type=int,
                     help="the chapter index to resume at (default: each campaign's latest start)")

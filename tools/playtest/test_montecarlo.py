@@ -466,6 +466,85 @@ class Workers(unittest.TestCase):
         self.assertTrue(mc.end_line(dict(rec, bot_commit='abc123def456')).endswith('[bot abc123def456]'))
         self.assertTrue(mc.end_line(rec).endswith('[bot unrecorded]'))
 
+    def _version_repo(self, root):
+        """A repo whose main has three bot commits and one test-only commit between them, and
+        a git(*args) helper; origin/main is set by hand (no remote)."""
+        def git(*a):
+            return subprocess.run(['git', '-C', root, '-c', 'user.name=t', '-c', 'user.email=t@t']
+                                  + list(a), check=True, capture_output=True, text=True
+                                  ).stdout.strip()
+        def commit(name, text):
+            with open(os.path.join(root, name), 'w') as fh:
+                fh.write(text)
+            git('add', '.')
+            git('commit', '-qm', name + text)
+        git('init', '-q', '-b', 'main')
+        commit('bot.lua', '1')
+        commit('harness.lua', '2')
+        commit('test_bot.lua', 'a test is no bot change')
+        commit('bot.lua', '3')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        return git, commit
+
+    def test_bot_version_counts_first_parent_bot_commits_on_main(self):
+        # #764: a person reads v3, not a sha; a test-only commit is no new bot
+        with tempfile.TemporaryDirectory() as root:
+            self.assertEqual(mc.bot_version(root, root), 'unknown')   # not a repo yet
+            git, _commit = self._version_repo(root)
+            self.assertEqual(mc.bot_version(root, root), 'v3')
+            git('checkout', '-q', 'HEAD~1')   # the test commit: the bot it holds is v2
+            self.assertEqual(mc.bot_version(root, root), 'v2')
+
+    def test_bot_version_of_a_branch_is_its_merge_base_plus_branch(self):
+        with tempfile.TemporaryDirectory() as root:
+            git, commit = self._version_repo(root)
+            git('checkout', '-q', '-b', 'feat')
+            commit('bot.lua', '4')
+            commit('jobs.lua', '5')
+            self.assertEqual(mc.bot_version(root, root), 'v3+branch')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')   # merged: a number of main's
+            self.assertEqual(mc.bot_version(root, root), 'v5')
+
+    def test_bot_version_marks_edited_bot_files_and_never_guesses_without_a_main(self):
+        with tempfile.TemporaryDirectory() as root:
+            git, commit = self._version_repo(root)
+            with open(os.path.join(root, 'test_bot.lua'), 'w') as fh:
+                fh.write('a test is no bot file\n')
+            self.assertEqual(mc.bot_version(root, root), 'v3')
+            with open(os.path.join(root, 'bot.lua'), 'w') as fh:
+                fh.write('changed\n')
+            self.assertEqual(mc.bot_version(root, root), 'v3+edits')
+            git('checkout', '-q', '-b', 'feat')
+            self.assertEqual(mc.bot_version(root, root), 'v3+edits')   # HEAD is main's still
+            git('commit', '-qam', 'x')
+            with open(os.path.join(root, 'bot.lua'), 'w') as fh:
+                fh.write('again\n')
+            self.assertEqual(mc.bot_version(root, root), 'v3+branch.edits')
+            git('update-ref', '-d', 'refs/remotes/origin/main')
+            with mock.patch('sys.stderr', new_callable=io.StringIO) as err:
+                self.assertEqual(mc.bot_version(root, root), 'unknown')
+            self.assertIn('git fetch origin', err.getvalue())
+
+    def test_version_tags_are_path_safe_and_stamped_on_records(self):
+        self.assertEqual([mc.version_tag(v) for v in (
+            'v330', 'v330+branch', 'v330+edits', 'v330+branch.edits')],
+            ['v330', 'v330b', 'v330e', 'v330be'])
+        with mock.patch.object(mc, 'bot_version', return_value='v9'), \
+                mock.patch.object(mc, 'bot_commit', return_value='abc'):
+            recs = mc.records_of({}, 'BOTRUN {"outcome": "won"}', '/tmp/w', '/nonexistent.log')
+            none = mc.records_of({'bot_version': 'v7'}, '', '/tmp/w', '/nonexistent.log')
+        self.assertEqual([r['bot_version'] for r in recs + none], ['v9', 'v7'])
+
+    def test_default_tag_is_the_version_and_counts_up_when_taken(self):
+        with tempfile.TemporaryDirectory() as store:
+            names = ['cs-s4001', 'cs-s4002']
+            self.assertEqual(mc.default_tag(store, names, 'v330+branch'), 'v330b')
+            os.makedirs(os.path.join(store, 'states', 'v330b-cs-s4002'))
+            self.assertEqual(mc.default_tag(store, names, 'v330+branch'), 'v330b.2')
+            os.makedirs(os.path.join(store, 'states', 'v330b.2-cs-s4001'))
+            self.assertEqual(mc.default_tag(store, names, 'v330+branch'), 'v330b.3')
+            self.assertEqual(mc.default_tag(store, names, 'v330'), 'v330')
+
     def test_the_shops_record_reaches_the_attempts_botrun_record(self):
         # the chapter line's prep[].shop (gold before/after, reserve, each purchase with its
         # price and why) goes on that attempt's BOTRUN record, so a lap reads the shopping
@@ -1819,6 +1898,33 @@ class Suite(unittest.TestCase):
                 mock.patch.object(mc, 'Pool', Pool), contextlib.redirect_stdout(out):
             self.assertEqual(mc.main(['resume', '--game', 'vanilla', '--tag', 'm3']), 1)
         self.assertIn('0 crashed, 1 timed out', out.getvalue())
+
+    def test_resume_without_a_tag_is_named_by_the_bot_version(self):
+        store, _pins = self.resume_store()
+        seen = []
+
+        class Pool:
+            def __init__(self, *a, **k):
+                pass
+
+            def run(self, tasks):
+                seen.extend(tasks)
+                return iter(())
+        setup = ({}, {'ours': store, 'vanilla': store},
+                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+        argv = ['resume', '--game', 'vanilla', '--campaigns', 'cs-s4001']
+        out = io.StringIO()
+        with mock.patch.object(mc, 'suite_setup', return_value=setup), \
+                mock.patch.object(mc, 'Pool', Pool), \
+                mock.patch.object(mc, 'bot_version', return_value='v330+branch'), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(mc.main(argv), 0)
+            self.assertEqual(mc.main(argv), 0)   # the same version again: a counter, no refusal
+            with mock.patch.object(mc, 'bot_version', return_value='unknown'):
+                self.assertEqual(mc.main(argv), 1)
+        self.assertEqual([t['campaign']['id'] for t in seen],
+                         ['v330b-cs-s4001', 'v330b.2-cs-s4001'])
+        self.assertIn('no --tag, and the bot version is unknown', out.getvalue())
 
     def test_resume_main_takes_attempts_from_the_command_line_to_the_task(self):
         store, _pins = self.resume_store()
@@ -3294,12 +3400,14 @@ class Replay(unittest.TestCase):
         d = tempfile.mkdtemp()
         self.addCleanup(shutil.rmtree, d)
         with mock.patch.object(mc.subprocess, 'run', run):
-            mc.launch({'seed': 1, 'instrument': 'i', 'bot_commit': 'b', 'diag': {'ref': 3}}, 'tag',
+            mc.launch({'seed': 1, 'instrument': 'i', 'bot_commit': 'b', 'bot_version': 'v1',
+                       'diag': {'ref': 3}}, 'tag',
                       os.path.join(d, 'log'))
         self.assertEqual(json.loads(seen['PT_DIAG']), {'ref': 3})
         seen.clear()
         with mock.patch.object(mc.subprocess, 'run', run):
-            mc.launch({'seed': 1, 'instrument': 'i', 'bot_commit': 'b', 'bench': [2]}, 'tag',
+            mc.launch({'seed': 1, 'instrument': 'i', 'bot_commit': 'b', 'bot_version': 'v1',
+                       'bench': [2]}, 'tag',
                       os.path.join(d, 'log'))
         self.assertEqual(json.loads(seen['PT_BENCH']), [2])
 
