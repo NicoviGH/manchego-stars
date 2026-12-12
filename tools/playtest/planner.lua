@@ -2668,8 +2668,24 @@ function M.plan(Bot, board, sight, style, opts)
             rank.sum_exceed = rank.sum_exceed + over
             rank.max_die = math.max(rank.max_die, pr.die)
             rank.sum_die = rank.sum_die + pr.die
+            if firstCall then pr.firstOver = over end
         end
         if firstCall then rank.first_max_exceed, rank.first_sum_exceed = rank.max_exceed, rank.sum_exceed end
+        -- a unit the retry remembers losing (pr.remembered, set where the lookahead's second
+        -- phase reaches its cap) has its first excess, the one that orders plans over the cap
+        -- (M.outranks), read as its cap reads it: both phases. Else a plan that keeps it safe
+        -- one phase and dead the next leads every plan over the cap that moves it (run tr764o:
+        -- band 6's retry, turn 2, Amelia's 1.0 plans led the 0.25 ones on a first excess of 0)
+        for _, pr in ipairs(st.protected) do
+            if pr.remembered and not pr.firstBoth then
+                pr.firstBoth = true
+                local pcap = capOf(pr.charId)
+                local capDie = capDieOf(pr)
+                local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
+                rank.first_max_exceed = math.max(rank.first_max_exceed, capOver)
+                rank.first_sum_exceed = rank.first_sum_exceed + capOver - (pr.firstOver or 0)
+            end
+        end
         st.capExceed = capExceed
         -- a plan that does not advance is no plan once the stall reading fired (ADR 0439); one
         -- under the cap that brings a goal nearer than the army has ever had it is not idle

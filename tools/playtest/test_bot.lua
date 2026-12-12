@@ -13147,7 +13147,7 @@ end
 -- one after it kills a unit there for sure (o.nextPhase). `boss`: a boss stands at (2,0), so
 -- (1,0) is a first step into its reach -- the lookahead's trigger. `replyPhase`: the second
 -- phase with the army's reply played between (sightOf's), the hold's when nil.
-local function looksAhead(boss, replyPhase)
+local function looksAhead(boss, replyPhase, holdHit)
     local A = blue(0x01, 0, 0, 0, { minRange = false })
     local X = red(0x81, 0, 9, { minRange = false })
     local K = boss and red(0x82, 2, 9, { isBoss = true, minRange = 1, maxRange = 1 })
@@ -13158,7 +13158,16 @@ local function looksAhead(boss, replyPhase)
         end,
         explorable = { { x = 9, y = 0, kind = "visit" } },
         canExplore = { [0x01] = { ["9,0"] = "visit" } },
-        enemyPhase = function() return {} end,
+        -- holdHit: the next phase strikes A where it holds, at that chance to kill
+        enemyPhase = function(plan)
+            for _, b in ipairs(holdHit and plan.blues or {}) do
+                if b.x == 0 then
+                    return { { target = b.unit.id, takenHit = holdHit, takenDmg = 99, takenHits = 1,
+                               takenCrit = 0 } }
+                end
+            end
+            return {}
+        end,
         nextPhase = function(plan)
             for _, b in ipairs(plan.blues) do
                 if b.x == 1 then
@@ -13213,6 +13222,14 @@ do
     Planner.FINAL = final
     check(held, "0,0", "lookahead best first: a plan the first phase put second is asked and played")
     check(heldPlan.lookahead.passed, nil, "lookahead best first: within the room")
+    -- every plan over the cap (the hold at a hit of 20 next phase, a death past the careful cap, the march at 0% then and dead
+    -- the phase after): the unit remembered lost is ordered by both phases, so the hold leads
+    -- (run tr764o: Amelia's 1.0 plans led the 0.25 ones on a first-phase excess of 0)
+    local board, sight, st = looksAhead(nil, nil, 20)
+    board.turn, st.memory = 3, memoryOf(0x01, 5)
+    local over, overPlan = Planner.plan(B, board, sight, st)
+    check(at(over), "0,0", "remembered loss over the cap: the least death over both phases leads")
+    check(overPlan.rank.admitted, false, "remembered loss over the cap: no plan admitted")
 end
 
 -- #712: the lookahead's first phase stages through the same waits, so what its Misc scripts left
