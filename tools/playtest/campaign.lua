@@ -513,6 +513,16 @@ function M.memoryOf(list)
     if #list == 0 then return nil end
     return { attempts = table.move(list, 1, #list, 1, {}) }
 end
+
+-- A failed attempt's timeline (botrun's rec.timeline) onto the retry's memory `list`. Every
+-- attempt botrun finished hands one back: one missing would shrink the retry's memory with
+-- nothing said, so it is refused. -> true, or false when the record has none. The one keeper:
+-- a chapter's attempt and a skirmish's try both take it
+function M.remember(list, rec)
+    if not rec.timeline then return false end
+    list[#list + 1] = rec.timeline
+    return true
+end
 M.SKIRMISH_PREFIX = "SKIRMISH "
 -- A stop plays skirmishes until its trainees reach the curve they were behind, at most
 -- SKIRMISHES_PER_STOP. The game shows at most three bands at once (WM_MONS_AMT; one a stop
@@ -784,12 +794,10 @@ function M.run(api)
                 stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true
             end
-            -- a try that lost a unit or did not win: the world map before the walk is loaded back.
-            -- Every try botrun finished hands its timeline back, as a chapter's attempt does: one
-            -- missing would shrink the retry's memory with nothing said
-            if rec.timeline then
-                cur.memory[#cur.memory + 1] = rec.timeline
-            elseif rec.outcome ~= "crashed" and rec.outcome ~= "timeout" then
+            -- a try that lost a unit or did not win: the world map before the walk is loaded back,
+            -- its timeline kept for the retry (M.remember; a crash or timeout ends the band below)
+            if not M.remember(cur.memory, rec) and rec.outcome ~= "crashed"
+                    and rec.outcome ~= "timeout" then
                 return nil, string.format("skirmish at node %d try %d: no timeline in its record",
                                           cur.node, n)
             end
@@ -1005,15 +1013,13 @@ function M.run(api)
                     return "timeout", string.format("chapter %d attempt %d: %s", ch,
                         entry.attempts, tostring(rec.why))
                 end
-                -- every attempt botrun finished hands its timeline back; one missing would
-                -- shrink the next retry's memory with nothing said
-                if not rec.timeline then
+                -- its timeline kept for the retry (M.remember)
+                if not M.remember(memory.attempts, rec) then
                     entry.outcome = "crashed"
                     line(entry)
                     return "crashed", string.format("chapter %d attempt %d: no timeline in its record",
                         ch, entry.attempts)
                 end
-                memory.attempts[#memory.attempts + 1] = rec.timeline
                 if entry.attempts >= attemptCap then
                     if not kept then return noClean(entry) end
                     -- a state that does not read back as kept is the harness failing (the
