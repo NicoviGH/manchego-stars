@@ -852,6 +852,21 @@ function Board.tileSet(list)
     return out
 end
 
+-- The keys of set `set` that `other` holds too, in `set` itself (a key set: { [k] = true }); a nil
+-- `set` (none narrowed yet) is a copy of `other`. botrun narrows the tiles never seen this
+-- attempt by each phase's unseen tiles (sight.unseenSet).
+function Board.intersect(set, other)
+    if not set then
+        local out = {}
+        for k in pairs(other) do out[k] = true end
+        return out
+    end
+    for k in pairs(set) do
+        if not other[k] then set[k] = nil end
+    end
+    return set
+end
+
 -- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
 -- is admitted by: the next phase's, kept as `capDie` once the lookahead adds a second (ADR
 -- 0470). The planner's admission and reseat and botrun's grading all read it here

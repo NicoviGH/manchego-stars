@@ -6133,20 +6133,27 @@ end
 
 -- test_a_fog_march_goes_to_ground_never_seen (#764, run tr764l): with no enemy in sight and none
 -- seen, the march heads for the nearest hidden tile the army has never seen this attempt
--- (opts.sawTiles), not a nearer one it saw before and left behind in the fog; with every hidden
+-- (opts.neverSeen), not a nearer one it saw before and left behind in the fog; with every hidden
 -- tile seen before, the nearest hidden one.
 do
-    local function march(saw)
+    local function march(never, walled)
         local A = blue(0x01, 0, 0, 0)
         local E = red(0x81, 5, 0, { fogged = true })
         local sight = sightOf({ objective = { kind = "rout" },
                                 reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
-                                unseen = { { x = 0, y = 3 }, { x = 6, y = 0 } } })
-        return at(B.decide(boardOf(A, E), sight, style("bold"), { sawTiles = saw }))
+                                unseen = { { x = 0, y = 3 }, { x = 6, y = 0 } },
+                                -- walled: (0,3) has no way to it, the rest Manhattan
+                                turnsTo = function(u, tile, from)
+                                    if walled and tile.x == 0 and tile.y == 3 then return nil end
+                                    from = from or u
+                                    return math.abs(tile.x - from.x) + math.abs(tile.y - from.y)
+                                end })
+        return at(B.decide(boardOf(A, E), sight, style("bold"), { neverSeen = never }))
     end
-    check(march(nil), "0,1", "fog march: no tile seen yet, the nearest hidden")
-    check(march({ ["0,3"] = true }), "1,0", "fog march: past a hidden tile seen before, to ground never seen")
-    check(march({ ["0,3"] = true, ["6,0"] = true }), "0,1", "fog march: every hidden tile seen before, the nearest")
+    check(march(nil), "0,1", "fog march: no record yet, the nearest hidden")
+    check(march({ ["6,0"] = true }), "1,0", "fog march: past a hidden tile seen before, to ground never seen")
+    check(march({}), "0,1", "fog march: every hidden tile seen before, the nearest")
+    check(march(nil, true), "1,0", "fog march: a never-seen tile with no way to it is no goal")
 end
 
 -- ── The planner ─────────────────────────────────────────────────────────────────────────
@@ -13209,17 +13216,21 @@ do
     local mem = { attempts = { { deaths = { { charId = 1, faction = "blue", turn = 2 },
                                             { charId = 0x81, faction = "red", turn = 9 } } },
                                { deaths = { { charId = 3, faction = "blue", turn = 7 } } } } }
-    local got = Planner.rememberedLosses(B.Timeline, mem, 4)
+    local got = B.Timeline.lossesFrom(mem, 4)
     check(got and got[3] and not got[1] and not got[0x81], true,
-          "remembered loss: blue deaths from this turn on, every attempt")
-    check(Planner.rememberedLosses(B.Timeline, nil, 4), nil, "remembered loss: no memory, none")
+          "remembered loss: our deaths from this turn on, every attempt")
+    check(B.Timeline.lossesFrom(nil, 4), nil, "remembered loss: no memory, none")
+    check((B.Timeline.lossesFrom({ attempts = { { deaths = { { charId = 0x40, faction = "green",
+                                                               turn = 6 } } } } }, 4) or {})[0x40],
+          true, "remembered loss: a green's death too")
     -- one finalist (Planner.FINAL = 1): the march, best on the first phase, dies in the second;
     -- the hold, outranking it once so read, is asked the second phase too and played (run
     -- tr764m: the plans that moved Amelia were never asked)
     local final = Planner.FINAL
     Planner.FINAL = 1
-    local held, heldPlan = play(memoryOf(0x01, 5), 3)
+    local okHeld, held, heldPlan = pcall(play, memoryOf(0x01, 5), 3)
     Planner.FINAL = final
+    assert(okHeld, held)
     check(held, "0,0", "lookahead best first: a plan the first phase put second is asked and played")
     check(heldPlan.lookahead.passed, nil, "lookahead best first: within the room")
     -- every plan over the cap (the hold at a hit of 20 next phase, a death past the careful cap, the march at 0% then and dead
@@ -13230,6 +13241,19 @@ do
     local over, overPlan = Planner.plan(B, board, sight, st)
     check(at(over), "0,0", "remembered loss over the cap: the least death over both phases leads")
     check(overPlan.rank.admitted, false, "remembered loss over the cap: no plan admitted")
+    -- one unit: its first excess counted once over both phases, not its first phase's on top
+    check(math.abs(overPlan.rank.first_sum_exceed - overPlan.rank.first_max_exceed) < 1e-9, true,
+          "remembered loss over the cap: its first excess replaced, not added")
+    -- no room left (a decision budget of one call): the plan that outranks the read one is
+    -- passed, and counted
+    local b2, s2, st2 = looksAhead(nil, nil, 20)
+    b2.turn, st2.memory = 3, memoryOf(0x01, 5)
+    local final2 = Planner.FINAL
+    Planner.FINAL = 1
+    local okP, _, passedPlan = pcall(Planner.plan, B, b2, s2, st2, { budget = { decision = 1 } })
+    Planner.FINAL = final2
+    assert(okP, passedPlan)
+    check(passedPlan.lookahead.passed, 1, "lookahead best first: no room, the next plan passed and counted")
 end
 
 -- #712: the lookahead's first phase stages through the same waits, so what its Misc scripts left

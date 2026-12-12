@@ -625,5 +625,16 @@ do
     check(how({}), "seen 9,9", "placeOf: in sight, its tile")
 end
 
+-- Board.intersect: the tiles never seen narrow by each phase's unseen ones (botrun's neverSeen)
+do
+    local first = { ["1,1"] = true, ["2,2"] = true }
+    local set = Board.intersect(nil, first)
+    first["9,9"] = true
+    check(set["1,1"] and set["2,2"] and not set["9,9"], true, "intersect: none yet, a copy of the first")
+    local same = Board.intersect(set, { ["2,2"] = true, ["3,3"] = true })
+    check(same == set and not set["1,1"] and set["2,2"] and not set["3,3"], true,
+          "intersect: narrowed in place, only the keys both hold")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

@@ -117,9 +117,9 @@
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
 -- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
--- the field), extended, skipped, passed (a plan that outranked the best one asked the second
--- phase and found no room left), calls, deep, wear (the wear's calls, ADR 0421), wear_skipped
--- (its plans past the budget) }, audit = the
+-- the field, Timeline.lossesFrom), extended, skipped, passed (a plan that outranked the best one
+-- asked the second phase and found no room left), calls, deep, wear (the wear's calls, ADR
+-- 0421), wear_skipped (its plans past the budget) }, audit = the
 -- failure audit's (FR-020): { offered_n = how many acts Bot.candidates offered, mend_rounds =
 -- { before, now } (whether a plan judged without the mend's later rounds was under the cap,
 -- and whether the played one is: #510 PR A), visibility =
@@ -128,7 +128,7 @@
 -- = the uncertain kills its judged phase played both ways, averaged = the ones past BRANCH left
 -- to the likeliest way, opts = { stalled = bool, idle (botrun's quiet reached M.GOAL_QUIET), lows
 -- (botrun's least turns read per goal id this attempt: the idle rule's march exemption, #698), sent,
--- tried, explored, sawTiles (all Bot.candidates'), quietGoals = the ledger ids
+-- tried, explored, neverSeen (all Bot.candidates'), quietGoals = the ledger ids
 -- no unit has neared for M.GOAL_QUIET readings (botrun's rule 1, ADR 0403) } | nil,
 -- explore = every Visit and Chest offered: { id, charId, x, y, kind, die (its standing chance
 -- to die), played, judgedDie (the judged phase's, when played) }, goals = the recruit, village
@@ -155,7 +155,8 @@
 -- and area_truncated (the CHAI_AT commands, #727, and the walks the budget cut short in the Misc
 -- scripts the plans' waits ran, which the judged phase did not play: M.areaWake), floored (the ways of the plan's
 -- uncertain kills left unsplit below that floor of the plan, ADR 0415), look = { decisions, triggered,
--- remembered (read for a unit the retry remembers losing, M.rememberedLosses), extended,
+-- remembered (read for a unit the retry remembers losing, Timeline.lossesFrom), remembered_calls
+-- (that read's calls, on their own attempt budget), extended,
 -- skipped_budget, calls, cpu_s, wear, wear_cpu_s, wear_skipped } (the lookahead's and the wear's;
 -- absent when no unit can act) }.
 -- opts.at = {} (optional; botrun's): written as the call goes, { stage ("propose", "search",
@@ -1263,23 +1264,6 @@ function M.triggers(fin, byId, enemies, sight)
     return #out > 0 and out or nil
 end
 
--- The units a retry remembers losing, up to the turn it lost them (#764): { [charId] = true }
--- for each blue unit an earlier attempt's timeline (style.memory; Timeline.threats, who killed
--- whom on which turn) saw die on `turn` or later, nil for none. A player who lost a unit to a
--- trap set a turn or two before reads that unit further ahead on the retry, until the turn it
--- died. `turn` nil (a board with no turn) reads every death as ahead. Pure.
-function M.rememberedLosses(Timeline, memory, turn)
-    if not (memory and Timeline) then return nil end
-    local out
-    for _, d in ipairs(Timeline.threats(memory)) do
-        if d.faction == "blue" and d.charId and (turn == nil or (d.turn or 0) >= turn) then
-            out = out or {}
-            out[d.charId] = true
-        end
-    end
-    return out
-end
-
 function M.plan(Bot, board, sight, style, opts)
     -- the greens whose death spoils the clear besides an escort and a recruit (botrun's read of
     -- the ending, #788): M.greenPaid's `gated`, one read for every place a green is charged
@@ -1290,10 +1274,12 @@ function M.plan(Bot, board, sight, style, opts)
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
     -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
     local function capOf(charId) return M.unitCap(style, cap, charId) end
-    -- the units this retry remembers losing on this turn or later (M.rememberedLosses): the
-    -- lookahead reads them on every decision until then, and their admission takes its second
-    -- phase (below), the one place the cap reads it (ADR 0470 stands for every other unit)
-    local remembered = M.rememberedLosses(Bot.Timeline, style.memory, board.turn)
+    -- the units this retry remembers losing on this turn or later (Timeline.lossesFrom): a
+    -- player who lost one to a trap set a turn or two before reads it further ahead on the
+    -- retry. The lookahead reads them on every decision until then, and their admission takes
+    -- its second phase (below), the one place the cap reads it (ADR 0514; ADR 0470 stands for
+    -- every other unit)
+    local remembered = style.memory and Bot.Timeline.lossesFrom(style.memory, board.turn)
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
     local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
@@ -2572,8 +2558,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
     local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
                    area_positional = 0, area_truncated = 0,
-                   look = { decisions = 1, triggered = 0, remembered = 0, extended = 0,
-                            skipped_budget = 0,
+                   look = { decisions = 1, triggered = 0, remembered = 0, remembered_calls = 0,
+                            extended = 0, skipped_budget = 0,
                             calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0, wear_skipped = 0 } }
     -- a green unit's death is paid at a player unit's price (ADR 0381: vanilla Ch2's Ross, a
     -- Talk recruit, killed on turn 2 in every style while only blue deaths were paid), though
@@ -4319,22 +4305,29 @@ function M.plan(Bot, board, sight, style, opts)
         -- the board and the budget, so a replay can ask whether one more cycle saw the death
         local deep = opts and opts.diag == "deep"
         look.deep = deep or nil
-        -- a unit the retry remembers losing is on the field (M.rememberedLosses): the second
+        -- a unit the retry remembers losing is on the field (Timeline.lossesFrom): the second
         -- phase is read on every decision until the turn it died, as a player who lost it to a
         -- trap set a turn before looks further ahead for it (run tr764k: band 6's retry marched
         -- Amelia at 0% death on turn 2, every plan was over the cap on turn 3 at full HP, and she
         -- died as in the try before)
         if remembered and not look.trigger then
-            for _, u in ipairs(ctx.blues) do
-                if remembered[u.charId] then look.remembered = true end
+            for _, u in ipairs(board.units) do
+                if u.onField and not u.dead and remembered[u.charId] then look.remembered = true end
             end
         end
         if look.trigger or deep or look.remembered then
             if look.trigger then cost.look.triggered = 1 end
             if look.remembered then cost.look.remembered = 1 end
             local budget = opts and opts.budget or {}
+            -- a read for a remembered loss alone spends its own attempt budget
+            -- (opts.budget.remembered), so a retry that reads one on every turn up to its death
+            -- leaves the triggers theirs (a boss fight after it is still read)
+            local attemptLeft = budget.attempt or M.LOOK_ATTEMPT
+            if look.remembered and not look.trigger then
+                attemptLeft = budget.remembered or M.LOOK_ATTEMPT
+            end
             local room = deep and math.huge or math.min(budget.decision or M.LOOK_DECISION,
-                                                        budget.attempt or M.LOOK_ATTEMPT)
+                                                        attemptLeft)
             -- a finalist that takes the Seize meets no second phase, as it met no first: the
             -- chapter is over (ADR 0405). It costs no call and stays a finalist, ranked again
             -- beside the others
@@ -4429,7 +4422,9 @@ function M.plan(Bot, board, sight, style, opts)
                 -- the one best progress (pick()'s `behind`) over every judged plan's rank
                 local ranks = {}
                 for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
-                local function rebase() M.rebase(ranks, function(k) return judgedPlans[k].ok end) end
+                local function rebase()
+                    M.rebase(ranks, function(k) return judgedPlans[k].ok end)
+                end
                 local function bestOf()
                     rebase()
                     local b = fin[1]
@@ -4438,12 +4433,16 @@ function M.plan(Bot, board, sight, style, opts)
                     end
                     return b
                 end
-                -- a second phase only adds to a death, a game over and the HP lost, so a plan's
-                -- first-phase rank is the best its second can leave it (a win the second phase
-                -- reads adds value, last in the rank). While a plan never asked the second
-                -- outranks the best finalist so read, it is asked too, best first, within the
-                -- same room: a finalist the second phase drops is no reason to play it over a
-                -- plan the first phase put just behind it (run tr764m: band 6's retry, turn 2,
+                -- a second phase only adds to a death, a game over, a green's death and the HP
+                -- lost, so a plan's first-phase rank bounds its second on every rank key but
+                -- `value`, which a win the second phase reads (lookWin) can raise. While a plan
+                -- never asked the second outranks the best one so read, it is asked too, best
+                -- first, within the same room. A plan behind only on `value` is not asked: its
+                -- win would lift it past the best only where the second phase ends the chapter,
+                -- and asking every plan tied ahead of `value` would spend the room on most
+                -- decisions (it was never asked before this read either). A finalist the second
+                -- phase drops is no reason to play it over a plan the first phase put just
+                -- behind it (run tr764m: band 6's retry, turn 2,
                 -- read Amelia's four finalists at 1.0 death in the second phase and played one,
                 -- while two plans that moved her, at 0.25, were never asked)
                 best = bestOf()
@@ -4476,6 +4475,9 @@ function M.plan(Bot, board, sight, style, opts)
                 end
             end
             cost.look.calls = look.calls
+            if look.remembered and not look.trigger and not deep then
+                cost.look.remembered_calls = look.calls
+            end
         end
     end
     -- the wear's calls, time and plans past its budget, beside the lookahead's and outside its

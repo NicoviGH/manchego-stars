@@ -8,7 +8,7 @@ issues: [764, 510]
 
 # A skirmish charges a strong unit's kill the experience the trainees forgo, trains two behind a strong wall, and the Tower of Valni follows the bands
 
-**Decided (2026-12-11, #764).** Four rules for the bot's skirmishes (the world-map battles it
+**Decided (2026-12-11, #764).** Nine rules for the bot's skirmishes and its retries (the world-map battles it
 fights between chapters to train units that fell behind).
 
 1. **The charge is what the trainees lose** (`planner.lua` `M.traineeCredit`, `st.forgoneOf`;
@@ -34,6 +34,29 @@ fights between chapters to train units that fell behind).
    `SKIRMISHES_PER_STOP` (6, was 3) skirmishes.
 4. **A skirmish's prep buys the essentials alone** (`campaign.lua` `between`): no upgrade. The
    money is the next chapter's.
+5. **A skirmish's retry remembers, as a chapter's does** (`campaign.lua` `M.memoryOf`,
+   `M.remember`: one builder and one keeper for both). Its second try had no memory of the
+   first before.
+6. **A retry reads a unit it lost further ahead** (`timeline.lua` `M.lossesFrom`, `planner.lua`).
+   A unit (ours or a green) an earlier attempt lost, on the turn it died or before: the
+   lookahead's second phase is read on every decision while it is on the field, and its
+   admission (`pr.capDie`) and its share of the excess that orders plans over the cap
+   (`first_max_exceed`, `first_sum_exceed`) read both phases. This is ADR 0470's one exception:
+   every other unit's cap reads the next phase. These reads spend their own attempt budget
+   (`opts.budget.remembered`, `M.LOOK_ATTEMPT`), so the triggers keep theirs.
+7. **The lookahead reads past its finalists** (`planner.lua`). A second phase only adds to a
+   death, a game over, a green's death and the HP lost, so a plan's first-phase rank bounds its
+   second on every key but `value` (a win read there raises it). After the `M.FINAL` finalists,
+   while a plan never read outranks the best one read, it is read too, best first, within the
+   same room (`look.passed` counts one that found none). Every lookahead decision.
+8. **A fog march goes to ground never seen** (`botrun.lua` `neverSeen`, `Board.intersect`;
+   `bot.lua` `objectiveTile`). With no enemy in sight, a Rout map's march goes to the nearest
+   enemy seen this attempt or remembered whose tile the fog still hides. Failing that, it goes
+   to the nearest hidden tile never seen this attempt that the unit has a way to (`turnsFor`).
+   With none such, the nearest hidden tile.
+9. **A healer trainee's march is no progress** (`planner.lua` `noProgress`). In a skirmish, a
+   trainee with no weapon (`sight.weapons` empty) has no march share in progress, so its heal
+   wins on the score.
 
 **The team pick is not changed.** A story chapter fields by the map's demands and strength, as
 the last army-growth run did; that is how it cleared what it cleared (Nicolas, 2026-12-11). Two
@@ -82,3 +105,22 @@ reach, not the credit. In `tr764g` 7 of 9 trainee deaths in the bands followed a
 admitted that left a trainee one hit from death (a march beside an archer); every later plan
 was over the cap. How much a trainee's experience is worth against a turn of progress
 (`SKIRMISH_TRAINEE_TURNS`) is a weight and unchanged.
+
+**Why rules 5 to 9.** Replays `tr764i` to `tr764p`, one start (`tr764h-g764-cs-s4005/10`), and
+Sonnet diagnoses of their traces.
+- Rule 9: in `tr764i` Natasha (`CHARACTER_NATASHA`, a Cleric) was offered a heal on 3 to 5 turns
+  a skirmish and lost it every time on progress. In `tr764l` she gained 145 experience over the
+  stop's skirmishes, against 118 in `tr764k`.
+- Rule 8: in `tr764l` band 6's first try ended stuck on turn 40. Four units paced on the map's
+  north edge, each to the nearest tile the fog hid then. The last enemy stood to the south,
+  never seen. In `tr764n` the same try won on turn 26.
+- Rules 5 to 7: in `tr764k` band 6's retry lost Amelia (`CHARACTER_AMELIA`) as its first try had.
+  The memory recorded her death and nothing read it. With rule 6 alone (`tr764m`), the lookahead
+  read her two phases ahead. On turn 2 its four finalists all kept her in place, at 1.0 death,
+  while two plans that moved her, at 0.25, were never read; over the cap they also ranked behind
+  on the next phase's excess alone. With rules 6 and 7 and the excess read over both phases
+  (`tr764p`), turn 2 read seven plans, and in every one she died within two phases. The retry
+  won in 20 turns with Natasha alive. Amelia died on turn 3, worn down by a 27-enemy band from
+  turn 2. Band 6 is skipped. The Tower then trained her from level 1 to level 6 in four trips,
+  each won with no losses. Ch10 and Ch11 stayed clean in every replay.
+
