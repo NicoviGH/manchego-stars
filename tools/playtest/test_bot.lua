@@ -6433,6 +6433,31 @@ do
           "trainee heal: the trainee healer heals")
 end
 
+-- test_a_skirmish_healer_trainee_heals_off_its_way (#764): K, a trainee with a staff and no
+-- weapon, can heal A at (0,1) or march to (3,0) toward the enemy at (9,0). In a skirmish its
+-- march is no progress (it brings the rout no nearer), so the heal is played; in a chapter the
+-- march's progress, ranked before the score, still wins.
+do
+    local function plan(skirmish)
+        local A = blue(0x01, 0, 0, 0, { hp = 10, maxhp = 20, minRange = false, acted = true })
+        local K = blue(0x03, 2, 0, 1, { minRange = false })
+        local E = red(0x81, 9, 0, { minRange = false })
+        local sight = sightOf {
+            reach = { [0x03] = tiles({ 0, 1 }, { 3, 0 }) },
+            staves = { [0x03] = { { slot = 0, amount = 10, exp = 13 } } },
+            heals = { [0x03] = { ["0,1"] = { { slot = 0, amount = 10, targets = { 0x01 }, exp = 13 } } } },
+        }
+        local st = style("careful")
+        st.trainees, st.skirmish = { ids = { 0x03 }, target = 9 }, skirmish or nil
+        local _, rec = Planner.plan(B, boardOf(A, K, E), sight, st)
+        return rec and rec.rank.key or ""
+    end
+    check(plan(true):find("3>staff@0,1>1", 1, true) ~= nil, true,
+          "skirmish healer: the trainee healer heals off its way: " .. plan(true))
+    check(plan(false):find("3>wait@3,0", 1, true) ~= nil, true,
+          "skirmish healer: in a chapter its march still wins: " .. plan(false))
+end
+
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
 -- (staffHeal) and the one for an ally the plan's blows may wound (the full-HP proposal) each
 -- carry the staff's count, through healWith.

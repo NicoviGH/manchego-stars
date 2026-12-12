@@ -1553,8 +1553,15 @@ function M.plan(Bot, board, sight, style, opts)
         local beside = tile and ctx.beside and ctx.beside(tile) or false
         local t = tile and turnsTo(u, tile, nil, beside)
         if t then
+            -- in a skirmish a trainee with no weapon (a healer: its experience is the staff's)
+            -- brings the rout no nearer by marching, so its march is no progress: ranked before
+            -- the score, the march outranked every heal it could make off its way (run tr764i:
+            -- Natasha's heal plans lost on progress 3 to 5 turns a skirmish, a level in five)
+            local unarmed = trainingSet and trainingSet[u.charId] and sight.weapons
+                and #sight.weapons(u) == 0
             assigned[#assigned + 1] = { u = u, tile = tile, turns = t, beside = beside,
-                                        chest = chestAt[tile.x .. "," .. tile.y] }
+                                        chest = chestAt[tile.x .. "," .. tile.y],
+                                        noProgress = unarmed or nil }
             goalOf[u.id] = assigned[#assigned]
         end
     end
@@ -1573,8 +1580,9 @@ function M.plan(Bot, board, sight, style, opts)
         for _, a in ipairs(assigned) do
             local t = read(a.u, a.tile, pos[a.u.id], a.beside)
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
-            if t then out = out + (a.turns - t) * keep end
-            if per then per[a.u.id] = t and (a.turns - t) * keep or 0 end
+            local share = (t and not a.noProgress) and (a.turns - t) * keep or 0
+            out = out + share
+            if per then per[a.u.id] = share end
         end
         return out
     end
