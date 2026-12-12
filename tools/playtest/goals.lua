@@ -90,7 +90,8 @@
 -- with any goal it needs. So does a plan that leaves a DATED goal (g.closes set) out of reach by
 -- its deadline: `reach[id]` is the goal's chance read from reaching it alone (Goals.chance on
 -- the board before the plan, `before`, and the board it leaves, `after`: no survival or win
--- weight, which are the cap's and the win's own counts), and the goal counts when `before` was
+-- weight, which are the cap's and the win's own counts; a tile a known red closes read by the
+-- phase before its closing, the take leading its closer: M.led, ADR 0519), and the goal counts when `before` was
 -- at least `gone` (the planner's M.GONE) and `after` is none. That 0.5 floor is a deliberate
 -- exception to "any chance at all is the whole goal": this reading comes from the chance model,
 -- not the game's rules, so a goal that was never likelier than not is not marked lost by it
@@ -683,6 +684,25 @@ function M.ledger(goals, sight, style, ctx, chances)
         end
     end
     return rows
+end
+
+-- Goal `g` as the forfeit reads its window (ADR 0519): a tile a known red closes (g.closer, a
+-- looter the forecast plays or a retry remembers) is kept by a take that leads its closer. In its
+-- closing phase the closer's move ends on the tile, so a take in the player phase before it is a
+-- take inside that red's reach, and whether it is played is that turn's cap's call, not this
+-- decision's. So the window a decision can count on ends a phase before the closing: the goal
+-- read with `closes` one less. The phase it closes after (`closes` 1) keeps its own reading (the
+-- take now is the only one left, M.forfeited's `closes <= 1`), as does a goal with no known
+-- closer (a recruit's removal, a scripted one: no red takes the tile). One copy per goal.
+function M.led(g)
+    if not (g.closer and g.closes and g.closes >= 2) then return g end
+    if not g.led then
+        local c = {}
+        for k, v in pairs(g) do c[k] = v end
+        c.closes = g.closes - 1
+        g.led = c
+    end
+    return g.led
 end
 
 -- Whether goal `g` is one an unstaged release the plan makes loses (closes.released: the

@@ -454,6 +454,15 @@ do
     check(not pcall(Goals.forfeited, ledger, dated, { win = 0, reach = reachOf(0.6, 0) }), true,
           "forfeits: reach without gone is an error, not a silent no-op")
 
+    -- ADR 0519: the window a forfeit reads for a tile a known red closes ends a phase earlier;
+    -- the closing phase itself, and a goal with no known closer, keep their own reading
+    local tile = { id = "visit:1,1", closes = 3, closer = 0x81 }
+    check(Goals.led(tile).closes, 2, "led: a known closer's tile is read a phase before its closing")
+    check(Goals.led(tile) == Goals.led(tile), true, "led: one copy per goal")
+    check(tile.closes, 3, "led: the goal itself keeps the game's closing")
+    check(Goals.led({ closes = 1, closer = 0x81 }).closes, 1, "led: the closing phase keeps its reading")
+    check(Goals.led({ closes = 3 }).closes, 3, "led: no known closer, the game's closing")
+
     -- a sight with no read of who may use a tile, or when it closes
     local blind = fakeSight({ open = open })
     blind.closings = nil

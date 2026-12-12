@@ -3727,6 +3727,34 @@ function M.lootersOf(ctx, out)
     end
 end
 
+-- A known closer as a release (ADR 0519): each red the forecast plays, or a retry remembers,
+-- taking a village or chest still open (Goals.openTiles' `closer`) is a release in the looter's
+-- shape, before it takes the tile: one striker needed, so the stage job (sendStagers) sends the
+-- nearest free striker after it (never a lord). Its kill is the planner's: a plan that kills it
+-- reads the tile with no closing date (chanceOf, ADR 0483), and a sure kill forfeits nothing
+-- (ADR 0504); this only brings the striker within reach of it on its way (vanilla Ch9 s4007,
+-- v330: the pirate that loots (1,11) in enemy phase 5 walked past the army's west flank on
+-- turns 3 and 4, and no plan struck it). Placed as a looter is (Goals.seenAt: in sight its tile,
+-- a remembered one on its remembered walk, else where it was last seen); one the player cannot
+-- place (Board.placeOf: in fog, never seen) is none. Never a recruit nor a boss (blockersOf's
+-- reasons), and one red one release: a looter's own release already sends to it.
+function M.closersOf(ctx, out)
+    if not ctx.sight.explorable then return end
+    local sent, byId = {}, {}
+    for _, r in ipairs(out) do sent[r.key] = true end
+    for _, u in ipairs(ctx.board and ctx.board.units or {}) do byId[u.id] = u end
+    for _, t in ipairs(openTiles(ctx)) do
+        local e = t.closer and byId[t.closer]
+        local key = e and "close:" .. e.id
+        if e and not e.dead and e.faction == "red" and not e.isBoss
+            and not Goals.isRecruit(ctx, e.id) and not sent["loot:" .. e.id] and not sent[key]
+            and Board.placeOf(e, ctx.sight) then
+            sent[key] = true
+            out[#out + 1] = M.redRelease(ctx, Goals.seenAt(e, t, ctx), key)
+        end
+    end
+end
+
 -- A Talk as a release (#764, #730): the act turns its recruit blue where she stands, and every
 -- red that reaches her tile then strikes a player unit. The planner protects her under the cap
 -- from that phase (planner's `recruited`), so while those reds stand, every Talk reads over it
@@ -3792,6 +3820,7 @@ local function releasesOf(ctx)
     M.joinsOf(ctx, out)
     M.blockersOf(ctx, out)
     M.lootersOf(ctx, out)
+    M.closersOf(ctx, out)
     local memory = ctx.style and ctx.style.memory
     if not (memory and ctx.sight.march) then return out end
     M.arrivalsOf(ctx, memory, out)

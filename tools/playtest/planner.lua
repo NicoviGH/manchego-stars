@@ -1483,10 +1483,15 @@ function M.plan(Bot, board, sight, style, opts)
     -- the chance of each dated, feasible ledger goal (the only rows `forfeited` reads this for) on
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
-    -- p.opens = nil), so a 0 here is the goal out of reach by its deadline (ADR 0450)
+    -- p.opens = nil), so a 0 here is the goal out of reach by its deadline (ADR 0450). A tile a
+    -- known red closes is read by the phase before its closing, on both boards: the take that
+    -- keeps it leads its closer (Goals.led, ADR 0519), so the plan that spends the last turn of
+    -- that lead is the one that loses it, not the later one left only a take inside the
+    -- closer's reach (vanilla Ch9 s4007, v330: the (1,11) village's taker was left two moves out
+    -- on its closer's turn, read in time, and every way left was over the cap)
     -- -> { [goal id] = { before, after } }, `before` the decision's. Empty (no read at all) when the
     -- ledger has no such row.
-    local dated = {}
+    local dated, ledBefore = {}, {}
     do
         local feasible = {}
         for _, r in ipairs(ledger) do
@@ -1495,6 +1500,14 @@ function M.plan(Bot, board, sight, style, opts)
         for _, g in ipairs(goals) do
             if g.closes ~= nil and g.kind ~= "objective" and feasible[g.id] then
                 dated[#dated + 1] = g
+            end
+        end
+        if #dated > 0 then
+            local pos = positions(start)
+            for _, p in pairs(pos) do p.opens = nil end
+            local read = turnsOn(start, pos)
+            for _, g in ipairs(dated) do
+                ledBefore[g.id] = chanceOf(start, Goals.led(g), pos, read)
             end
         end
     end
@@ -1506,7 +1519,7 @@ function M.plan(Bot, board, sight, style, opts)
         local read = turnsOn(st, pos)
         for _, g in ipairs(dated) do
             if not st.took[g.id] then
-                out[g.id] = { before = before[g.id], after = chanceOf(st, g, pos, read) }
+                out[g.id] = { before = ledBefore[g.id], after = chanceOf(st, Goals.led(g), pos, read) }
             end
         end
         return out
