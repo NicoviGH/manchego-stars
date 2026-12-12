@@ -1780,7 +1780,6 @@ local function bagHolders(ctx, u, lock, tile)
     return ctx.bagSrc[k]
 end
 
-
 -- The goal kind of a recruit a Talk is made to (goals.lua's), carried on the goal tiles the march
 -- reads (Goals.beside).
 local RECRUIT = "recruit"
@@ -4788,9 +4787,10 @@ end
 -- has visited or opened (never offered again); `neverSeen`, the "x,y" tiles every player phase
 -- began with in fog (a fog march's goal is ground never seen, objectiveTile); `lost`, the "x,y"
 -- tiles closed before we took them ("x,y" -> kind; a reward needing one is gone); `stalled`,
--- the board repeats (an avoid claim gives way); `quietGoals`, the ledger goal ids no unit has neared over GOAL_QUIET waiting player
--- phases (goals.lua's ledger marks their rows stalled); `stuck`, the last call's ctx.stuck ("unit id>x,y" -> { id, x, y, since }:
--- each goal a unit was found with no step toward, and the turn it was first found so); `only`
+-- the board repeats (an avoid claim gives way); `quietGoals`, the ledger goal ids no unit has
+-- neared over GOAL_QUIET waiting player phases (goals.lua's ledger marks their rows stalled);
+-- `stuck`, the last call's ctx.stuck ("unit id>x,y" -> { id, x, y, since }: each goal a unit was
+-- found with no step toward, and the turn it was first found so); `only`
 -- ({ [unit id] = true }) and `tiles` ({ [unit id] = { ["x,y"] = true } }), the planner's
 -- re-listing (#661, #670): only those units' acts are listed, each over those tiles of its
 -- reach alone, every other unit standing as it is.

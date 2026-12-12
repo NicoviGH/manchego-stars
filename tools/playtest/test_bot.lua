@@ -13212,6 +13212,17 @@ do
     check((play(memoryOf(0x01, 5), 6)), "1,0", "remembered loss: past the turn it died, as before")
     check((play(memoryOf(0x02, 5), 3)), "1,0", "remembered loss: another unit's death changes nothing for A")
     check((play(nil, 3)), "1,0", "remembered loss: a first attempt, as before")
+    -- a green the retry lost, on the field: the second phase is read for it too
+    local function greenRead(onField)
+        local board, sight, st = looksAhead(nil)
+        board.units[#board.units + 1] = blue(0x30, 5, 5, 0, { faction = "green", onField = onField })
+        board.turn = 3
+        st.memory = { attempts = { { deaths = { { charId = 0x30, faction = "green", turn = 5 } } } } }
+        local _, p = Planner.plan(B, board, sight, st)
+        return p.lookahead.remembered
+    end
+    check(greenRead(true), true, "remembered loss: a green lost before, on the field, is read ahead")
+    check(greenRead(false), nil, "remembered loss: a green lost before, off the field, is not")
     -- the pure read: blue deaths on the turn or later, over every attempt
     local mem = { attempts = { { deaths = { { charId = 1, faction = "blue", turn = 2 },
                                             { charId = 0x81, faction = "red", turn = 9 } } },

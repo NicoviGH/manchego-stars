@@ -2387,6 +2387,52 @@ do
     check(built > 0, true, "arrivals: built at a fog chapter's phase start, nothing hidden yet")
 end
 
+-- #764: the planner is told the tiles every player phase so far began with in fog (neverSeen,
+-- narrowed each phase), and a remembered loss's lookahead calls spend their own attempt budget
+-- (budget.remembered), the triggers' theirs (budget.attempt)
+do
+    local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 5, 5, 10) },
+                         turnsLeft = 3 }
+    local mk = g.api.sight
+    local unseenOn = { { ["1,1"] = true, ["2,2"] = true, ["3,3"] = true },
+                       { ["2,2"] = true, ["3,3"] = true, ["4,4"] = true },
+                       { ["3,3"] = true, ["4,4"] = true } }
+    g.api.sight = function()
+        local s = mk()
+        s.fogChapter = function() return true end
+        s.unseen = function() return {} end
+        s.unseenSet = function() return unseenOn[math.min(g.turn, 3)] end
+        return s
+    end
+    local seen, budgets = {}, {}
+    g.api.Planner = {
+        LOOK_ATTEMPT = 100,
+        surprise = function() return "the plan is played out" end,
+        plan = function(_, board, _, _, opts)
+            for _, u in ipairs(board.units) do
+                if u.faction == "blue" and u.acted then return nil end
+            end
+            local keys = {}
+            for k in pairs(opts.neverSeen or {}) do keys[#keys + 1] = k end
+            table.sort(keys)
+            seen[board.turn] = table.concat(keys, " ")
+            budgets[board.turn] = opts.budget.attempt .. "/" .. opts.budget.remembered
+            local a = { unit = 0x01, unitId = 0x01, act = "wait", move = { x = 0, y = 0 } }
+            -- turn 1: a remembered loss's read (3 calls); turn 2: a trigger's (2 calls)
+            local look = board.turn == 1 and { calls = 3, remembered_calls = 3 }
+                or { calls = 2 }
+            return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true } },
+                { look = look }
+        end,
+    }
+    Botrun.run(g.api)
+    check(seen[1], "1,1 2,2 3,3", "never seen: the first phase's hidden tiles")
+    check(seen[3], "3,3", "never seen: narrowed by every phase, not the last one's alone")
+    check(budgets[1], "100/100", "budget: none spent yet")
+    check(budgets[2], "100/97", "budget: a remembered loss's read spends its own")
+    check(budgets[3], "98/97", "budget: a trigger's read spends the attempt's")
+end
+
 -- #724: attempt 1 (no memory) is told the arrival a turn event's script makes (sight.scriptedUnits);
 -- one a retry saw (memory) wins over the scripted one; an unowed one is not told.
 do

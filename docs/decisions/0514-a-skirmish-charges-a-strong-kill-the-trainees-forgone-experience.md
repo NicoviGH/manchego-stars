@@ -42,8 +42,10 @@ fights between chapters to train units that fell behind).
    lookahead's second phase is read on every decision while it is on the field, and its
    admission (`pr.capDie`) and its share of the excess that orders plans over the cap
    (`first_max_exceed`, `first_sum_exceed`) read both phases. This is ADR 0470's one exception:
-   every other unit's cap reads the next phase. These reads spend their own attempt budget
-   (`opts.budget.remembered`, `M.LOOK_ATTEMPT`), so the triggers keep theirs.
+   every other unit's cap reads the next phase (a green's, only one whose death ends the game; any
+   other green's death is priced as before). These reads spend their own attempt budget
+   (`opts.budget.remembered`, `M.LOOK_ATTEMPT`), so the triggers keep theirs: an attempt may read
+   up to twice `M.LOOK_ATTEMPT` calls in all.
 7. **The lookahead reads past its finalists** (`planner.lua`). A second phase only adds to a
    death, a game over, a green's death and the HP lost, so a plan's first-phase rank bounds its
    second on every key but `value` (a win read there raises it). After the `M.FINAL` finalists,

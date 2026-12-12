@@ -1276,9 +1276,10 @@ function M.plan(Bot, board, sight, style, opts)
     local function capOf(charId) return M.unitCap(style, cap, charId) end
     -- the units this retry remembers losing on this turn or later (Timeline.lossesFrom): a
     -- player who lost one to a trap set a turn or two before reads it further ahead on the
-    -- retry. The lookahead reads them on every decision until then, and their admission takes
-    -- its second phase (below), the one place the cap reads it (ADR 0514; ADR 0470 stands for
-    -- every other unit)
+    -- retry. The lookahead reads them on every decision until then. A protected one's admission
+    -- (the army's, and a green whose death ends the game) takes its second phase (below), the one
+    -- place the cap reads it (ADR 0514; ADR 0470 stands for every other unit); another green's
+    -- death is priced as always (green_die, value), now on the second phase too
     local remembered = style.memory and Bot.Timeline.lossesFrom(style.memory, board.turn)
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
@@ -4312,7 +4313,10 @@ function M.plan(Bot, board, sight, style, opts)
         -- died as in the try before)
         if remembered and not look.trigger then
             for _, u in ipairs(board.units) do
-                if u.onField and not u.dead and remembered[u.charId] then look.remembered = true end
+                if u.onField and not u.dead and (u.faction == "blue" or u.faction == "green")
+                        and remembered[u.charId] then
+                    look.remembered = true
+                end
             end
         end
         if look.trigger or deep or look.remembered then
