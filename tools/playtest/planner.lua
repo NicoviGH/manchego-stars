@@ -153,8 +153,9 @@
 -- and area_truncated (the CHAI_AT commands, #727, and the walks the budget cut short in the Misc
 -- scripts the plans' waits ran, which the judged phase did not play: M.areaWake), floored (the ways of the plan's
 -- uncertain kills left unsplit below that floor of the plan, ADR 0415), look = { decisions, triggered,
--- extended, skipped_budget, calls, cpu_s, wear, wear_cpu_s, wear_skipped } (the lookahead's and
--- the wear's; absent when no unit can act) }.
+-- remembered (read for a unit the retry remembers losing, M.rememberedLosses), extended,
+-- skipped_budget, calls, cpu_s, wear, wear_cpu_s, wear_skipped } (the lookahead's and the wear's;
+-- absent when no unit can act) }.
 -- opts.at = {} (optional; botrun's): written as the call goes, { stage ("propose", "search",
 -- "judge <kind>", "lookahead"), judged (the plans judged so far), phases }: what a decision
 -- cut short by its frame budget was doing (botrun's M.DECISION_FRAMES).
@@ -1260,6 +1261,23 @@ function M.triggers(fin, byId, enemies, sight)
     return #out > 0 and out or nil
 end
 
+-- The units a retry remembers losing, up to the turn it lost them (#764): { [charId] = true }
+-- for each blue unit an earlier attempt's timeline (style.memory; Timeline.threats, who killed
+-- whom on which turn) saw die on `turn` or later, nil for none. A player who lost a unit to a
+-- trap set a turn or two before reads that unit further ahead on the retry, until the turn it
+-- died. `turn` nil (a board with no turn) reads every death as ahead. Pure.
+function M.rememberedLosses(Timeline, memory, turn)
+    if not (memory and Timeline) then return nil end
+    local out
+    for _, d in ipairs(Timeline.threats(memory)) do
+        if d.faction == "blue" and d.charId and (turn == nil or (d.turn or 0) >= turn) then
+            out = out or {}
+            out[d.charId] = true
+        end
+    end
+    return out
+end
+
 function M.plan(Bot, board, sight, style, opts)
     -- the greens whose death spoils the clear besides an escort and a recruit (botrun's read of
     -- the ending, #788): M.greenPaid's `gated`, one read for every place a green is charged
@@ -1270,6 +1288,10 @@ function M.plan(Bot, board, sight, style, opts)
     if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
     -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
     local function capOf(charId) return M.unitCap(style, cap, charId) end
+    -- the units this retry remembers losing on this turn or later (M.rememberedLosses): the
+    -- lookahead reads them on every decision until then, and their admission takes its second
+    -- phase (below), the one place the cap reads it (ADR 0470 stands for every other unit)
+    local remembered = M.rememberedLosses(Bot.Timeline, style.memory, board.turn)
     local odds = sight.odds
     -- a strike's counter at the HP the plan's earlier blows leave its target (score's)
     local counterAt = assert(sight.counterAt, "planner.lua: the sight gives no counterAt")
@@ -2548,7 +2570,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
     local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
                    area_positional = 0, area_truncated = 0,
-                   look = { decisions = 1, triggered = 0, extended = 0, skipped_budget = 0,
+                   look = { decisions = 1, triggered = 0, remembered = 0, extended = 0,
+                            skipped_budget = 0,
                             calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0, wear_skipped = 0 } }
     -- a green unit's death is paid at a player unit's price (ADR 0381: vanilla Ch2's Ross, a
     -- Talk recruit, killed on turn 2 in every style while only blue deaths were paid), though
@@ -4278,8 +4301,19 @@ function M.plan(Bot, board, sight, style, opts)
         -- the board and the budget, so a replay can ask whether one more cycle saw the death
         local deep = opts and opts.diag == "deep"
         look.deep = deep or nil
-        if look.trigger or deep then
+        -- a unit the retry remembers losing is on the field (M.rememberedLosses): the second
+        -- phase is read on every decision until the turn it died, as a player who lost it to a
+        -- trap set a turn before looks further ahead for it (run tr764k: band 6's retry marched
+        -- Amelia at 0% death on turn 2, every plan was over the cap on turn 3 at full HP, and she
+        -- died as in the try before)
+        if remembered and not look.trigger then
+            for _, u in ipairs(ctx.blues) do
+                if remembered[u.charId] then look.remembered = true end
+            end
+        end
+        if look.trigger or deep or look.remembered then
             if look.trigger then cost.look.triggered = 1 end
+            if look.remembered then cost.look.remembered = 1 end
             local budget = opts and opts.budget or {}
             local room = deep and math.huge or math.min(budget.decision or M.LOOK_DECISION,
                                                         budget.attempt or M.LOOK_ATTEMPT)
@@ -4329,8 +4363,13 @@ function M.plan(Bot, board, sight, style, opts)
                     for _, pr in ipairs(st.protected) do
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
-                        -- the cap's reading stays the one before this phase (ADR 0470)
+                        -- the cap's reading stays the one before this phase (ADR 0470), but
+                        -- for a unit the retry remembers losing, whose cap reads both phases
                         pr.capDie = capDieOf(pr)
+                        if remembered and remembered[pr.charId] then
+                            pr.capDie = M.either(pr.capDie, pr.second)
+                            pr.remembered = true
+                        end
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)
                     end

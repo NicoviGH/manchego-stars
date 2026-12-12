@@ -13155,6 +13155,39 @@ local function looksAhead(boss, replyPhase)
     return boardOf(A, X, K), sightOf(o), gifted("careful", 1000)
 end
 
+-- test_a_retry_reads_a_unit_it_lost_two_phases_ahead (#764): with no trigger a chapter's
+-- decision plays the march to (1,0), which the phase after next kills (ADR 0470: the cap reads
+-- the next phase). On a retry whose memory saw A die on turn 5, A's admission reads both phases
+-- until turn 5, so A holds; on turn 6, past the death, the march goes again, and a death of
+-- another unit changes nothing for A.
+do
+    local function memoryOf(charId, turn)
+        return { attempts = { { deaths = { { charId = charId, faction = "blue", turn = turn } } } } }
+    end
+    local function play(memory, turn)
+        local board, sight, st = looksAhead(nil)
+        board.turn, st.memory = turn, memory
+        local a, plan, cost = Planner.plan(B, board, sight, st)
+        return at(a), plan, cost
+    end
+    local where, plan, cost = play(memoryOf(0x01, 5), 3)
+    check(where, "0,0", "remembered loss: A, lost on turn 5 before, holds on turn 3")
+    check(plan.lookahead.remembered and cost.look.remembered, 1,
+          "remembered loss: the second phase read for it, counted")
+    check(plan.protected[1].remembered, true, "remembered loss: its record says why its cap read both")
+    check((play(memoryOf(0x01, 5), 6)), "1,0", "remembered loss: past the turn it died, as before")
+    check((play(memoryOf(0x02, 5), 3)), "1,0", "remembered loss: another unit's death changes nothing for A")
+    check((play(nil, 3)), "1,0", "remembered loss: a first attempt, as before")
+    -- the pure read: blue deaths on the turn or later, over every attempt
+    local mem = { attempts = { { deaths = { { charId = 1, faction = "blue", turn = 2 },
+                                            { charId = 0x81, faction = "red", turn = 9 } } },
+                               { deaths = { { charId = 3, faction = "blue", turn = 7 } } } } }
+    local got = Planner.rememberedLosses(B.Timeline, mem, 4)
+    check(got and got[3] and not got[1] and not got[0x81], true,
+          "remembered loss: blue deaths from this turn on, every attempt")
+    check(Planner.rememberedLosses(B.Timeline, nil, 4), nil, "remembered loss: no memory, none")
+end
+
 -- #712: the lookahead's first phase stages through the same waits, so what its Misc scripts left
 -- unread (CHAI_AT, a walk the budget cut short) is counted in the plan's cost as the judged
 -- phase's is. The control: a lookahead that reports none adds none.

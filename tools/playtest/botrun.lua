@@ -1102,9 +1102,11 @@ function M.run(api)
                   trades = {},
                   board_repeats = 0, arrivals_seen = {}, enemies_seen = {},
                   -- the planner's lookahead, summed over the attempt (FR-018): decisions
-                  -- planned, triggered, extended, skipped for budget, its calls and CPU
-                  -- and the wear's own calls, CPU and plans past its budget (ADR 0421)
-                  lookahead = { decisions = 0, triggered = 0, extended = 0, skipped_budget = 0,
+                  -- planned, triggered, read for a unit the retry remembers losing (#764),
+                  -- extended, skipped for budget, its calls and CPU and the wear's own calls,
+                  -- CPU and plans past its budget (ADR 0421)
+                  lookahead = { decisions = 0, triggered = 0, remembered = 0, extended = 0,
+                                skipped_budget = 0,
                                 calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0,
                                 wear_skipped = 0 },
                   seize_skips = {}, stall_events = {}, anomalies = {},
