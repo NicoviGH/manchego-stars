@@ -4577,6 +4577,18 @@ INSPECT.worldMap = function()
     return wm
 end
 
+-- The game's node links (gUnknown_0201AFF0, GMapNodeLink: a count then seven node ids, the table
+-- worldmap_path.c's route searches walk): { [node] = { neighbour, ... } }.
+INSPECT.nodeLinks = function()
+    local C, links = INSPECT.CAMPAIGN, {}
+    for n = 0, C.NODES - 1 do
+        local at, row = SYM.gUnknown_0201AFF0 + n * 8, {}
+        for i = 1, math.min(ru8(at), 7) do row[i] = ru8(at + i) end
+        links[n] = row
+    end
+    return links
+end
+
 -- The monster bands on the world map: gGMData.units[4..6] (worldmap.h WM_MONS_UID_ENTRY, a
 -- GMUnit of 4 bytes from +10: state, location (its node), id (its class)), each one with an id:
 -- { { node, classId } }, in slot order.
@@ -4783,6 +4795,7 @@ INSPECT.campaignApi = function(game)
     INSPECT.onFullBag = INSPECT.answerFullBag
     local Json = dofile(PLAYTEST_DIR .. "/json.lua")
     local Botrun = dofile(PLAYTEST_DIR .. "/botrun.lua")
+    local Campaign = dofile(PLAYTEST_DIR .. "/campaign.lua")
     local cfg = (PLAYTEST_CAMPAIGN ~= nil and PLAYTEST_CAMPAIGN ~= "") and Json.decode(PLAYTEST_CAMPAIGN)
         or {}
     local seed = tonumber(PLAYTEST_SEED) or 1
@@ -5080,10 +5093,12 @@ INSPECT.campaignApi = function(game)
                 return nil, "parked on an unclassified wait (see the inspect snapshot)"
             end
             local ch = chapter()
-            if walking and (state == "prep_main" or state == "player_map_idle") then
+            if walking and (state == "prep_main" or state == "player_map_idle")
+                    and ru8(SYM.gGMData + C.GM_LORD) == walking then
                 -- the band's battle: never a chapter start (`played` is the story's). Its map may
                 -- carry the chapter id just played (node 10's is Ch11's: run l828, s4002), so the
-                -- id says nothing: the walk to a band is what started it
+                -- id says nothing: the walk to a band, with the lord standing on that band's node,
+                -- is what started it (a story chapter's prep after a walk stands on its own node)
                 log(string.format("campaign: skirmish at node %d starts on chapter %d's map (%s)",
                     walking, ch, state))
                 return { chapter = ch, skirmish = { node = walking } }
@@ -5112,12 +5127,25 @@ INSPECT.campaignApi = function(game)
                         giveUp(string.format("the lord does not move to node %d", walking))
                     elseif not walking then
                         -- the same for the story node: the game finds no way past the bands
-                        -- (worldmap_path.c sub_80BCCFC) and A walks nowhere; a band is fought
-                        -- to clear it (runs l828: the stop's six skirmishes were spent with a
-                        -- band left, and the cursor cycled until the boot allowance ran out)
-                        log(string.format("campaign: the walk to story node %d is refused (the lord "
-                            .. "stays at node %d)", selected.node, wm.lord_node))
-                        blocked, bandsAsked, selected = true, false, nil
+                        -- (worldmap_path.c sub_80BCCFC: a search that avoids every band's node,
+                        -- the target apart) and A walks nowhere; a band is fought to clear it
+                        -- (runs l828: the stop's six skirmishes were spent with a band left, and
+                        -- the cursor cycled until the boot allowance ran out). A lord unmoved with
+                        -- no band on the way is a dropped A instead: the old recovery (A again)
+                        local bandNodes = {}
+                        for _, b in ipairs(INSPECT.monsters()) do bandNodes[#bandNodes + 1] = b.node end
+                        local by = Campaign.blockingBands(INSPECT.nodeLinks(), wm.lord_node,
+                                                          selected.node, bandNodes)
+                        if by then
+                            log(string.format("campaign: the walk to story node %d is refused (the "
+                                .. "lord stays at node %d; band node(s) on the way: %s)",
+                                selected.node, wm.lord_node, table.concat(by, ",")))
+                            blocked, bandsAsked = by, false
+                        else
+                            log(string.format("campaign: A on story node %d left the lord at node %d "
+                                .. "with no band on the way: A again", selected.node, wm.lord_node))
+                        end
+                        selected = nil
                     end
                 end
                 if blocked and not skirmish then

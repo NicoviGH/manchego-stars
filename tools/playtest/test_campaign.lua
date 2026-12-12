@@ -1356,7 +1356,7 @@ local function skirmishGame(tries, growth, gain, cap, extra)
                     end
                 end
             end
-            return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
+            return { outcome = (out == "lost" or out == "crashed") and out or "won", turns = 5, deaths = deaths,
                      kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2,
                      timeline = { try = n } }
         end
@@ -1424,161 +1424,10 @@ local function test_a_skirmish_trains_and_writes_its_own_line()
 end
 test_a_skirmish_trains_and_writes_its_own_line()
 
--- A band whose walk the game refuses (another band in the way) is written off as unreached, and
--- the stop asks again among the bands left: it trains on the next one
-local function test_a_refused_band_gives_way_to_the_next()
-    -- gain 0: the trainee stays behind, so the stop goes on after the first fight
-    local g = skirmishGame({ "won", "won" }, GROWING, 0)
-    local story, asked, calls = 0, {}, 0
-    g.api.arrive = function(route, skirmish)
-        if story == 1 and skirmish and not g.stopDone then
-            calls = calls + 1
-            local node
-            if calls == 1 then
-                asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
-                node = skirmish({ { node = 7, classId = 0x51 } }, "the lord does not move to node 9")
-            else
-                -- after a fight the lord stands elsewhere: the written-off band is offered again
-                node = skirmish({ { node = 9, classId = 0x50 } })
-                g.stopDone = true
-            end
-            asked[#asked + 1] = node
-            if node then return { chapter = 40, skirmish = { node = node } } end
-        end
-        story = story + 1
-        if story > 2 then return "end" end
-        g.at, g.attempt = story, 0
-        return { chapter = story }
-    end
-    Campaign.run(g.api)
-    check(table.concat(asked, ","), "9,7,9", "the refused band gives way to the next, and comes back after a fight")
-    local ls = after(g, 1)
-    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
-    check(ls[1] and ls[1].node, 9, "at its node")
-    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
-    check(ls[2] and ls[2].node, 7, "the next band is fought")
-    check(ls[2] and ls[2].outcome, "won", "and won")
-    check(ls[3] and ls[3].node, 9, "then the written-off band, from where the lord stands now")
-end
-test_a_refused_band_gives_way_to_the_next()
-
--- The walk to the next story node refused (a band on the way): the stop fights a band even when
--- it trains no more, with no trainee behind or the stop already done (runs l828)
-local function test_a_blocked_walk_fights_a_band_the_stop_would_skip()
-    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
-                     { charId = 0x03, level = 9, exp = 0, promoted = true, expLevel = 29 } }
-    local g = skirmishGame({ "won" }, strong, 0)
-    local story, asked = 0, {}
-    g.api.arrive = function(route, skirmish)
-        if story == 1 and skirmish and not g.stopDone then
-            local bands = { { node = 9, classId = 0x50 } }
-            -- the stop's own question: no trainee behind, nothing to train
-            asked[#asked + 1] = skirmish(bands) or "none"
-            -- the story walk was refused: the same bands, asked as a clearing
-            local node = skirmish(bands, nil, true)
-            asked[#asked + 1] = node or "none"
-            g.stopDone = true
-            if node then return { chapter = 40, skirmish = { node = node } } end
-        end
-        story = story + 1
-        if story > 2 then return "end" end
-        g.at, g.attempt = story, 0
-        return { chapter = story }
-    end
-    Campaign.run(g.api)
-    check(table.concat(asked, ","), "none,9", "blocked: no trainee, yet the band on the way is fought")
-    check(#g.skirmishPlays, 1, "blocked: one skirmish played")
-    local ls = after(g, 1)
-    check(ls[1] and ls[1].outcome, "won", "blocked: won")
-    check(ls[1] and ls[1].blocked, true, "blocked: its line says it cleared the way")
-    -- beaten, not trained on: every unit the cap allows (the fake's cap 4), none unarmed
-    local fielded = 0
-    for _, u in ipairs(g.skirmishPlays[1].pick.units or {}) do
-        if u.why ~= "benched" then fielded = fielded + 1 end
-    end
-    check(fielded, 4, "blocked: the deploy cap fights, not the trainee wall of three")
-    check(next(ls[1].escorts_unarmed or {}), nil, "blocked: no weapon put away")
-end
-test_a_blocked_walk_fights_a_band_the_stop_would_skip()
-
-local function test_a_blocked_walk_ignores_the_stops_cap()
-    local g = skirmishGame({ "won", "won" }, GROWING, 0)
-    local story, asked = 0, {}
-    g.api.arrive = function(route, skirmish)
-        if story == 1 and skirmish and not g.stopDone then
-            local cap = Campaign.SKIRMISHES_PER_STOP
-            -- a stop that has spent its skirmishes trains no more ...
-            local node = skirmish({ { node = 9, classId = 0x50 } })
-            if g.fought == nil then
-                asked[#asked + 1] = node or "none"
-                g.fought = 0
-            end
-            if g.fought < cap and node then
-                g.fought = g.fought + 1
-                return { chapter = 40, skirmish = { node = node } }
-            end
-            -- ... but a blocked walk still fights the band
-            node = skirmish({ { node = 7, classId = 0x51 } }, nil, true)
-            asked[#asked + 1] = node or "none"
-            g.stopDone = true
-            if node then return { chapter = 40, skirmish = { node = node } } end
-        end
-        story = story + 1
-        if story > 2 then return "end" end
-        g.at, g.attempt = story, 0
-        return { chapter = story }
-    end
-    Campaign.run(g.api)
-    check(asked[#asked], 7, "blocked: asked after the stop's cap, the band on the way is fought")
-    local ls = after(g, 1)
-    check(#ls, Campaign.SKIRMISHES_PER_STOP + 1, "blocked: the cap's skirmishes and the clearing one")
-    check(ls[#ls].blocked, true, "blocked: the last one cleared the way")
-end
-test_a_blocked_walk_ignores_the_stops_cap()
-
--- A band that blocks the story walk and was given up on (two tries lost) is fought again, on
--- later dice, until BLOCKED_ROUNDS rounds are spent
-local function test_a_blocked_walk_fights_a_skipped_band_again()
-    local g = skirmishGame({ "dead", "dead", "won" }, GROWING, 0)
-    local story, asked = 0, {}
-    g.api.arrive = function(route, skirmish)
-        if story == 1 and skirmish and not g.stopDone then
-            local bands = { { node = 9, classId = 0x50 } }
-            local node = skirmish(bands)
-            if node then return { chapter = 40, skirmish = { node = node } } end
-            -- the first fight left the band skipped: the story walk is blocked by it
-            if not g.cleared then
-                node = skirmish(bands, nil, true)
-                asked[#asked + 1] = node or "none"
-                g.cleared = true
-                if node then return { chapter = 40, skirmish = { node = node } } end
-            end
-            g.stopDone = true
-        end
-        story = story + 1
-        if story > 2 then return "end" end
-        g.at, g.attempt = story, 0
-        return { chapter = story }
-    end
-    Campaign.run(g.api)
-    check(asked[1], 9, "blocked: the skipped band is fought again")
-    local ls = after(g, 1)
-    check(ls[1] and ls[1].outcome, "skipped", "blocked: the first round is skipped")
-    check(ls[2] and ls[2].outcome, "won", "blocked: the next round wins")
-    -- its first try is the third of the band: later dice than the two before it
-    check(g.skirmishPlays[3] and g.skirmishPlays[3].dice ~= g.skirmishPlays[1].dice, true,
-          "blocked: the retry plays on later dice")
-    check(g.skirmishPlays[3] and g.skirmishPlays[3].style.memory ~= nil, true,
-          "blocked: the retry remembers the failed tries")
-end
-test_a_blocked_walk_fights_a_skipped_band_again()
-
--- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
--- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
--- and the line says what was put away. Run against a convoy the fake keeps.
-local function test_a_skirmish_walls_its_escorts()
-    local g = skirmishGame({ "won" }, GROWING, 3)
-    local stored = {}
+-- Every unit of the fake roster holds one weapon, and the world map's convoy is kept: the bags, the
+-- convoy, and how many weapons went in (gives) and out (takes)
+local function armBags(g)
+    local stored, counts = {}, { gives = 0, takes = 0 }
     local function wpn(id) return { id = id, uses = 30, kind = "weapon", usable = true } end
     local bags = { [0x01] = { wpn(0x01) }, [0x02] = { wpn(0x02) }, [0x03] = { wpn(0x03) },
                    [0x04] = { wpn(0x04) } }
@@ -1592,20 +1441,254 @@ local function test_a_skirmish_walls_its_escorts()
     end
     g.api.convoy = function() return stored end
     g.api.give = function(a)
+        counts.gives = counts.gives + 1
         local bag = bags[a.unit]
         for i, it in ipairs(bag) do
             if it.id == a.item then table.remove(bag, i); stored[#stored + 1] = it; break end
         end
         return true
     end
-    local takes = 0
     g.api.take = function(a)
-        takes = takes + 1
+        counts.takes = counts.takes + 1
         for i, it in ipairs(stored) do
             if it.id == a.item then table.remove(stored, i); table.insert(bags[a.unit], it); break end
         end
         return true
     end
+    return bags, stored, counts
+end
+
+-- A game with one world map stop after chapter 1 (and one after chapter 2 when `chapters` is 3):
+-- `script(skirmish, g, story)` is what arrive asks there, returning the node to fight or nil; a
+-- nil ends the stop. `skirmish(bands, refused, blocked)` is campaign.lua's `choose`.
+local function stopGame(tries, growth, script, chapters)
+    local g = skirmishGame(tries, growth, 0, nil, { chapters = chapters == 3
+        and { { id = 1 }, { id = 2 }, { id = 3 } } or nil })
+    local story = 0
+    g.api.arrive = function(route, skirmish)
+        if story >= 1 and story < (chapters or 2) and skirmish and not g.stopDone then
+            local node = script(skirmish, g, story)
+            if node then return { chapter = 40, skirmish = { node = node } } end
+            g.stopDone = true
+        end
+        story = story + 1
+        g.stopDone = nil
+        if story > (chapters or 2) then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    return g
+end
+
+-- A band whose walk the game refuses (another band in the way) is written off as unreached, and
+-- the stop asks again among the bands left: it trains on the next one
+local function test_a_refused_band_gives_way_to_the_next()
+    -- gain 0: the trainee stays behind, so the stop goes on after the first fight
+    local asked, calls = {}, 0
+    local g = stopGame({ "won", "won" }, GROWING, function(skirmish, g)
+        calls = calls + 1
+        local node
+        if calls == 1 then
+            asked[#asked + 1] = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } })
+            node = skirmish({ { node = 7, classId = 0x51 } }, "the lord does not move to node 9")
+        else
+            -- after a fight the lord stands elsewhere: the written-off band is offered again
+            node = skirmish({ { node = 9, classId = 0x50 } })
+            g.stopDone = true
+        end
+        asked[#asked + 1] = node
+        return node
+    end)
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "9,7,9", "the refused band gives way to the next, and comes back after a fight")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "unreached", "the refused band's line: unreached")
+    check(ls[1] and ls[1].node, 9, "at its node")
+    check(ls[1] and ls[1].why, "the lord does not move to node 9", "and why")
+    check(ls[2] and ls[2].node, 7, "the next band is fought")
+    check(ls[2] and ls[2].outcome, "won", "and won")
+    check(ls[3] and ls[3].node, 9, "then the written-off band, from where the lord stands now")
+end
+test_a_refused_band_gives_way_to_the_next()
+
+-- The world map's node links: a chain 0-1-2-3 with a side road 1-4-3 (band nodes are walked
+-- around when a way exists: worldmap_path.c sub_80BCCFC)
+local LINKS = { [0] = { 1 }, [1] = { 0, 2, 4 }, [2] = { 1, 3 }, [3] = { 2, 4 }, [4] = { 1, 3 } }
+local function test_blocking_bands_are_the_ones_on_every_way()
+    check(Campaign.blockingBands(LINKS, 0, 3, { 2 }), nil, "a way round the band: nothing blocks")
+    check(Campaign.blockingBands(LINKS, 0, 3, {}), nil, "no band: nothing blocks")
+    check(table.concat(Campaign.blockingBands(LINKS, 0, 3, { 2, 4 }), ","), "2,4",
+          "bands on both ways: either one gone opens a way")
+    check(table.concat(Campaign.blockingBands(LINKS, 0, 3, { 1, 2 }), ","), "1",
+          "a band on the only road out: it alone blocks")
+    check(Campaign.blockingBands(LINKS, 0, 3, { 3 }), nil, "a band on the target does not block the walk")
+    check(table.concat(Campaign.blockingBands(LINKS, 0, 3, { 2, 4, 9 }), ","), "2,4",
+          "a band off the way is no blocker")
+end
+test_blocking_bands_are_the_ones_on_every_way()
+
+-- The walk to the next story node refused (a band on the way): the stop fights a band even when
+-- it trains no more, with no trainee behind or the stop already done (runs l828)
+local function test_a_blocked_walk_fights_a_band_the_stop_would_skip()
+    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+                     { charId = 0x03, level = 9, exp = 0, promoted = true, expLevel = 29 } }
+    local asked = {}
+    local g = stopGame({ "won" }, strong, function(skirmish, g)
+        if #asked > 0 then return nil end
+        local bands = { { node = 9, classId = 0x50 } }
+        -- the stop's own question: no trainee behind, nothing to train
+        asked[#asked + 1] = skirmish(bands) or "none"
+        -- the story walk was refused: the same bands, asked as a clearing
+        local node = skirmish(bands, nil, { 9 })
+        asked[#asked + 1] = node or "none"
+        return node
+    end)
+    local bags, _, counts = armBags(g)
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "none,9", "blocked: no trainee, yet the band on the way is fought")
+    check(#g.skirmishPlays, 1, "blocked: one skirmish played")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "won", "blocked: won")
+    check(ls[1] and ls[1].blocked, true, "blocked: its line says it cleared the way")
+    -- beaten, not trained on: every unit the cap allows (the fake's cap 4), none unarmed
+    local fielded = 0
+    for _, u in ipairs(g.skirmishPlays[1].pick.units or {}) do
+        if u.why ~= "benched" then fielded = fielded + 1 end
+    end
+    check(fielded, 4, "blocked: the deploy cap fights, not the trainee wall of three")
+    check(next(ls[1].escorts_unarmed or {}), nil, "blocked: no weapon put away")
+    -- fails if blocked mode unarms again (between's `unarm`): the bags hold arms to put away
+    check(counts.gives, 0, "blocked: no weapon goes to the convoy")
+end
+test_a_blocked_walk_fights_a_band_the_stop_would_skip()
+
+local function test_a_blocked_walk_ignores_the_stops_cap()
+    local asked, fought, cleared = {}, 0, false
+    local g = stopGame({ "won", "won" }, GROWING, function(skirmish)
+        local cap = Campaign.SKIRMISHES_PER_STOP
+        -- a stop that has spent its skirmishes trains no more ...
+        local node = skirmish({ { node = 9, classId = 0x50 } })
+        if fought == 0 then asked[#asked + 1] = node or "none" end
+        if fought < cap and node then
+            fought = fought + 1
+            return node
+        end
+        -- ... but a blocked walk still fights the band
+        if cleared then return nil end
+        cleared = true
+        node = skirmish({ { node = 7, classId = 0x51 } }, nil, { 7 })
+        asked[#asked + 1] = node or "none"
+        return node
+    end)
+    Campaign.run(g.api)
+    check(asked[#asked], 7, "blocked: asked after the stop's cap, the band on the way is fought")
+    local ls = after(g, 1)
+    check(#ls, Campaign.SKIRMISHES_PER_STOP + 1, "blocked: the cap's skirmishes and the clearing one")
+    check(ls[#ls].blocked, true, "blocked: the last one cleared the way")
+end
+test_a_blocked_walk_ignores_the_stops_cap()
+
+-- A band that blocks the story walk and was given up on (two tries lost) is fought again, on
+-- later dice, until BLOCKED_ROUNDS rounds are spent
+local function test_a_blocked_walk_fights_a_skipped_band_again()
+    local asked, cleared = {}, false
+    local g = stopGame({ "dead", "dead", "won" }, GROWING, function(skirmish)
+        local bands = { { node = 9, classId = 0x50 } }
+        local node = skirmish(bands)
+        if node then return node end
+        -- the first fight left the band skipped: the story walk is blocked by it
+        if not cleared then
+            cleared = true
+            node = skirmish(bands, nil, { 9 })
+            asked[#asked + 1] = node or "none"
+            return node
+        end
+    end)
+    Campaign.run(g.api)
+    check(asked[1], 9, "blocked: the skipped band is fought again")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "skipped", "blocked: the first round is skipped")
+    check(ls[2] and ls[2].outcome, "won", "blocked: the next round wins")
+    -- its first try is the third of the band: later dice than the two before it
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].dice ~= g.skirmishPlays[1].dice, true,
+          "blocked: the retry plays on later dice")
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].style.memory ~= nil, true,
+          "blocked: the retry remembers the failed tries")
+end
+test_a_blocked_walk_fights_a_skipped_band_again()
+
+-- The blocking band is fought first, not the first band shown (a training band may sit elsewhere)
+local function test_a_blocked_walk_fights_the_blocking_band_first()
+    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true } }
+    local asked = {}
+    local g = stopGame({ "won" }, strong, function(skirmish)
+        if #asked > 0 then return nil end
+        local node = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } }, nil, { 7 })
+        asked[#asked + 1] = node or "none"
+        return node
+    end)
+    Campaign.run(g.api)
+    check(asked[1], 7, "blocked: the band on the way, not the first band shown")
+    -- every band the way's blockers name is skipped out: no unrelated band stands in
+    local rounds = {}
+    local g2 = stopGame({ "dead", "dead", "dead", "dead", "dead", "dead", "dead", "dead" }, strong,
+        function(skirmish)
+            local node = skirmish({ { node = 9, classId = 0x50 }, { node = 7, classId = 0x51 } }, nil, { 7 })
+            rounds[#rounds + 1] = node or "none"
+            return node
+        end)
+    Campaign.run(g2.api)
+    check(rounds[#rounds], "none", "blocked: the blocking band's rounds run out, the stop ends")
+    for _, n in ipairs(rounds) do
+        if n ~= "none" and n ~= 7 then check(n, 7, "blocked: only the blocking band is fought") end
+    end
+end
+test_a_blocked_walk_fights_the_blocking_band_first()
+
+-- Tries a band cost are counted as used, not assumed SKIRMISH_TRIES a round: a try that crashes
+-- ends the round after one, and the next round is on the dice after it
+local function test_a_blocked_walk_counts_the_tries_used()
+    local asked, again = {}, false
+    local g = stopGame({ "crashed", "won" }, GROWING, function(skirmish)
+        local bands = { { node = 9, classId = 0x50 } }
+        if again then return nil end
+        local node = skirmish(bands)
+        if node then return node end
+        again = true
+        return skirmish(bands, nil, { 9 })
+    end)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 2, "tries used: the crashed try, then the next round's first")
+    check(g.skirmishPlays[2] and g.skirmishPlays[2].dice, Campaign.diceFor(2),
+          "tries used: the next round is on the dice of the second try, not the third")
+end
+test_a_blocked_walk_counts_the_tries_used()
+
+-- A band skipped at one stop that blocks the next is fought on later dice, remembering its failed
+-- tries: the count and the memory live with the band, not the stop
+local function test_a_skipped_band_keeps_its_tries_across_stops()
+    local g = stopGame({ "dead", "dead", "won" }, GROWING, function(skirmish, g, story)
+        local bands = { { node = 9, classId = 0x50 } }
+        if story == 1 then return skirmish(bands) end
+        if g.fought2 then return nil end
+        g.fought2 = true
+        return skirmish(bands, nil, { 9 })
+    end, 3)
+    Campaign.run(g.api)
+    check(#g.skirmishPlays, 3, "across stops: two tries at the first stop, one at the next")
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].dice, Campaign.diceFor(3),
+          "across stops: the band's third try is on the third try's dice")
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].style.memory ~= nil, true,
+          "across stops: it remembers the tries the earlier stop lost")
+end
+test_a_skipped_band_keeps_its_tries_across_stops()
+
+-- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
+-- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
+-- and the line says what was put away. Run against a convoy the fake keeps.
+local function test_a_skirmish_walls_its_escorts()
+    local g = skirmishGame({ "won" }, GROWING, 3)
+    local bags, _, counts = armBags(g)
     Campaign.run(g.api)
     local l = after(g, 1)[1]
     local deploy = {}
@@ -1629,7 +1712,7 @@ local function test_a_skirmish_walls_its_escorts()
     local given = 0
     for _, x in ipairs(g.lines) do given = given + #(x.escorts_unarmed or {}) end
     local last = g.lines[#g.lines]
-    check(takes, given - #(last.escorts_unarmed or {}), "wall: each weapon goes back at the next prep")
+    check(counts.takes, given - #(last.escorts_unarmed or {}), "wall: each weapon goes back at the next prep")
     local pending = {}
     for _, a in ipairs(last.escorts_unarmed or {}) do pending[a.unit] = true end
     for _, id in ipairs(put) do

@@ -418,6 +418,7 @@ WANTED = [
                                 # +11 (the lord), nodes[] state +30 (bit 0 open, 4 bytes each)
     'gWMNodeData',              # struct GMapNodeData[] (stride 0x20): armory +0C, vendor +10,
                                 # secretShop +14, x +18, y +1A
+    'gUnknown_0201AFF0',        # the node links (GMapNodeLink x8 bytes) the game's route searches walk
     'GetNextUnclearedNode',     # the node of the next story chapter (worldmap_path.c)
     'GetBattleMapKind',         # story, dungeon or skirmish: a skirmish is a Rout (worldmap_path.c)
     'MakeNewItem',              # an item at full uses, as the shop makes its stock (bmitem.c)
