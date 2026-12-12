@@ -505,6 +505,12 @@ end
 -- The skirmish's record is its own `SKIRMISH <json>` line: never a BOTRUN line, never a chapter
 -- attempt, so a lap's chapter records stay comparable with one played without skirmishes.
 M.SKIRMISH_TRIES = 2
+-- A band the story walk is blocked by must be beaten to go on, so a band given up as skipped is
+-- fought again (on later dice, remembering the failed tries) up to this many rounds of
+-- SKIRMISH_TRIES; then the campaign stops with the reason (a bot fault, never an imputed win)
+M.BLOCKED_ROUNDS = 3
+-- the units a blocking band's fight fields when the game sets no deploy cap
+M.BLOCKED_TEAM = 8
 
 -- A retry's style.memory from the failed attempts' timelines (`list`, oldest first): its own
 -- list, so no reader edits the one kept; nil for none (attempt 1, or an attempt alone). The
@@ -645,7 +651,8 @@ function M.run(api)
         -- nodes skipped; `cur`, the skirmish under way: its node, the state kept before the walk,
         -- its tries, reloads, the growth before it and the trainees still behind
         local function newStop(after)
-            return { after = after, done = false, count = 0, skipped = {}, unreached = {} }
+            return { after = after, done = false, count = 0, skipped = {}, unreached = {},
+                     rounds = {}, memories = {} }
         end
         local stop, cur = newStop(nil), nil
         local function behind(growth)
@@ -662,20 +669,29 @@ function M.run(api)
         local skirmishLine   -- below: each skirmish's line
         -- `refused`: arrive asks again after the walk to the band chosen (cur) was refused, with
         -- the bands still left; that band is written off as unreached and skipped
-        local function choose(monsters, refused)
+        -- `blocked`: the walk to the next story node was refused (a band stands on its way), so
+        -- a band is fought whatever the stop's training says: no trainee, the six skirmishes
+        -- spent, or a stop already done (runs l828: three stops ended at the cap with a band left
+        -- on the way and the cursor cycled until the boot allowance ran out)
+        local function choose(monsters, refused, blocked)
             if refused and cur then
                 skirmishLine("unreached", refused, {}, nil)
                 -- unreached from where the lord stands: a skirmish fought moves it, so the band
                 -- is offered again after one (stop.unreached is cleared then)
                 stop.unreached[cur.node], cur = true, nil
             end
-            if stop.done or api.only or not api.growth then return nil end
+            if api.only or not api.growth then return nil end
+            -- a try under way (cur) is asked again after its reload whatever the stop says
+            if stop.done and not cur and not blocked then return nil end
             if not cur then
                 local growth = api.growth()
                 if not stop.trainees then
                     stop.trainees = M.skirmishTrainees(Bot, growth, carried)
-                    stop.before = growth
-                    if not stop.trainees then stop.done = true; return nil end
+                    stop.before = stop.before or growth
+                    if not stop.trainees then
+                        if not blocked then stop.done = true; return nil end
+                        stop.trainees = { ids = {}, target = 0 }
+                    end
                 end
                 local left = behind(growth)
                 local band
@@ -684,7 +700,15 @@ function M.run(api)
                         band = band or m
                     end
                 end
-                if stop.count >= M.SKIRMISHES_PER_STOP or #left == 0 or not band then
+                -- a blocking band given up on is the way's only hope when no other is left
+                if blocked and not band then
+                    for _, m in ipairs(monsters) do
+                        if not stop.unreached[m.node] and (stop.rounds[m.node] or 0) < M.BLOCKED_ROUNDS then
+                            band = band or m
+                        end
+                    end
+                end
+                if (not blocked and (stop.count >= M.SKIRMISHES_PER_STOP or #left == 0)) or not band then
                     api.log(string.format("campaign: the stop after chapter %s trains no more (%d "
                         .. "skirmishes, %d trainees behind, %s)", tostring(stop.after), stop.count,
                         #left, band and "a band left" or "no band left"))
@@ -693,7 +717,14 @@ function M.run(api)
                 end
                 cur = { node = band.node, tower = band.tower, token = api.keep(), tries = {}, reloads = 0,
                         deathsReloaded = 0, clock = os.clock(), before = growth, behind = left,
-                        memory = {} }
+                        memory = {}, blocked = blocked or nil,
+                        -- tries this band had before (a blocking band fought again): the next
+                        -- ones are on later dice and remember the failed ones' timelines
+                        prior = (stop.rounds[band.node] or 0) * M.SKIRMISH_TRIES }
+                if stop.memories[band.node] then
+                    cur.memory = table.move(stop.memories[band.node], 1, #stop.memories[band.node], 1, {})
+                end
+                stop.skipped[band.node] = nil
             end
             api.log(string.format("campaign: skirmish %d at node %d after chapter %s, try %d; "
                 .. "trainees behind %s", stop.count + 1, cur.node, tostring(stop.after),
@@ -729,7 +760,7 @@ function M.run(api)
             api.emit(M.SKIRMISH_PREFIX .. Json.encode({
                 campaign = info.campaign, game = info.game, seed = info.seed,
                 after_chapter = stop.after, index = stop.count + 1, node = cur.node,
-                tower = cur.tower,
+                tower = cur.tower, blocked = cur.blocked,
                 chapter = cur.chapter, trainees = stop.trainees, behind = cur.behind,
                 training = cur.training,
                 units = deploy, outcome = outcome, why = why,
@@ -755,16 +786,21 @@ function M.run(api)
                 need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0,
                                                    api.convoy(roster0) or {}))
             end
-            local train = { table.unpack(cur.behind, 1, math.min(#cur.behind, M.SKIRMISH_TRAINEES)) }
+            -- a band that blocks the story walk is beaten, not trained on: the strongest units to
+            -- the deploy cap, every weapon in hand, no trainee's kills to leave (runs wm764c/d:
+            -- the trainee wall lost 3 to 4 units to node 10's band on every try)
+            local train = cur.blocked and {}
+                or { table.unpack(cur.behind, 1, math.min(#cur.behind, M.SKIRMISH_TRAINEES)) }
             local first = { table.unpack(train) }
+            local escorts = cur.blocked and (cap or M.BLOCKED_TEAM) or M.SKIRMISH_ESCORTS
             -- the other trainees still behind are no escort: they wait for the next skirmish
-            for _, id in ipairs(M.escorts(api.growth(), carried, cur.behind,
-                                          stop.trainees.target, M.SKIRMISH_ESCORTS)) do
+            for _, id in ipairs(M.escorts(api.growth(), carried, cur.blocked and {} or cur.behind,
+                                          cur.blocked and 0 or stop.trainees.target, escorts)) do
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,
-                                       #train + M.SKIRMISH_ESCORTS, train, unarmed,
-                                       chestsSeen)
+                                       #train + escorts, (not cur.blocked) and train or nil,
+                                       unarmed, chestsSeen)
             if not team then return nil, bwhy end
             cur.unarmed, cur.rearmed = team.unarmed or {}, #(team.rearmed or {})
             cur.training = train
@@ -776,8 +812,8 @@ function M.run(api)
             -- lost three units to enemies the first had seen, in fog, with no memory of them)
             style.memory = M.memoryOf(cur.memory)
             local n = #cur.tries + 1
-            local dice = api.advanceDice(M.diceFor(n))
-            local rec = api.play(style, {}, n, team.pick, dice)
+            local dice = api.advanceDice(M.diceFor(n + cur.prior))
+            local rec = api.play(style, {}, n + cur.prior, team.pick, dice)
             local dead = {}
             for _, d in ipairs(rec.deaths or {}) do
                 if d.faction == "blue" then dead[#dead + 1] = d.charId end
@@ -809,6 +845,8 @@ function M.run(api)
                 skirmishLine("skipped", string.format("%d tries, the last %s with %d lost",
                     n, tostring(rec.outcome), #dead), team.deploy, nil)
                 stop.skipped[cur.node] = true
+                stop.rounds[cur.node] = (stop.rounds[cur.node] or 0) + 1
+                stop.memories[cur.node] = cur.memory
                 stop.count, cur = stop.count + 1, nil
             end
             return true

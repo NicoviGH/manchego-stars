@@ -1462,6 +1462,117 @@ local function test_a_refused_band_gives_way_to_the_next()
 end
 test_a_refused_band_gives_way_to_the_next()
 
+-- The walk to the next story node refused (a band on the way): the stop fights a band even when
+-- it trains no more, with no trainee behind or the stop already done (runs l828)
+local function test_a_blocked_walk_fights_a_band_the_stop_would_skip()
+    local strong = { { charId = 0x01, level = 5, exp = 0, promoted = false, expLevel = 5, forced = true },
+                     { charId = 0x03, level = 9, exp = 0, promoted = true, expLevel = 29 } }
+    local g = skirmishGame({ "won" }, strong, 0)
+    local story, asked = 0, {}
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            local bands = { { node = 9, classId = 0x50 } }
+            -- the stop's own question: no trainee behind, nothing to train
+            asked[#asked + 1] = skirmish(bands) or "none"
+            -- the story walk was refused: the same bands, asked as a clearing
+            local node = skirmish(bands, nil, true)
+            asked[#asked + 1] = node or "none"
+            g.stopDone = true
+            if node then return { chapter = 40, skirmish = { node = node } } end
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(table.concat(asked, ","), "none,9", "blocked: no trainee, yet the band on the way is fought")
+    check(#g.skirmishPlays, 1, "blocked: one skirmish played")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "won", "blocked: won")
+    check(ls[1] and ls[1].blocked, true, "blocked: its line says it cleared the way")
+    -- beaten, not trained on: every unit the cap allows (the fake's cap 4), none unarmed
+    local fielded = 0
+    for _, u in ipairs(g.skirmishPlays[1].pick.units or {}) do
+        if u.why ~= "benched" then fielded = fielded + 1 end
+    end
+    check(fielded, 4, "blocked: the deploy cap fights, not the trainee wall of three")
+    check(next(ls[1].escorts_unarmed or {}), nil, "blocked: no weapon put away")
+end
+test_a_blocked_walk_fights_a_band_the_stop_would_skip()
+
+local function test_a_blocked_walk_ignores_the_stops_cap()
+    local g = skirmishGame({ "won", "won" }, GROWING, 0)
+    local story, asked = 0, {}
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            local cap = Campaign.SKIRMISHES_PER_STOP
+            -- a stop that has spent its skirmishes trains no more ...
+            local node = skirmish({ { node = 9, classId = 0x50 } })
+            if g.fought == nil then
+                asked[#asked + 1] = node or "none"
+                g.fought = 0
+            end
+            if g.fought < cap and node then
+                g.fought = g.fought + 1
+                return { chapter = 40, skirmish = { node = node } }
+            end
+            -- ... but a blocked walk still fights the band
+            node = skirmish({ { node = 7, classId = 0x51 } }, nil, true)
+            asked[#asked + 1] = node or "none"
+            g.stopDone = true
+            if node then return { chapter = 40, skirmish = { node = node } } end
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(asked[#asked], 7, "blocked: asked after the stop's cap, the band on the way is fought")
+    local ls = after(g, 1)
+    check(#ls, Campaign.SKIRMISHES_PER_STOP + 1, "blocked: the cap's skirmishes and the clearing one")
+    check(ls[#ls].blocked, true, "blocked: the last one cleared the way")
+end
+test_a_blocked_walk_ignores_the_stops_cap()
+
+-- A band that blocks the story walk and was given up on (two tries lost) is fought again, on
+-- later dice, until BLOCKED_ROUNDS rounds are spent
+local function test_a_blocked_walk_fights_a_skipped_band_again()
+    local g = skirmishGame({ "dead", "dead", "won" }, GROWING, 0)
+    local story, asked = 0, {}
+    g.api.arrive = function(route, skirmish)
+        if story == 1 and skirmish and not g.stopDone then
+            local bands = { { node = 9, classId = 0x50 } }
+            local node = skirmish(bands)
+            if node then return { chapter = 40, skirmish = { node = node } } end
+            -- the first fight left the band skipped: the story walk is blocked by it
+            if not g.cleared then
+                node = skirmish(bands, nil, true)
+                asked[#asked + 1] = node or "none"
+                g.cleared = true
+                if node then return { chapter = 40, skirmish = { node = node } } end
+            end
+            g.stopDone = true
+        end
+        story = story + 1
+        if story > 2 then return "end" end
+        g.at, g.attempt = story, 0
+        return { chapter = story }
+    end
+    Campaign.run(g.api)
+    check(asked[1], 9, "blocked: the skipped band is fought again")
+    local ls = after(g, 1)
+    check(ls[1] and ls[1].outcome, "skipped", "blocked: the first round is skipped")
+    check(ls[2] and ls[2].outcome, "won", "blocked: the next round wins")
+    -- its first try is the third of the band: later dice than the two before it
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].dice ~= g.skirmishPlays[1].dice, true,
+          "blocked: the retry plays on later dice")
+    check(g.skirmishPlays[3] and g.skirmishPlays[3].style.memory ~= nil, true,
+          "blocked: the retry remembers the failed tries")
+end
+test_a_blocked_walk_fights_a_skipped_band_again()
+
 -- A skirmish's wall (Bot.unarm): before it the escorts put their weapons in the convoy, all but
 -- the strongest; the trainee keeps its own. Each goes back at the next prep screen (Bot.rearm),
 -- and the line says what was put away. Run against a convoy the fake keeps.
