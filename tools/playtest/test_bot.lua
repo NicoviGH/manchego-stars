@@ -13864,16 +13864,20 @@ local function wears(hp, o, ...)
 end
 
 -- Where A ends, and whether the wear reads the march into reach as a later death: "1,0 worn"
--- when the march is played and its `wear` reads a death, "1,0 safe" when it reads none, "0,0
--- ..." when A holds. Since ADR 0515 the cap reads the next phase alone and the wear ranks the
--- admitted plans after the value, so the march (more progress) is played either way; the wear
--- tests read what it saw.
+-- when the march is played and its `wear` reads a death, "1,0 safe" when it reads none, "1,0
+-- unread" when the wear's budget skipped it (`wear_unread`: unknown, not safe), "0,0 ..." when
+-- A holds. Since ADR 0515 the cap reads the next phase alone and the wear ranks the admitted
+-- plans after the fog, so the march (more progress) is played either way; the wear tests read
+-- what it saw.
 local function marchWorn(a, plan)
     local march
     for _, c in ipairs(plan and plan.considered or {}) do
         if c.acts[1] == "1>wait@1,0>nil" then march = c end
     end
-    return at(a) .. ((march and (march.rank.wear or 0) > Planner.DUST) and " worn" or " safe")
+    local rank = march and march.rank or {}
+    local read = (rank.wear_unread or 0) > 0 and " unread"
+        or (rank.wear or 0) > Planner.DUST and " worn" or " safe"
+    return at(a) .. read
 end
 
 -- test_a_struck_unit_no_heal_reaches_is_judged_on_three_phases (ADR 0421): one blow of
@@ -13910,6 +13914,25 @@ do
     check(cost.look.wear > 0, true, "wear: its second phases are counted")
     check(cost.look.calls, 0, "wear: outside the lookahead's budget")
     check(plan.lookahead.calls, 0, "wear: the plan's lookahead made no call")
+
+    -- test_a_remembered_worn_unit_caps_on_two_phases_not_the_wear (ADR 0514, 0515): a retry
+    -- that saw A die on turn 5 reads A's cap over the next phase and the lookahead's second
+    -- (`1 - (1 - first)(1 - second)`): 0 here, the two blows of 12 leave 3 of 27 HP. The wear's
+    -- third blow (A's `die`, 1) is not in it, so the march is admitted and played
+    do
+        local b2, s2, st2 = wears()
+        b2.turn = 3
+        st2.memory = { attempts = { { deaths = { { charId = 0x01, faction = "blue", turn = 5 } } } } }
+        local a2, p2 = Planner.plan(B, b2, s2, st2)
+        local pr = p2.protected[1]
+        check(p2.lookahead.remembered, true, "remembered worn: the second phase read for A")
+        check(pr.remembered and (pr.wear or 0) > Planner.DUST, true,
+              "remembered worn: A is both remembered and worn-read")
+        check(tostring(pr.capDie) .. " " .. pr.die,
+              tostring(Planner.either(pr.first, pr.second)) .. " 1",
+              "remembered worn: its cap is the next phase and the second, the wear not in it")
+        check(at(a2), "1,0", "remembered worn: the march, safe on both phases, is played")
+    end
 
     -- test_the_worn_unit_makes_no_kill_in_the_reply (ADR 0496, run wl1): the wear's second
     -- phase is asked with its worn units named, so the army's reply steps them out of reach
@@ -14103,6 +14126,7 @@ do
     check(cost.look.wear_skipped > 0, true, "wear: the plans left unread are counted")
     check(plan.lookahead.wear_skipped, cost.look.wear_skipped, "wear: and recorded on the plan")
     check(plan.rank.wear_unread, 1, "wear: the march's later death is unknown, not 0")
+    check(marchWorn(a, plan), "1,0 unread", "wear: a skipped read is neither worn nor safe")
     -- the decision's own cap holds whatever the attempt has left
     local was = Planner.WEAR_DECISION
     Planner.WEAR_DECISION = 0

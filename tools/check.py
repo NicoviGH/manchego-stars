@@ -96,8 +96,8 @@ DEAD_CONCEPTS = [
     # the curve
     r'\bleast (far )?above the curve\b',
     # retired by ADR 0515 (#764): admission reads the next enemy phase alone; the wear only
-    # ranks
-    r'reads\s+the\s+next\s+(?:enemy\s+)?phase\s+and\s+the\s+wear',
+    # ranks ("the cap reads / admitted on the next phase and the wear", any wording)
+    r'next\s+(?:enemy\s+)?phase\s+and\s+the\s+wear',
     # retired by ADR 0513 (#711): the prep shop sells a money item for a wanted plan the purse
     # cannot pay (Bot.sales), so the record's `sold` is no longer always empty
     r'\(none: nothing is sold\)',

@@ -20,11 +20,14 @@ alone: `pr.capDie`, set by `admit()`'s first call, before the wear or the lookah
 - the `fallback_sacrifice` anomaly's `max_die` (`M.capMax`). The rank's wider `max_die`, with
   the wear and the lookahead in it, is kept beside it as `max_die_all`.
 
-The lookahead's second phase stays out of admission, as ADR 0470 decided, with ADR 0514's one
-exception unchanged: on a retry, a unit the army lost on an earlier attempt has its cap and its
-first excess read over both phases once the lookahead reaches it (`Timeline.lossesFrom`, on its
-own budget). That `capDie` is set where the lookahead reads the second phase, from the next
-phase's own reading, so this rule leaves it reading both.
+The lookahead's second phase stays out of admission, as ADR 0470 decided, but for ADR 0514's
+one exception: on a retry, a unit the army lost on an earlier attempt has its cap and its first
+excess read over two phases once the lookahead reaches it (`Timeline.lossesFrom`, on its own
+budget). That reading changes here. It is now the next phase and the lookahead's second,
+`1 - (1 - first)(1 - second)`. Before, it folded the second phase into `pr.die`, which already
+held the next phase and the wear; for a worn unit that counted the second phase twice (once in
+the wear, once again) and the wear's third phase too. A remembered worn unit's cap no longer
+sees the third phase.
 
 The wear is still computed and recorded (`pr.wear`, `pr.die`). It now ranks:
 - among admitted plans, as the summed later death (`rank.wear`), a tie-breaker placed after the
@@ -74,13 +77,24 @@ Nicolas dropped the families and kept this change (#828). In that replay the wea
 admitted 4 plans the wear would have rejected; the first, on turn 3, is where play first split
 from the baseline.
 
-**Tests.**
-- `test_bot.lua`: the wear tests read the march through `marchWorn` ("1,0 worn"): the march into
-  reach is admitted, its `rank.wear` is 1, the played record's `capDie` and `die` read "0 1",
-  and a death is graded on the next phase's 0 (`deathRead`). A plan past the wear's budget has
-  `wear_unread` 1. The rank tests: among admitted plans the less wear first, after the
-  progress, and a plan the wear read before one its budget skipped. ADR 0514's lookahead test
-  (`a unit the retry remembers losing`) still admits on the two-phase reading.
+**Tests.** Each of these fails with main's `planner.lua` and `botrun.lua` (24 assertions):
+- `test_bot.lua`, the rank: among admitted plans the less wear first; a plan the wear read
+  before one its budget skipped.
+- `test_bot.lua`, the wear tests read through `marchWorn` ("1,0 worn"; "1,0 unread" for a read
+  the budget skipped): the march into reach is admitted and played, its `rank.wear` is 1, the
+  played record's `capDie` and `die` read "0 1", a death is graded on the next phase's 0
+  (`deathRead`), and a plan past the wear's budget has `wear_unread` 1. Every heal and staff
+  case that reads "1,0 worn".
+- `test_bot.lua`, `test_a_remembered_worn_unit_caps_on_two_phases_not_the_wear`: a unit both
+  remembered (ADR 0514) and worn-read has `capDie` = the next phase with the second, not its
+  `die` (the wear's 1), and its march is played. It also fails with the exception reading
+  `pr.die`.
 - `test_botrun.lua`: `capMax`, and the fallback anomaly's `max_die` (0.3) apart from its
   `max_die_all` (0.9).
-Each fails without the change.
+
+These are guards and pass on both sides:
+- `test_bot.lua`: the rank's "wear: after the progress"; the "1,0 safe" cases (a physic of
+  reach 3); ADR 0514's remembered-loss test, whose added checks assert the march is NOT
+  admitted on A's two-phase reading (`first_max_exceed` > 0), the next phase alone being safe.
+- `test_botrun.lua` and `test_montecarlo.py`: the extended-plan grading on `capDie` (ADR 0470),
+  only its comment reworded.

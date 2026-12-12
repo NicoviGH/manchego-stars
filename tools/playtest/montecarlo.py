@@ -3749,8 +3749,9 @@ def death_read(plan, uid, field='die'):
     `field` (a trace from before ADR 0389 kept no `first`); None when it read neither.
 
     `die` reads what admission read: the entry's `capDie` where it has one, as botrun grades a
-    death. Since ADR 0515 `capDie` is on every entry, the next enemy phase alone, while `die`
-    carries the wear and the lookahead's second phase. Before ADR 0515 it was kept only where
+    death. Since ADR 0515 `capDie` is on every entry, the next enemy phase alone (except a unit
+    a retry remembers losing, read over two phases, ADR 0514), while `die` carries the wear and
+    the lookahead's second phase. Before ADR 0515 it was kept only where
     the lookahead extended the plan (ADR 0470), and it included the wear. `first` is the next
     enemy phase alone in both.
 

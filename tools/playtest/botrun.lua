@@ -909,7 +909,8 @@ function M.givenCounter(die, counter)
 end
 
 -- The largest death plan `plan` read for a protected unit as admission reads it (Board.capDie:
--- the next phase's, ADR 0470, 0515), 0 for a plan that protects none.
+-- the next phase alone, ADR 0470, 0515, except a unit a retry remembers losing, read over two
+-- phases, ADR 0514), 0 for a plan that protects none.
 function M.capMax(plan)
     local most = 0
     for _, pr in ipairs(plan and plan.protected or {}) do most = math.max(most, Board.capDie(pr)) end
@@ -918,8 +919,8 @@ end
 
 -- The death chance plan `plan` read for unit slot `id` once its own acts were played: its
 -- `protected` entry's weighted `capDie`, else `die` (what Planner.admit tests against the cap:
--- every way of the judged phase, never the wear or the lookahead's second phase, ADR 0470,
--- 0515), given the unit lived through the plan's own counters (M.givenCounter), else its
+-- every way of the judged phase alone, never the wear, nor the lookahead's second phase except
+-- for a unit a retry remembers losing, read over two phases: ADR 0470, 0514, 0515), given the unit lived through the plan's own counters (M.givenCounter), else its
 -- predict's for a unit it does not protect; nil when the plan read neither. montecarlo.py's
 -- death_read is its Python twin, for the traces.
 function M.deathRead(plan, id)

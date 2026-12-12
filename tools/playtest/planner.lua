@@ -114,8 +114,8 @@
 -- branches = { { p, die } } per way the judged phase went, cap, second (the
 -- lookahead's second phase's chance, when extended; `die` then counts both, but for a unit the
 -- wear read, whose `die` is the wear's reading of the later phases alone), capDie (the next
--- phase's death alone, which admission, the idle rule and the reseat read: ADR 0470, 0515),
--- wear (what the
+-- phase's death alone, except a unit a retry remembers losing, read over two phases: ADR 0514;
+-- what admission, the idle rule and the reseat read: ADR 0470, 0515), wear (what the
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
 -- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
@@ -364,11 +364,11 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- Whether complete plan rank `a` ranks before `b` (ADR 0384, FR-011 to FR-013). Admission
 -- first, which reads the next enemy phase alone, never the wear or the lookahead's second
 -- phase but for a unit a retry remembers losing (ADR 0470, 0514, 0515). Over the cap, the
--- smaller chance of a game over first: a lord's death is no risk among others, it ends the chapter (Nicolas, 2026-11-01); then, once the bot's own stall
--- reading has fired (opts.idle, ADR 0439), a plan that advances the level before an idle one
--- (`idle`: a hold, or a march over the cap; an under-cap march is not idle, ADR 0458); then
--- the smallest largest excess,
--- then summed excess, then largest death chance. Each of those is read on the next enemy
+-- smaller chance of a game over first: a lord's death is no risk among others, it ends the
+-- chapter (Nicolas, 2026-11-01); then, once the bot's own stall reading has fired (opts.idle,
+-- ADR 0439), a plan that advances the level before an idle one (`idle`: a hold, or a march over
+-- the cap; an under-cap march is not idle, ADR 0458); then the smallest largest excess, then
+-- summed excess, then largest death chance. Each of those is read on the next enemy
 -- phase first (`first_*`) and on both phases only to break its ties: the lookahead's second
 -- phase has our units stand still another round, and over Manchego Stars ch03's pilots its readings
 -- came true 0 of 8 times where the next phase's were about right, so ranking by both let a
