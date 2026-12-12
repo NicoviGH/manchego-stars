@@ -1710,7 +1710,7 @@ class Suite(unittest.TestCase):
                     assert t['seed'] in self_pins, self_pins
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=(
-                suite, simdirs, lambda: {'vanilla': {'last': [99]}, 'ours': {}})), \
+                suite, simdirs, lambda game=None: {'vanilla': {'last': [99]}, 'ours': {}})), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(mc.starts_main(mock.Mock(game='vanilla', count=3, jobs=2),
                                             Fake()), 0)
@@ -1754,7 +1754,7 @@ class Suite(unittest.TestCase):
                            'why': 'too long'}
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=(
-                suite, simdirs, lambda: {'vanilla': {'last': [99]}, 'ours': {}})), \
+                suite, simdirs, lambda game=None: {'vanilla': {'last': [99]}, 'ours': {}})), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(mc.starts_main(mock.Mock(game='vanilla', count=1, jobs=1),
                                             Fake()), 1)
@@ -1986,7 +1986,7 @@ class Suite(unittest.TestCase):
             def run(self, tasks):
                 yield {'kind': 'campaign', 'campaign': 'a', 'outcome': 'timeout', 'why': 'slow'}
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), contextlib.redirect_stdout(out):
@@ -2028,7 +2028,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), \
                 mock.patch.object(mc, 'bot_version', return_value='unknown') as read, \
@@ -2057,7 +2057,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         reads = iter(['v330', 'v330+edits'])
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), \
@@ -2082,7 +2082,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         argv = ['resume', '--game', 'vanilla', '--campaigns', 'cs-s4001']
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
@@ -2109,7 +2109,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         argv = ['resume', '--game', 'vanilla', '--tag', 'm1', '--attempts', '2']
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool):
@@ -2574,6 +2574,21 @@ class Suite(unittest.TestCase):
                              instrument='i', check=lambda *a: [])
         self.assertEqual(lines, ['refused: a campaign env cannot be built: 7.json: no record '
                                  'of the twin'])
+
+    def test_a_game_builds_its_env_only_when_it_is_played(self):
+        """A vanilla run never reads the shop states Manchego Stars' env is built from
+        (`shops_from`); they may be gone, and a Manchego Stars run then fails loudly, naming the paths."""
+        gone = [os.path.join(tempfile.gettempdir(), 'no-such-shops-%d' % i) for i in (1, 2)]
+        suite = dict(self.load(self.suite()), shops_from=gone)
+        with mock.patch.object(mc, 'load_suite', return_value=suite), \
+                mock.patch.object(mc, 'simdir', return_value='/x/h'):
+            _suite, _dirs, envs = mc.suite_setup()
+        self.assertEqual(list(envs('vanilla')), ['vanilla'])
+        with self.assertRaises(FileNotFoundError) as err:
+            envs('ours')
+        self.assertTrue(all(p in str(err.exception) for p in gone))
+        with self.assertRaises(FileNotFoundError):
+            envs()   # the suite plays both games: it still needs both
 
     def test_a_campaign_end_without_a_bot_record_is_no_result(self):
         def play(tasks):

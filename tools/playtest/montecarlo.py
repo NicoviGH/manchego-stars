@@ -2966,18 +2966,22 @@ def snapshot_check(suite, envs, instrument, launch=launch, run_root=None, jobs=8
 
 def suite_setup():
     """(suite, simdirs, envs) to play suite starts from, or a refusal: each game plays from its
-    own store, named by the ROM built now. `envs()` builds {game: campaign env}."""
+    own store, named by the ROM built now. `envs(game)` builds {game: campaign env} for that one
+    game, `envs()` for both: a game's env is built only when that game is played, because ours'
+    needs the vanilla campaigns' shop states (`shops_from`), which a vanilla run never reads and
+    may not have kept."""
     import campaign_env
     if os.environ.get('PT_SIMDIR'):
         return ('refused: PT_SIMDIR is set; the suite plays each game from its own store, named '
                 "by the ROM built now (run.sh's simdir)")
     suite = load_suite()
     simdirs = {'vanilla': simdir(True), 'ours': simdir(False)}
+    builders = {'vanilla': lambda: campaign_env.vanilla_env(suite['route']),
+                'ours': lambda: campaign_env.ours_env([os.path.join(REPO, p)
+                                                       for p in suite['shops_from']])}
 
-    def envs():
-        return {'vanilla': campaign_env.vanilla_env(suite['route']),
-                'ours': campaign_env.ours_env([os.path.join(REPO, p)
-                                               for p in suite['shops_from']])}
+    def envs(game=None):
+        return {g: build() for g, build in builders.items() if game in (None, g)}
     return suite, simdirs, envs
 
 
@@ -3151,7 +3155,7 @@ def starts_main(args, pool=None):
     os.makedirs(store, exist_ok=True)
     pool = pool or Pool(jobs=args.jobs, out=os.path.join(store, 'runs.jsonl'))
     # each campaign stops once the last chapter's start is saved: no cell plays past it
-    env = dict(envs()[args.game], last=[last], start_only=last)
+    env = dict(envs(args.game)[args.game], last=[last], start_only=last)
     crashed = 0
     for rec in pool.run(campaign_tasks(env, todo, None, {'cell_starts': True}, vanilla,
                                      STARTS_PREFIX)):
@@ -3423,7 +3427,7 @@ def resume_main(args, pool=None):
         args.tag = default_tag(store, names, version)
     from matrix import ManifestError
     try:
-        tasks = resume_tasks(store, envs()[args.game], names, pins, args.tag, args.chapter,
+        tasks = resume_tasks(store, envs(args.game)[args.game], names, pins, args.tag, args.chapter,
                              args.last, vanilla, args.attempts, args.scout, args.route,
                              seal_at=args.seal_at, start_only=args.start_only)
     except (ValueError, ManifestError, OSError) as err:
@@ -3753,7 +3757,7 @@ def replay_main(args):
         return 1
     suite, simdirs, envs = setup
     try:
-        task = replay_task(rec, suite, envs(), diag, instrument_id())
+        task = replay_task(rec, suite, envs(rec.get('game')), diag, instrument_id())
     except ValueError as err:
         print('refused: %s' % err)
         return 1
