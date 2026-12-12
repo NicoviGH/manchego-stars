@@ -1552,12 +1552,11 @@ objectiveTile = function(ctx, u, objective)
         local fog = ctx.fogRead()
         -- a Rout map's enemies seen this attempt (ghosts) or remembered by a retry, gone into
         -- the fog (every threat is, with none in sight): the nearest whose tile the fog still
-        -- hides. A player who saw where the last
-        -- enemies stood walks there; the nearest hidden tile alone flips as each step reveals it
-        -- (run tr764i: Seth paced between two tiles for ten turns while three enemies he had
-        -- seen held their ground, and the try ended stuck). A tile now seen and empty is no
-        -- goal: the enemy left it. Not on a Defeat Boss map, which marches on the boss alone
-        -- (ADR 0401)
+        -- hides. A player who saw where the last enemies stood walks there; the nearest hidden
+        -- tile alone flips as each step reveals it (run tr764i: Seth paced between two tiles
+        -- for ten turns while three enemies he had seen held their ground, and the try ended
+        -- stuck). A tile now seen and empty is no goal: the enemy left it. Not on a Defeat Boss
+        -- map, which marches on the boss alone (ADR 0401)
         if kind == "rout" then
             for _, e in ipairs(ctx.threats) do
                 local d = manhattan(u.x, u.y, e.x, e.y)
