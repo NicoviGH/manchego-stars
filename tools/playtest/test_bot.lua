@@ -13204,6 +13204,15 @@ do
     check(got and got[3] and not got[1] and not got[0x81], true,
           "remembered loss: blue deaths from this turn on, every attempt")
     check(Planner.rememberedLosses(B.Timeline, nil, 4), nil, "remembered loss: no memory, none")
+    -- one finalist (Planner.FINAL = 1): the march, best on the first phase, dies in the second;
+    -- the hold, outranking it once so read, is asked the second phase too and played (run
+    -- tr764m: the plans that moved Amelia were never asked)
+    local final = Planner.FINAL
+    Planner.FINAL = 1
+    local held, heldPlan = play(memoryOf(0x01, 5), 3)
+    Planner.FINAL = final
+    check(held, "0,0", "lookahead best first: a plan the first phase put second is asked and played")
+    check(heldPlan.lookahead.passed, nil, "lookahead best first: within the room")
 end
 
 -- #712: the lookahead's first phase stages through the same waits, so what its Misc scripts left

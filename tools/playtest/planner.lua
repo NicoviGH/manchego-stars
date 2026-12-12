@@ -116,8 +116,10 @@
 -- admission and the idle rule read: ADR 0470), wear (what the
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
--- { trigger = the kinds M.triggers found | nil, extended, skipped, calls, deep, wear (the wear's
--- calls, ADR 0421), wear_skipped (its plans past the budget) }, audit = the
+-- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
+-- the field), extended, skipped, passed (a plan that outranked the best one asked the second
+-- phase and found no room left), calls, deep, wear (the wear's calls, ADR 0421), wear_skipped
+-- (its plans past the budget) }, audit = the
 -- failure audit's (FR-020): { offered_n = how many acts Bot.candidates offered, mend_rounds =
 -- { before, now } (whether a plan judged without the mend's later rounds was under the cap,
 -- and whether the played one is: #510 PR A), visibility =
@@ -4329,7 +4331,8 @@ function M.plan(Bot, board, sight, style, opts)
                 cost.look.skipped_budget = 1
             else
                 local clock = os.clock()
-                for _, st in ipairs(fin) do
+                -- one plan's second phase: its reading folded into its rank
+                local function extend(st)
                     local r = {}
                     if st.wearNext then
                         -- the wear asked this phase (ADR 0421), its worn units stepping in the
@@ -4406,19 +4409,49 @@ function M.plan(Bot, board, sight, style, opts)
                     admit(st)
                     st.extended = true
                 end
+                for _, st in ipairs(fin) do extend(st) end
+                -- the one best progress (pick()'s `behind`) over every judged plan's rank
+                local ranks = {}
+                for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
+                local function rebase() M.rebase(ranks, function(k) return judgedPlans[k].ok end) end
+                local function bestOf()
+                    rebase()
+                    local b = fin[1]
+                    for _, st in ipairs(fin) do
+                        if M.outranks(st.rank, b.rank) then b = st end
+                    end
+                    return b
+                end
+                -- a second phase only adds to a death, a game over and the HP lost, so a plan's
+                -- first-phase rank is the best its second can leave it (a win the second phase
+                -- reads adds value, last in the rank). While a plan never asked the second
+                -- outranks the best finalist so read, it is asked too, best first, within the
+                -- same room: a finalist the second phase drops is no reason to play it over a
+                -- plan the first phase put just behind it (run tr764m: band 6's retry, turn 2,
+                -- read Amelia's four finalists at 1.0 death in the second phase and played one,
+                -- while two plans that moved her, at 0.25, were never asked)
+                best = bestOf()
+                for _, i in ipairs(idx) do
+                    local st = judgedPlans[i].st
+                    if not st.extended then
+                        if not M.outranks(st.rank, best.rank) then break end
+                        local ask = (seizesIn(st) or st.wearNext) and 0 or 1
+                        if asks + ask > room then
+                            look.passed = (look.passed or 0) + 1
+                            break
+                        end
+                        asks = asks + ask
+                        extend(st)
+                        fin[#fin + 1] = st
+                        best = bestOf()
+                    end
+                end
                 cost.look.cpu_s = os.clock() - clock
                 cost.look.extended = 1
                 look.extended = true
-                -- every rank's `behind` from the one best progress, as pick() sets it, then
-                -- the best of the finalists alone: a plan outside them lost to each on the
-                -- first phase, and was never asked the second
-                local ranks = {}
-                for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
-                M.rebase(ranks, function(k) return judgedPlans[k].ok end)
-                best = fin[1]
-                for _, st in ipairs(fin) do
-                    if M.outranks(st.rank, best.rank) then best = st end
-                end
+                -- every rank's `behind` from the one best progress, as pick() sets it, and the
+                -- best of the plans asked the second phase: a plan outside them is outranked by
+                -- it already on the first phase (above)
                 look.reply = best.replied
                 for _, c in ipairs(considered) do
                     for _, st in ipairs(fin) do
