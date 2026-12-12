@@ -366,8 +366,9 @@ end
 function M.admits(d, cap) return d <= cap + M.DUST end
 
 -- Whether complete plan rank `a` ranks before `b` (ADR 0384, FR-011 to FR-013). Admission
--- first, which reads the next enemy phase alone, never the wear or the lookahead's second
--- phase but for a unit a retry remembers losing (ADR 0470, 0514, 0515). Over the cap, the
+-- first: stage 1 reads the next enemy phase and the wear, stage 2 (where no plan passes
+-- stage 1) the next phase alone, neither the lookahead's second phase but for a unit a retry
+-- remembers losing (ADR 0470, 0514, 0515, 0517). Over the cap, the
 -- smaller chance of a game over first: a lord's death is no risk among others, it ends the
 -- chapter (Nicolas, 2026-11-01); then, once the bot's own stall reading has fired (opts.idle,
 -- ADR 0439), a plan that advances the level before an idle one (`idle`: a hold, or a march over
@@ -3831,8 +3832,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         st.rank.game_over = 1 - (1 - st.rank.game_over) * lives
         -- the rank's numbers again, the next phase's own kept (`first_*`, `capDie`): over the
-        -- cap the next phase still ranks first (ADR 0389's amendment), and admission reads it
-        -- alone (ADR 0515). `predict` stays the next phase's: botrun grades each phase against
+        -- cap the next phase still ranks first (ADR 0389's amendment), and stage 2 of admission
+        -- reads it alone (ADR 0515, 0517). `predict` stays the next phase's: botrun grades each phase against
         -- the plan made just before it
         st.rank.wear = wearSum
         if any then admit(st) end
@@ -4677,6 +4678,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- the stage that admitted the played plan: 1 the wear-inclusive read, 2 the next phase's
     -- alone, 0 none (ADR 0517; a fallback is stage 3 in the ADR's count)
     best.rank.admit_stage = best.rank.admitted and stage or 0
+    -- the stage the decision stood at: a plan the playout judge picks over the cap while stage 1
+    -- holds was refused on the wear read, not the next phase's (botrun's fallback anomaly)
+    best.rank.stage = stage
     -- the rule's record: each Visit or Chest offered, and whether the plan played it credited
     -- (its standing chance 0 and the judged phase's 0 too)
     for _, o in ipairs(offered) do

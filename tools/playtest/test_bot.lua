@@ -13226,8 +13226,9 @@ do
     check(plan.lookahead.remembered and cost.look.remembered, 1,
           "remembered loss: the second phase read for it, counted")
     check(plan.protected[1].remembered, true, "remembered loss: its record says why its cap read both")
-    -- since ADR 0515 admission reads the next phase alone, but a remembered loss's cap still
-    -- reads both (ADR 0514): the march, safe on the next phase, is over the cap on the second's
+    -- stage 2 of admission reads the next phase alone (ADR 0515), but a remembered loss's cap
+    -- still reads both (ADR 0514): the march, safe on the next phase, is over the cap on the
+    -- second's
     local march
     for _, c in ipairs(plan.considered or {}) do
         if c.acts[1] == "1>wait@1,0>nil" then march = c end
@@ -13893,6 +13894,7 @@ do
           "wear: the march into reach is over stage 1's cap, which reads the wear")
     check(march and march.rank.admitted2, true, "wear: and under stage 2's, the next phase alone")
     check(plan.rank.admit_stage, 1, "wear: the hold was admitted at stage 1")
+    check(plan.rank.stage, 1, "wear: the decision stood at stage 1")
     check(march and march.rank.wear, 1, "wear: its later death is the rank's `wear`")
     -- the played plan's record: botrun grades a death against `capDie`, the next phase's 0
     check(tostring(plan.protected[1].capDie) .. " " .. plan.protected[1].die, "0 0",
@@ -13927,6 +13929,7 @@ do
         local _, dead = Planner.plan(B, b3, s3, st3)
         check(tostring(dead.rank.admitted) .. " " .. dead.rank.admit_stage .. " " .. tostring(dead.fallback),
               "false 0 FALLBACK_SACRIFICE", "stage 3: no stage admits, the fallback is played")
+        check(dead.rank.stage, 2, "stage 3: the fallback follows stage 2, recorded on the rank")
     end
     check(march and march.rank.max_die, 1, "wear: the third blow's sure death")
     check(march and march.rank.first_max_exceed, 0, "wear: the next phase's own reading is kept")

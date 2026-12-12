@@ -3748,12 +3748,12 @@ def death_read(plan, uid, field='die'):
     (`counter`), else its predict's `die` for a unit it does not protect, or whose entry lacks
     `field` (a trace from before ADR 0389 kept no `first`); None when it read neither.
 
-    `die` reads what admission read: the entry's `capDie` where it has one, as botrun grades a
-    death. Since ADR 0515 `capDie` is on every entry, the next enemy phase alone (except a unit
-    a retry remembers losing, read over two phases, ADR 0514), while `die` carries the wear and
-    the lookahead's second phase. Before ADR 0515 it was kept only where
-    the lookahead extended the plan (ADR 0470), and it included the wear. `first` is the next
-    enemy phase alone in both.
+    `die` reads what botrun grades a death on, and what stage 2 of admission reads: the entry's
+    `capDie` where it has one. Since ADR 0515 `capDie` is on every entry, the next enemy phase
+    alone (except a unit a retry remembers losing, read over two phases, ADR 0514), while `die`
+    carries the wear and the lookahead's second phase, and stage 1 of admission reads `capWear`
+    (ADR 0517). Before ADR 0515 `capDie` was kept only where the lookahead extended the plan
+    (ADR 0470), and it included the wear. `first` is the next enemy phase alone in both.
 
     The twin of botrun.lua's M.deathRead and M.givenCounter: botrun grades the run in Lua, this
     reads the kept traces, and the two must agree (ADR 0454)."""
