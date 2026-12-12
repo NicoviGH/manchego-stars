@@ -14178,6 +14178,46 @@ do
     check(at(a), "0,0", "wear: the decision's cap spent, the unread march fails stage 1")
     check(cost.look.wear_skipped > 0, true, "wear: counted the same")
 
+    -- test_two_marches_one_wear_read_one_skipped (ADR 0517, review of #830): A and C each march
+    -- into reach, a next-phase death of 0 and a later death of 1 for either. The wear's budget
+    -- reads one plan and skips the rest; neither the read march nor the unread one passes stage 1
+    -- (the unread one has no wear read to pass), so the hold, safe on the wear, is played at
+    -- stage 1 rather than a march the wear would refuse
+    do
+        local C = blue(0x02, 1, 0, 1, { hp = 27, minRange = false })
+        local function hitsAt1(plan)
+            local out = {}
+            for _, b in ipairs(plan.blues) do
+                if b.x == 1 then
+                    out[#out + 1] = { target = b.unit.id, takenHit = 100, takenDmg = 12,
+                                      takenHits = 1, takenCrit = 0 }
+                end
+            end
+            return out
+        end
+        local b2, s2, st2 = wears(27, { reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
+                                                  [0x02] = tiles({ 0, 1 }, { 1, 1 }) },
+                                        canExplore = { [0x01] = { ["9,0"] = "visit" },
+                                                       [0x02] = { ["9,0"] = "visit" } },
+                                        enemyPhase = hitsAt1, nextPhase = hitsAt1 }, C)
+        local a2, p2 = Planner.plan(B, b2, s2, st2, { budget = { wear = 1 } })
+        local read, unread = 0, 0
+        for _, c in ipairs(p2.considered) do
+            local r = c.rank
+            if (r.wear or 0) > Planner.DUST then
+                read = read + 1
+                check(r.admitted1, false, "two marches: a march the wear read fails stage 1")
+            elseif (r.wear_unread or 0) == 1 then
+                unread = unread + 1
+                check(r.admitted1, false, "two marches: a march the wear skipped fails stage 1")
+                check(r.admitted2, true, "two marches: and passes stage 2, the next phase safe")
+            end
+        end
+        check(read > 0 and unread > 0, true, "two marches: the budget read one, skipped another")
+        check(p2.rank.admit_stage .. " " .. at(a2), "1 0,0",
+              "two marches: the safe hold keeps stage 1 and is played")
+    end
+
     -- each way the next phase goes, on that way's HP (#629 review): the blow lands in half the
     -- ways only, the likeliest way's strikes are none. Where it lands, two more kill (27 - 36);
     -- where it does not, two leave 3 HP. Read off the likeliest way's strikes, the wear saw 27
