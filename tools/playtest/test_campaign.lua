@@ -1566,6 +1566,22 @@ local function test_a_stop_trains_until_its_bound()
 local function test_the_tower_comes_after_the_bands()
 
 local function test_a_skirmish_retry_remembers_the_failed_tries()
+
+local function test_a_skirmish_try_with_no_timeline_stops_the_campaign()
+    -- a lost try botrun finished with no timeline would shrink the retry's memory unsaid: it
+    -- stops the campaign with its reason, as a chapter's attempt does
+    local g = skirmishGame({ "lost", "won" }, GROWING, 3)
+    local play = g.api.play
+    g.api.play = function(style, ...)
+        local rec = play(style, ...)
+        if style.skirmish then rec.timeline = nil end
+        return rec
+    end
+    local ok, why = Campaign.run(g.api)
+    check(ok, false, "skirmish timeline: a missing one stops the campaign")
+    check(tostring(why):find("no timeline", 1, true) ~= nil, true, "skirmish timeline: and says why")
+end
+test_a_skirmish_try_with_no_timeline_stops_the_campaign()
     -- a try that lost a unit is reloaded; the retry's style carries that try's timeline, as a
     -- chapter's retry does, and the first try none
     local g = skirmishGame({ "lost", "won" }, GROWING, 3)

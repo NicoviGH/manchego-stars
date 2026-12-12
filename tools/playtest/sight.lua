@@ -5849,13 +5849,11 @@ function M.new(outer)
         end
         return out
     end
-    -- the unseen tiles as a set { ["x,y"] = true }, nil when the chapter has no fog: the one
-    -- conversion of s.unseen's list (botrun's explore log asks it each player phase)
+    -- the unseen tiles as a set { ["x,y"] = true }, nil when the chapter has no fog
+    -- (Board.tileSet; botrun's explore log asks it each player phase)
     function s.unseenSet()
         if not s.fogChapter() then return nil end
-        local out = {}
-        for _, t in ipairs(s.unseen()) do out[Board.tileKey(t.x, t.y)] = true end
-        return out
+        return Board.tileSet(s.unseen())
     end
 
     function s.opens(u, terrain)

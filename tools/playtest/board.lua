@@ -797,7 +797,7 @@ function Board.bind(mem, SYM)
         distance = Board.distance, weaponFor = Board.weaponFor, inMap = Board.inMap, place = Board.place,
         freeBeside = Board.freeBeside, memoryKey = Board.memoryKey, playsAsSeen = Board.playsAsSeen,
         terrainHealSkips = Board.terrainHealSkips, addHp = Board.addHp,
-        sortedKeys = Board.sortedKeys, tileKey = Board.tileKey,
+        sortedKeys = Board.sortedKeys, tileKey = Board.tileKey, tileSet = Board.tileSet,
         unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
         statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
         statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
@@ -844,6 +844,13 @@ end
 
 -- a tile's key in a set or map keyed by tile
 function Board.tileKey(x, y) return x .. "," .. y end
+-- A list of tiles ({ x, y }) as a set { ["x,y"] = true }: the one conversion (sight's unseenSet,
+-- Bot.fogRead's `hidden`)
+function Board.tileSet(list)
+    local out = {}
+    for _, t in ipairs(list) do out[Board.tileKey(t.x, t.y)] = true end
+    return out
+end
 
 -- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
 -- is admitted by: the next phase's, kept as `capDie` once the lookahead adds a second (ADR

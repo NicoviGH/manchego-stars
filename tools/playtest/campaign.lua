@@ -31,7 +31,8 @@
 -- (botrun's rec.timeline, timeline.lua: who appeared when and after what, where each enemy
 -- walked, who killed whom, which tile closed when, who left the map), oldest first (#765, ADR
 -- 0467). Every reader asks timeline.lua (the march's hold, the remembered enemies, the pending
--- recruits, the deadlines); nothing here keeps a second copy. Never a dice result.
+-- recruits, the deadlines); nothing here keeps a second copy. Never a dice result. A skirmish's
+-- retry remembers its band's failed tries the same way (M.memoryOf).
 -- One attempt alone (api.only = k, montecarlo.py's pool, #510 step 9 PR F): the k-th style
 -- this chapter start would draw is played, and nothing else. Every attempt loads the same
 -- start state; the style draws restart at each chapter start (api.seed) and never read a
@@ -504,6 +505,14 @@ end
 -- The skirmish's record is its own `SKIRMISH <json>` line: never a BOTRUN line, never a chapter
 -- attempt, so a lap's chapter records stay comparable with one played without skirmishes.
 M.SKIRMISH_TRIES = 2
+
+-- A retry's style.memory from the failed attempts' timelines (`list`, oldest first): its own
+-- list, so no reader edits the one kept; nil for none (attempt 1, or an attempt alone). The
+-- one builder: a chapter's retry and a skirmish's retry both take it
+function M.memoryOf(list)
+    if #list == 0 then return nil end
+    return { attempts = table.move(list, 1, #list, 1, {}) }
+end
 M.SKIRMISH_PREFIX = "SKIRMISH "
 -- A stop plays skirmishes until its trainees reach the curve they were behind, at most
 -- SKIRMISHES_PER_STOP. The game shows at most three bands at once (WM_MONS_AMT; one a stop
@@ -755,9 +764,7 @@ function M.run(api)
             -- a retry remembers what the failed tries showed, as a chapter's retry does (#765):
             -- the reload puts the same band on the same tiles (run tr764i: band 6's second try
             -- lost three units to enemies the first had seen, in fog, with no memory of them)
-            if #cur.memory > 0 then
-                style.memory = { attempts = table.move(cur.memory, 1, #cur.memory, 1, {}) }
-            end
+            style.memory = M.memoryOf(cur.memory)
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n))
             local rec = api.play(style, {}, n, team.pick, dice)
@@ -777,8 +784,15 @@ function M.run(api)
                 stop.count, cur, stop.unreached = stop.count + 1, nil, {}
                 return true
             end
-            -- a try that lost a unit or did not win: the world map before the walk is loaded back
-            if rec.timeline then cur.memory[#cur.memory + 1] = rec.timeline end
+            -- a try that lost a unit or did not win: the world map before the walk is loaded back.
+            -- Every try botrun finished hands its timeline back, as a chapter's attempt does: one
+            -- missing would shrink the retry's memory with nothing said
+            if rec.timeline then
+                cur.memory[#cur.memory + 1] = rec.timeline
+            elseif rec.outcome ~= "crashed" and rec.outcome ~= "timeout" then
+                return nil, string.format("skirmish at node %d try %d: no timeline in its record",
+                                          cur.node, n)
+            end
             cur.reloads = cur.reloads + 1
             cur.deathsReloaded = cur.deathsReloaded + #dead
             local ok, rwhy = api.restore(cur.token)
@@ -933,9 +947,7 @@ function M.run(api)
                 style.trainees = team.trainees
                 -- what the failed attempts before it showed (#765); attempt 1, and any attempt
                 -- alone, has none. Its own list: no reader edits a timeline
-                if #memory.attempts > 0 then
-                    style.memory = { attempts = table.move(memory.attempts, 1, #memory.attempts, 1, {}) }
-                end
+                style.memory = M.memoryOf(memory.attempts)
                 -- after the prep screen and before the first move, so the draws land on the
                 -- play's dice whatever the screens above drew (they run the same every attempt)
                 -- a replay burns what its original's record says (api.diag.dice_advanced; a

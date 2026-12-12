@@ -548,7 +548,8 @@ end
 --     where it went. Counted in full against every unit, every wave read as lethal on every tile
 --     (#713 comment 7087475499: 0.66 to 0.88 on each tile Artur was offered).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
--- unseen: every tile the fog hides }. Its strikes are memoised for the decision.
+-- unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
+-- memoised for the decision.
 -- A sight's odds (sight.odds), or none where a sight carries no odds (a test's bare board).
 local function oddsOf(sight) return sight.odds or function() return 0 end end
 
@@ -731,7 +732,7 @@ function M.fogRead(board, sight, seen)
         if #dists == 0 then return 0 end
         return (odds(dists, hp))
     end
-    return { die = die, unseen = unseen }
+    return { die = die, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
 
 local function context(board, sight)
@@ -1548,26 +1549,25 @@ objectiveTile = function(ctx, u, objective)
     end
     if #ctx.enemies == 0 and ctx.sight.unseen then
         local best, bestD
-        local unseen = ctx.fogRead().unseen
+        local fog = ctx.fogRead()
         -- a Rout map's enemies seen this attempt (ghosts) or remembered by a retry, gone into
-        -- the fog: the nearest whose tile the fog still hides. A player who saw where the last
+        -- the fog (every threat is, with none in sight): the nearest whose tile the fog still
+        -- hides. A player who saw where the last
         -- enemies stood walks there; the nearest hidden tile alone flips as each step reveals it
         -- (run tr764i: Seth paced between two tiles for ten turns while three enemies he had
         -- seen held their ground, and the try ended stuck). A tile now seen and empty is no
         -- goal: the enemy left it. Not on a Defeat Boss map, which marches on the boss alone
         -- (ADR 0401)
         if kind == "rout" then
-            local hidden = {}
-            for _, t in ipairs(unseen) do hidden[tileKey(t.x, t.y)] = true end
             for _, e in ipairs(ctx.threats) do
                 local d = manhattan(u.x, u.y, e.x, e.y)
-                if e.fogged and hidden[tileKey(e.x, e.y)] and (not bestD or d < bestD) then
+                if fog.hidden[tileKey(e.x, e.y)] and (not bestD or d < bestD) then
                     best, bestD = e, d
                 end
             end
             if best then return best end
         end
-        for _, t in ipairs(unseen) do
+        for _, t in ipairs(fog.unseen) do
             local d = manhattan(u.x, u.y, t.x, t.y)
             if not bestD or d < bestD then best, bestD = t, d end
         end

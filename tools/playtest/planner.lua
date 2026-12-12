@@ -3709,9 +3709,10 @@ function M.plan(Bot, board, sight, style, opts)
         for _, sp in ipairs((r.reply or {}).steps or {}) do stepOf[sp.unit] = sp end
         for _, pr in ipairs(st.protected) do
             local more = math.max(0, (all3[pr.id] or 0) - (one[pr.id] or 0))
-            -- every worn unit's read, kept on the trace even when it adds nothing: its next
+            -- each unit this wear read, kept on the trace even when it adds nothing: its next
             -- phase's death, its death through every phase read, the HP the reply begins the
-            -- second at, and the tile it stepped to (#764: a trainee the wear read as safe died)
+            -- second at, and the tile it stepped to (#764: a trainee the wear read as safe died).
+            -- A plan the wear did not read (none worn, a Seize, past its budget) has none
             if worn[pr.id] then
                 local sp = stepOf[pr.id]
                 pr.wear_read = { one = one[pr.id] or 0, all = all3[pr.id] or 0,

@@ -6112,20 +6112,23 @@ end
 -- not the nearer unseen tile; once that tile is seen (the enemy left it) the fog's pull again.
 -- A Defeat Boss map keeps the fog's pull (ADR 0401).
 do
-    local function march(kind, hiddenTile)
+    local function march(kind, hiddenTile, remembered)
         local A = blue(0x01, 0, 0, 0)
         local E = red(0x81, 5, 0, { fogged = true })
-        local o = { objective = { kind = kind },
+        local o = { objective = { kind = kind }, known = remembered and { [0x81] = true } or nil,
                     reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
                     unseen = { { x = 0, y = 3 } } }
         if hiddenTile then o.unseen[#o.unseen + 1] = { x = 5, y = 0 } end
         local sight = sightOf(o)
-        sight.ghostOf = function(u) return u.id == 0x81 and { x = 5, y = 0 } or nil end
+        if not remembered then
+            sight.ghostOf = function(u) return u.id == 0x81 and { x = 5, y = 0 } or nil end
+        end
         return at(B.decide(boardOf(A, E), sight, style("bold")))
     end
     check(march("rout", true), "1,0", "rout march: toward the enemy seen, in fog")
     check(march("rout", false), "0,1", "rout march: its tile seen empty, the fog's pull again")
     check(march("boss", true), "0,1", "rout march: a Defeat Boss map keeps the fog's pull")
+    check(march("rout", true, true), "1,0", "rout march: toward an enemy a retry remembers, in fog")
 end
 
 -- ── The planner ─────────────────────────────────────────────────────────────────────────
@@ -13723,7 +13726,13 @@ do
 
     -- 40 HP outlasts three blows: no death in them, the march goes
     board, sight, st = wears(40)
-    check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: 40 HP outlasts three blows of 12")
+    a, plan = Planner.plan(B, board, sight, st)
+    check(at(a), "1,0", "wear: 40 HP outlasts three blows of 12")
+    -- the trace keeps the read that added nothing (#764): no death in the next phase or after
+    local wr = plan.protected[1].wear_read
+    check(wr and string.format("%s %s", wr.one, wr.all), "0 0",
+          "wear: the read that added nothing is kept on the played plan's record")
+    check(plan.protected[1].wear, nil, "wear: and adds no later death")
 
     -- a heal of its own that brings it back to 27 after the blow of 12: the next phase alone is
     -- read, and no second phase is asked for it
