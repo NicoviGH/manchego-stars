@@ -38,18 +38,21 @@ the turns after it have no safe plan. The stores are the `resume-runs.jsonl` of
    the over-cap order on the next phase's own numbers first).
 
 The stage is the decision's (`restage()` in `Planner.plan`): it is re-read whenever a plan is
-judged, the idle rule turns on, or the lookahead extends a plan, and each plan's rank keeps both
-verdicts (`admitted1`, `admitted2`) with `admitted` the one of the decision's stage, so moving the
-stage needs no new judging. The reseat (ADR 0503) reads the stage's death too.
+judged or the lookahead extends a plan. `admit()` keeps each plan's verdict for both stages
+(`st.stages`: the excess, the idle rule and `admitted`, read once against the state at that call;
+the rank's `admitted1`, `admitted2`), and `settle()` sets `admitted`, `idle` and `capExceed` from the
+stage's. A stage move only settles again; it reads no plan against a later idle rule or best. The idle
+rule turning on (`pick()`) runs `admit()` over every plan, as before. The reseat (ADR 0503) reads the stage's death too.
 
 **Ranking.** Inside the admitted set the order is the one before #828: the wear is not a rank key
 (`wear` and `wear_unread` stay recorded on the rank). ADR 0515's `wear` and `wear_unread` tie-breakers
 are removed. The over-cap order is unchanged: the next phase's own numbers first (`first_*`).
 
-**`wear_unread` plans.** A plan whose wear the budget skipped has no `capWear`, so stage 1 reads the
-next phase alone for it, which is what admission did before #828 for such a plan (the wear was
-simply not read). It can therefore pass stage 1 where an equal plan the wear read does not; the
-budget (`M.WEAR_DECISION`, `M.WEAR_ATTEMPT`) is spent on the plans that rank first.
+**`wear_unread` plans.** A plan whose wear the budget skipped has no wear read to pass: unknown is
+not safe, so it never passes stage 1 (`admitted1` false) and can only be admitted at stage 2. Read as
+before #828 (the next phase alone) it would pass stage 1 where an equal plan the wear read fails, keep
+the decision at stage 1 and play a march the wear refuses (review of #830). The budget
+(`M.WEAR_DECISION`, `M.WEAR_ATTEMPT`) is spent on the plans that rank first.
 
 **The lookahead** uses the same stage as the decision: each extended plan is admitted at the current
 stage (`admit()` then `restage()`), and a stage move re-admits every judged plan.

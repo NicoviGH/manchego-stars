@@ -106,8 +106,8 @@
 -- deaths) and wear_unread (1 when the wear's budget skipped a plan with worn units: its
 -- `wear` is unknown), both recorded, neither ranked (ADR 0517), admitted1 / admitted2 (the
 -- verdict of each admission stage, `admitted` the decision's stage's), admit_stage (on the
--- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), fog (the fog read's summed
--- chance to kill, where the chapter goes on), key }, forfeited = the ids it
+-- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), fog (the fog read's
+-- summed chance to kill, where the chapter goes on), key }, forfeited = the ids it
 -- closes (a row's, "owed:<unit id>" or "stolen:<unit id>"), ledger = Goals.ledger's rows as the plan leaves them (what it forfeits `closed`),
 -- seizeJudged / seizeAdmitted = whether any plan judged took the Seize, and one within the
 -- cap, stuck = Bot.candidates' record of the goals units are blocked from, fallback =
@@ -2657,6 +2657,11 @@ function M.plan(Bot, board, sight, style, opts)
         if stage == 1 then return Board.capDieWear(pr) end
         return capDieOf(pr)
     end
+    -- sets what the decision's stage reads off a plan's kept verdicts (admit() made them)
+    local function settle(st)
+        local v = st.stages[stage]
+        st.capExceed, st.rank.idle, st.rank.admitted = v.capExceed, v.idle and 1 or 0, v.admitted
+    end
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
@@ -2712,13 +2717,14 @@ function M.plan(Bot, board, sight, style, opts)
                 and not (excess == 0 and M.setsLow(nearOf(st), bestNear))
         end
         local idle1, idle2 = idleAt(capExceed1), idleAt(capExceed2)
-        rank.admitted1, rank.admitted2 = under1 and not idle1, under2 and not idle2
-        -- (no `a and b or c` here: b is a boolean)
-        if stage == 1 then
-            st.capExceed, rank.idle, rank.admitted = capExceed1, idle1 and 1 or 0, rank.admitted1
-        else
-            st.capExceed, rank.idle, rank.admitted = capExceed2, idle2 and 1 or 0, rank.admitted2
-        end
+        -- a plan whose wear the budget skipped has no wear read to pass: unknown is no safe
+        -- (ADR 0517), so only stage 2 can admit it
+        if rank.wear_unread == 1 then under1 = false end
+        -- both stages' verdicts, idle read now, kept: a stage move only picks one (settle())
+        st.stages = { { capExceed = capExceed1, idle = idle1, admitted = under1 and not idle1 },
+                      { capExceed = capExceed2, idle = idle2, admitted = under2 and not idle2 } }
+        rank.admitted1, rank.admitted2 = st.stages[1].admitted, st.stages[2].admitted
+        settle(st)
     end
     -- One enemy phase outcome's strikes on `units` ({ id, charId, hp, maxhp?, back?, fought?,
     -- heal? }): per id { d (its chance to die), t (HP taken), sh (HP short at the end, when
@@ -3651,8 +3657,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- the plans themselves, with whether a stalled board lets each be played
     local considered, judgedPlans, playable = {}, {}, {}
     -- The decision's admission stage (ADR 0517): 1 while any plan the game lets be played passes
-    -- the wear-inclusive read, else 2. Moving it re-reads every plan's `admitted` from the
-    -- verdicts admit() kept for both stages.
+    -- the wear-inclusive read, else 2. Moving it only re-picks every plan's stage from the
+    -- verdicts admit() kept for both, so none is read again against a later idle rule or best.
     local function restage()
         local want = 2
         for _, j in ipairs(judgedPlans) do
@@ -3660,7 +3666,7 @@ function M.plan(Bot, board, sight, style, opts)
         end
         if want ~= stage then
             stage = want
-            for _, j in ipairs(judgedPlans) do admit(j.st) end
+            for _, j in ipairs(judgedPlans) do settle(j.st) end
         end
     end
     local function pick()
@@ -3725,9 +3731,10 @@ function M.plan(Bot, board, sight, style, opts)
         if not (sight.nextPhase and st.worn and #st.worn > 0) or seizesIn(st) then return end
         if wearCalls >= wearRoom then
             wearSkipped = wearSkipped + 1
-            -- its later death is unknown, not none: recorded (`wear_unread`), and stage 1 reads
-            -- the next phase alone for it, as before ADR 0515 did for a plan the wear skipped
+            -- its later death is unknown, not none: recorded (`wear_unread`), and it passes
+            -- no wear read, so only stage 2 admits it (ADR 0517)
             st.rank.wear_unread = 1
+            admit(st)
             return
         end
         local clock = os.clock()
@@ -3853,11 +3860,12 @@ function M.plan(Bot, board, sight, style, opts)
     -- the boss together: vanilla Ch16 s4009 a2 (replay `k764k`), Myrrh (charId 0x1E) read 0.155
     -- at Orson (0x6D), Ephraim, Gerik and Saleh 0.011, 0.013 and 0, and the army waited beside
     -- him for 33 turns. One more plan for the rank each time, no ban and no weight (ADR 0396).
-    -- The death is the admission's (readOf, the decision's stage): the striker's counter and the phase's strikes
-    -- alike. It stops once a plan is under the cap, fewer than two strikers are left, the build
-    -- was judged already, or a rebuild leaves the plan's worst death no lower: a death that is
-    -- not the strikes' (a second boss's phase) is not shed by dropping strikers one by one, and
-    -- each try costs a judged phase. So at most one plan per striker, per refused assault.
+    -- The death is the admission's (readOf, the decision's stage): the striker's counter and
+    -- the phase's strikes alike. It stops once a plan is under the cap, fewer than two
+    -- strikers are left, the build was judged already, or a rebuild leaves the plan's worst
+    -- death no lower: a death that is not the strikes' (a second boss's phase) is not shed by
+    -- dropping strikers one by one, and each try costs a judged phase. So at most one plan per
+    -- striker, per refused assault.
     -- the worst death a judged plan admits, over every protected unit
     local function worstDie(st)
         local most = 0

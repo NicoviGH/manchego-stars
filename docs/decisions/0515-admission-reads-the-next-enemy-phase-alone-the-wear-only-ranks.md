@@ -1,6 +1,6 @@
 ---
 id: 515
-title: "Admission reads the next enemy phase alone; the wear only ranks"
+title: "Admission reads the next enemy phase alone; the wear only ranks (amended by ADR 0517: stage 2 of two)"
 date: "2026-12-11"
 section: "Combat System"
 issues: [764, 510]

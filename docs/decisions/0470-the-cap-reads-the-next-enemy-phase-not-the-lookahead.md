@@ -69,3 +69,7 @@ wear and the second phase again, so it now no longer sees the wear's third phase
 still read and recorded, and ranks as a tie-breaker (`rank.wear`) after the fog among admitted
 plans. Of units the wear read at 0.9, 36% died within its three phases. This record's title, "the
 next enemy phase and the wear", is the rule as it stood on 2026-11-24.
+
+**Amended again 2026-12-12 (#764, ADR 0517):** ADR 0515's note above is stage 2 of two.
+Admission reads the wear first (stage 1, as ADRs 0421 and 0495 decided) and the next phase alone
+only where no plan passes it; the wear ranks nowhere.

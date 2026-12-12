@@ -14143,23 +14143,39 @@ do
         end }, H)
     check(at(Planner.plan(B, board, sight, st)), "1,0", "wear: the healer's own way out, one turn")
 
-    -- its own budget spent (the attempt's left, opts.budget.wear): the plan keeps the one-phase
-    -- reading, the march goes, and every plan left unread is counted for botrun's wear_budget
+    -- its own budget spent (the attempt's left, opts.budget.wear): the march's wear is unread,
+    -- which passes no wear read (ADR 0517: unknown is no safe), so the hold that is safe on it
+    -- is played; every plan left unread is counted for botrun's wear_budget
     board, sight, st = wears()
     a, plan, cost = Planner.plan(B, board, sight, st, { budget = { wear = 0 } })
-    check(at(a), "1,0", "wear: no call left, the next phase alone is read")
+    check(at(a), "0,0", "wear: no call left, the unread march fails stage 1 for the safe hold")
     check(cost.look.wear, 0, "wear: no call past the budget")
     check(cost.look.wear_skipped > 0, true, "wear: the plans left unread are counted")
     check(plan.lookahead.wear_skipped, cost.look.wear_skipped, "wear: and recorded on the plan")
-    check(plan.rank.wear_unread, 1, "wear: the march's later death is unknown, not 0")
-    check(marchWorn(a, plan), "1,0 unread", "wear: a skipped read is neither worn nor safe")
+    check(marchWorn(a, plan), "0,0 unread", "wear: a skipped read is neither worn nor safe")
+    -- the unread march passes no wear read, so it can only be admitted at stage 2
+    do
+        local m
+        for _, c in ipairs(plan.considered) do
+            if c.acts[1] == "1>wait@1,0>nil" then m = c end
+        end
+        check(m and m.rank.wear_unread .. " " .. tostring(m.rank.admitted1) .. " "
+              .. tostring(m.rank.admitted2), "1 false true",
+              "wear: the march's later death is unknown, not 0, and not safe at stage 1")
+        -- A on its only tile, the read skipped: stage 1 cannot admit it, stage 2 does
+        local b1, s1, st1 = wears(27, { reach = { [0x01] = tiles({ 1, 0 }) } })
+        b1.units[1].x = 1
+        local _, only = Planner.plan(B, b1, s1, st1, { budget = { wear = 0 } })
+        check(only.rank.wear_unread .. " " .. only.rank.admit_stage, "1 2",
+              "wear: an unread plan is admitted at stage 2, never stage 1")
+    end
     -- the decision's own cap holds whatever the attempt has left
     local was = Planner.WEAR_DECISION
     Planner.WEAR_DECISION = 0
     board, sight, st = wears()
     a, plan, cost = Planner.plan(B, board, sight, st, { budget = { wear = 1000 } })
     Planner.WEAR_DECISION = was
-    check(at(a), "1,0", "wear: the decision's cap spent, the next phase alone is read")
+    check(at(a), "0,0", "wear: the decision's cap spent, the unread march fails stage 1")
     check(cost.look.wear_skipped > 0, true, "wear: counted the same")
 
     -- each way the next phase goes, on that way's HP (#629 review): the blow lands in half the

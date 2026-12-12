@@ -353,7 +353,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0512` | [The playout judge picks by default](decisions/0512-the-playout-judge-picks-by-default.md) | 2026-12-08 | #764 #510 |
 | `0513` | [The shop reserves chest keys for the most chests seen, and sells money for them](decisions/0513-the-shop-reserves-chest-keys-and-sells-money.md) | 2026-12-10 | #711 #764 #510 |
 | `0514` | [A skirmish charges a strong unit's kill the experience the trainees forgo, trains two behind a strong wall, and the...](decisions/0514-a-skirmish-charges-a-strong-kill-the-trainees-forgone-experience.md) | 2026-12-11 | #764 #510 |
-| `0515` | [Admission reads the next enemy phase alone; the wear only ranks](decisions/0515-admission-reads-the-next-enemy-phase-alone-the-wear-only-ranks.md) | 2026-12-11 | #764 #510 |
+| `0515` | [Admission reads the next enemy phase alone; the wear only ranks (amended by ADR 0517: stage 2 of two)](decisions/0515-admission-reads-the-next-enemy-phase-alone-the-wear-only-ranks.md) | 2026-12-11 | #764 #510 |
 | `0516` | [A refused story walk fights the band in the way with the whole team, and a band's map can carry the chapter just played](decisions/0516-a-refused-story-walk-fights-the-band-in-the-way-with-the-whole-team.md) | 2026-12-12 | #764 #510 |
 | `0517` | [Admission has two stages: the wear read first, the next phase alone where no plan passes](decisions/0517-admission-has-two-stages-the-wear-read-first-the-next-phase-alone-where-none-passes.md) | 2026-12-12 | #764 #510 |
 
