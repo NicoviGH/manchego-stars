@@ -3704,8 +3704,20 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
         local any, lives = false, 1
+        -- where the reply stepped each worn unit (the trace's read of the wear, below)
+        local stepOf = {}
+        for _, sp in ipairs((r.reply or {}).steps or {}) do stepOf[sp.unit] = sp end
         for _, pr in ipairs(st.protected) do
             local more = math.max(0, (all3[pr.id] or 0) - (one[pr.id] or 0))
+            -- every worn unit's read, kept on the trace even when it adds nothing: its next
+            -- phase's death, its death through every phase read, the HP the reply begins the
+            -- second at, and the tile it stepped to (#764: a trainee the wear read as safe died)
+            if worn[pr.id] then
+                local sp = stepOf[pr.id]
+                pr.wear_read = { one = one[pr.id] or 0, all = all3[pr.id] or 0,
+                                 hp = (r.hp or {})[pr.id],
+                                 step = sp and { x = sp.x, y = sp.y } or nil }
+            end
             if more > M.DUST then
                 pr.wear, pr.phases = more, st.wearFor[pr.id]
                 pr.die, any = math.min(1, pr.die + more), true
