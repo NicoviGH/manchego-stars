@@ -908,15 +908,23 @@ function M.givenCounter(die, counter)
     return math.max(0, math.min(1, (die - counter) / (1 - counter)))
 end
 
+-- The largest death plan `plan` read for a protected unit as admission reads it (Board.capDie:
+-- the next phase's, ADR 0470, 0515), 0 for a plan that protects none.
+function M.capMax(plan)
+    local most = 0
+    for _, pr in ipairs(plan and plan.protected or {}) do most = math.max(most, Board.capDie(pr)) end
+    return most
+end
+
 -- The death chance plan `plan` read for unit slot `id` once its own acts were played: its
 -- `protected` entry's weighted `capDie`, else `die` (what Planner.admit tests against the cap:
--- every way of the judged phase and the wear, never the lookahead's second phase, ADR 0470),
--- given the unit lived through the
--- plan's own counters (M.givenCounter), else its predict's for a unit it does not protect; nil
--- when the plan read neither. montecarlo.py's death_read is its Python twin, for the traces.
+-- every way of the judged phase, never the wear or the lookahead's second phase, ADR 0470,
+-- 0515), given the unit lived through the plan's own counters (M.givenCounter), else its
+-- predict's for a unit it does not protect; nil when the plan read neither. montecarlo.py's
+-- death_read is its Python twin, for the traces.
 function M.deathRead(plan, id)
     for _, pr in ipairs(plan and plan.protected or {}) do
-        -- the chance admission read (ADR 0470): before the lookahead's second phase, if any
+        -- the chance admission read (ADR 0470, 0515): before the wear and the lookahead
         if pr.id == id then return M.givenCounter(Board.capDie(pr), pr.counter) end
     end
     local p = M.predictOf(plan, id)
@@ -2320,14 +2328,17 @@ function M.run(api)
                                 -- every plan was over the cap: the least likely to end the
                                 -- game, then the least over it, was played.
                                 -- One anomaly a turn, however often the turn replans: `plans`
-                                -- counts them, `max_die` the most any of them accepted
-                                local die = plan.rank and plan.rank.max_die or 0
+                                -- counts them, `max_die` the most any of them accepted as
+                                -- admission reads it (M.capMax), `max_die_all` the rank's,
+                                -- the wear and the lookahead in it
+                                local die, all = M.capMax(plan), plan.rank and plan.rank.max_die or 0
                                 if fallback and fallback.turn == turn then
                                     fallback.plans = fallback.plans + 1
                                     fallback.max_die = math.max(fallback.max_die, die)
+                                    fallback.max_die_all = math.max(fallback.max_die_all, all)
                                 else
                                     fallback = { kind = "fallback_sacrifice", turn = turn,
-                                                 plans = 1, max_die = die }
+                                                 plans = 1, max_die = die, max_die_all = all }
                                     anomaly(fallback)
                                 end
                             end

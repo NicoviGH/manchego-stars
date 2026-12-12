@@ -102,7 +102,9 @@
 -- chapter), progress (the turns it cuts from each unit's way to its goal, summed), behind
 -- (whole turns short of the most progress judged), green_die (allied greens' summed death
 -- chance), value (the judged score), game_over (the chance a unit whose death ends the game
--- dies), max_exceed, sum_exceed, max_die, sum_die, hp_left, fog (the fog read's summed
+-- dies), max_exceed, sum_exceed, max_die, sum_die, hp_left, wear (the wear's summed later
+-- deaths, ADR 0515), wear_unread (1 when the wear's budget skipped a plan with worn units: its
+-- `wear` is unknown), fog (the fog read's summed
 -- chance to kill, where the chapter goes on), key }, forfeited = the ids it
 -- closes (a row's, "owed:<unit id>" or "stolen:<unit id>"), ledger = Goals.ledger's rows as the plan leaves them (what it forfeits `closed`),
 -- seizeJudged / seizeAdmitted = whether any plan judged took the Seize, and one within the
@@ -111,9 +113,9 @@
 -- { id, charId, die, counter (the part of `die` that is the counters to the plan's own acts),
 -- branches = { { p, die } } per way the judged phase went, cap, second (the
 -- lookahead's second phase's chance, when extended; `die` then counts both, but for a unit the
--- wear read, whose `die` is the wear's reading of the later phases alone), capDie (when
--- extended: `die` as it stood before the second phase, the next phase and the wear, which
--- admission and the idle rule read: ADR 0470), wear (what the
+-- wear read, whose `die` is the wear's reading of the later phases alone), capDie (the next
+-- phase's death alone, which admission, the idle rule and the reseat read: ADR 0470, 0515),
+-- wear (what the
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
 -- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
@@ -360,9 +362,9 @@ end
 function M.admits(d, cap) return d <= cap + M.DUST end
 
 -- Whether complete plan rank `a` ranks before `b` (ADR 0384, FR-011 to FR-013). Admission
--- first, which reads the next enemy phase and the wear, never the lookahead's second phase
--- (ADR 0470). Over the cap, the smaller chance of a game over first: a lord's death is no risk
--- among others, it ends the chapter (Nicolas, 2026-11-01); then, once the bot's own stall
+-- first, which reads the next enemy phase alone, never the wear or the lookahead's second
+-- phase but for a unit a retry remembers losing (ADR 0470, 0514, 0515). Over the cap, the
+-- smaller chance of a game over first: a lord's death is no risk among others, it ends the chapter (Nicolas, 2026-11-01); then, once the bot's own stall
 -- reading has fired (opts.idle, ADR 0439), a plan that advances the level before an idle one
 -- (`idle`: a hold, or a march over the cap; an under-cap march is not idle, ADR 0458); then
 -- the smallest largest excess,
@@ -389,8 +391,12 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- chapter (Bot.fogRead), less first. A tie-breaker only: inside the cap it froze the bot on
 -- Ch6, and ranked right after admission it held the army back from the fog until the Bael
 -- reached the Civilians (#510 comments 6780781911, 6781704202); a first attempt cannot know
--- what the fog hides, a retry can (PR B). Last the largest death chance, the summed one, more
--- HP left, and the acts as a stable key.
+-- what the fog hides, a retry can (PR B). Then the wear (`wear`, the summed death the phases
+-- after the next add for the units the turn between cannot heal back, ADR 0421): a tie-breaker
+-- like the fog since admission stopped reading it (ADR 0515: its readings came true about 2.5
+-- times too seldom), a plan whose read the wear's budget skipped (`wear_unread`, 1) after every
+-- plan it read: unknown is no 0. Last the largest death chance, the summed one, more HP left,
+-- and the acts as a stable key.
 local ADMITTED = { { "forfeits", 1 }, { "fell_recruit", 1 }, { "complete", -1 }, { "behind", 1 },
                    { "green_die", 1 }, { "progress", -1 }, { "value", -1 } }
 -- Whether readings `near` (goal id -> turns) set a new low against `best` (the army's best so
@@ -405,8 +411,8 @@ end
 
 function M.outranks(a, b)
     if a.admitted ~= b.admitted then return a.admitted end
-    local order = { { "fog", 1 }, { "max_die", 1 }, { "sum_die", 1 }, { "hp_left", -1 },
-                    { "key", 1 } }
+    local order = { { "fog", 1 }, { "wear_unread", 1 }, { "wear", 1 }, { "max_die", 1 },
+                    { "sum_die", 1 }, { "hp_left", -1 }, { "key", 1 } }
     local lead = {}
     if not a.admitted then
         lead = { { "first_game_over", 1 }, { "idle", 1 }, { "first_max_exceed", 1 },
@@ -2574,12 +2580,6 @@ function M.plan(Bot, board, sight, style, opts)
             greens[#greens + 1] = u
         end
     end
-    -- the rank's admission (FR-009 to FR-011) from each protected unit's death chance against
-    -- the cap: set once the phase is judged, again after the wear and the idle rule, and when
-    -- the lookahead adds a second phase, which changes the rank's numbers but not admission
-    -- (ADR 0470). The first call is the next phase's alone, and its numbers are kept (`first_*`,
-    -- a protected unit's `first`): over the cap they rank ahead of the two-phase ones
-    -- (M.outranks), which the lookahead's call overwrites.
     -- Whether healer `q` (a plan's entry: unit, x, y), from where the plan leaves it, can stand
     -- within reach `r` of `p`'s tile next turn (one of its staves' own reach): a tile 1 to r
     -- away (Manhattan, as the game's staff range), on the map, that its own MOV gets it to.
@@ -2621,12 +2621,6 @@ function M.plan(Bot, board, sight, style, opts)
     local function advancing(st)
         return st.advances and (not st.woundOnly or st.capExceed == 0)
     end
-    -- The cap reads the next enemy phase and the wear (ADR 0421), never the lookahead's second
-    -- phase (ADR 0470): `pr.capDie`, each protected unit's death chance as it stood before the
-    -- lookahead raised `pr.die` (pr.die itself before then). The both-phase excesses below only
-    -- break ties (M.outranks): over 300 stored runs the second phase's readings of 0.05 or more
-    -- summed to 345 deaths where 54 units died, and admitting by them marked plans safe on the
-    -- next phase as over the cap.
     -- the goals' readings on the board plan `st` leaves (nearOn), read once per plan
     local function nearOf(st)
         if not st.nearRead then
@@ -2635,7 +2629,20 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return st.nearRead
     end
-    local capDieOf = Board.capDie   -- the death a protected unit's admission reads
+    -- The rank's admission (FR-009 to FR-011): each protected unit's death chance against its
+    -- cap. admit() runs once the phase is judged, again after the wear, the idle rule and the
+    -- lookahead; only the rank's numbers change on those calls. Admission reads the next enemy
+    -- phase alone (`pr.capDie`, set on the first call with `pr.first` and the rank's `first_*`;
+    -- ADR 0515, amending ADRs 0470, 0421 and 0495), but for a unit a retry remembers losing,
+    -- whose cap reads both phases once the lookahead reaches it (ADR 0514).
+    -- - The lookahead's second phase was never the cap's (ADR 0470): over 300 stored runs its
+    --   readings of 0.05 or more summed to 345 deaths where 54 units died.
+    -- - The wear no longer is. On vanilla Ch19 the next phase's reading came true (read 0.50,
+    --   47% died; read 0.90, 90%), while the wear's three phases read about 2.5 times too high
+    --   (read 0.9, 36% died within them): the army moves, heals and kills between them.
+    -- Both still rank (M.outranks): the wear (`wear`) among admitted plans after the fog, and
+    -- both in the over-cap numbers after the next phase's own (`first_*`).
+    local capDieOf = Board.capDie
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
@@ -2644,7 +2651,9 @@ function M.plan(Bot, board, sight, style, opts)
             true, 0, 0, 0, 0
         local capExceed = 0
         for _, pr in ipairs(st.protected) do
-            if firstCall then pr.first = pr.die end
+            -- the cap's reading is the next phase's alone (ADR 0515): the wear and the
+            -- lookahead raise `pr.die` after this call, never `capDie`
+            if firstCall then pr.first, pr.capDie = pr.die, pr.die end
             local pcap = capOf(pr.charId)
             local over = M.admits(pr.die, pcap) and 0 or pr.die - pcap
             local capDie = capDieOf(pr)
@@ -3404,7 +3413,7 @@ function M.plan(Bot, board, sight, style, opts)
         local rank = { admitted = true, forfeits = #st.forfeited, fell_recruit = fellRecruit, complete = won,
                        progress = gain, green_die = greenDie, value = judged, game_over = 0,
                        max_exceed = 0, sum_exceed = 0, max_die = 0, sum_die = 0, hp_left = 0,
-                       key = table.concat(st.keys, " ") }
+                       wear = 0, wear_unread = 0, key = table.concat(st.keys, " ") }
         -- `fog`, on the ways the plan does not end the chapter
         rank.fog = st.fogSum * (1 - won)
         st.protected = {}
@@ -3657,7 +3666,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- phase went (judge's
     -- st.outcomes, on that way's HP: st.hitOf), the same ways its own death is read over, then
     -- the later phases' strikes on what is left. A unit whose death ends the game adds its
-    -- later death to the game over, as the lookahead's second phase does.
+    -- later death to the game over, as the lookahead's second phase does. What it reads
+    -- ranks (the plan's `wear`, its `die`); the cap does not read it (ADR 0515).
     -- Only such a unit takes the later phases here: any other the turn between heals back,
     -- and the hold is no reading (ADR 0389's amendment of 2026-11-08). One
     -- sight.nextPhase call a plan, within its own budget beside the lookahead's: M.WEAR_DECISION
@@ -3675,6 +3685,9 @@ function M.plan(Bot, board, sight, style, opts)
         if not (sight.nextPhase and st.worn and #st.worn > 0) or seizesIn(st) then return end
         if wearCalls >= wearRoom then
             wearSkipped = wearSkipped + 1
+            -- its later death is unknown, not none: ranked below every plan the wear read
+            -- (`wear_unread`, M.outranks), so a skipped read never wins the wear's tie
+            st.rank.wear_unread = 1
             return
         end
         local clock = os.clock()
@@ -3739,7 +3752,7 @@ function M.plan(Bot, board, sight, style, opts)
                 end
             end
         end
-        local any, lives = false, 1
+        local any, lives, wearSum = false, 1, 0
         -- where the reply stepped each worn unit (the trace's read of the wear, below)
         local stepOf = {}
         for _, sp in ipairs((r.reply or {}).steps or {}) do stepOf[sp.unit] = sp end
@@ -3756,6 +3769,7 @@ function M.plan(Bot, board, sight, style, opts)
                                  step = sp and { x = sp.x, y = sp.y } or nil }
             end
             if more > M.DUST then
+                wearSum = wearSum + more
                 pr.wear, pr.phases = more, st.wearFor[pr.id]
                 pr.die, any = math.min(1, pr.die + more), true
                 -- `more` is the chance it lives through the next phase and dies after; the game
@@ -3768,9 +3782,11 @@ function M.plan(Bot, board, sight, style, opts)
             end
         end
         st.rank.game_over = 1 - (1 - st.rank.game_over) * lives
-        -- admission again, the next phase's own numbers kept (`first_*`): over the cap the
-        -- next phase still ranks first (ADR 0389's amendment). `predict` stays the next
-        -- phase's: botrun grades each phase against the plan made just before it
+        -- the rank's numbers again, the next phase's own kept (`first_*`, `capDie`): over the
+        -- cap the next phase still ranks first (ADR 0389's amendment), and admission reads it
+        -- alone (ADR 0515). `predict` stays the next phase's: botrun grades each phase against
+        -- the plan made just before it
+        st.rank.wear = wearSum
         if any then admit(st) end
         wearCpu = wearCpu + (os.clock() - clock)
     end
@@ -4379,11 +4395,10 @@ function M.plan(Bot, board, sight, style, opts)
                     for _, pr in ipairs(st.protected) do
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
-                        -- the cap's reading stays the one before this phase (ADR 0470), but
-                        -- for a unit the retry remembers losing, whose cap reads both phases
-                        pr.capDie = capDieOf(pr)
+                        -- the cap's reading stays the next phase's (ADR 0470, 0515), but for a
+                        -- unit the retry remembers losing, whose cap reads both phases (ADR 0514)
                         if remembered and remembered[pr.charId] then
-                            pr.capDie = M.either(pr.capDie, pr.second)
+                            pr.capDie = M.either(capDieOf(pr), pr.second)
                             pr.remembered = true
                         end
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end

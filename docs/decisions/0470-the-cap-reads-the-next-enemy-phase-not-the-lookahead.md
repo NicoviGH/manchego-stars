@@ -61,3 +61,8 @@ ranks the next phase first among plans over the cap. Admission was the one place
   Attempt 1 won in 22 turns with 0 deaths, attempt 2 in 21 turns. Turns 11 and 12 play the same
   plans, now admitted. Rennac still dies on turn 13, where no plan judged was under the cap even
   on the next phase (0.536 at best): #743's ground, not this record's.
+
+**Amended 2026-12-11 (#764, ADR 0515, an experiment):** admission reads the next enemy phase
+alone, but for a unit a retry remembers losing, whose cap still reads both phases (ADR 0514).
+The wear is still read and recorded, and ranks as a tie-breaker (`rank.wear`) after the fog
+among admitted plans. Of units the wear read at 0.9, 36% died within its three phases.

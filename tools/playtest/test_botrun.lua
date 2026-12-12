@@ -2595,10 +2595,17 @@ do
     check(d.mover_ref, d.plan_ref, "and the same ref")
     -- no plan: no read, never zero
     check(Botrun.deathRead(nil, 0x01), nil, "no plan: nil")
-    -- a plan the lookahead extended: the cap read the next phase and the wear (`capDie`), and
-    -- the death is graded against that, not the second phase's two-phase `die` (ADR 0470)
+    -- an unchanged guard (ADR 0470): a record whose `die` the later phases raised is graded on
+    -- its `capDie`. That the planner's record carries the next phase alone there (ADR 0515) is
+    -- test_bot's wear test, which grades a played plan through M.deathRead
     check(Botrun.deathRead({ protected = { { id = 0x01, die = 0.9, capDie = 0.02 } } }, 0x01), 0.02,
           "extended plan: the cap's own reading")
+    -- the fallback anomaly's `max_die` (ADR 0515): the largest death admission read, capDie
+    -- where the record has one, not the rank's wear- and lookahead-raised max_die
+    check(Botrun.capMax and Botrun.capMax({ protected = { { id = 1, die = 0.9, capDie = 0.1 },
+                                                         { id = 2, die = 0.2 } } }), 0.2,
+          "capMax: the admission's largest death")
+    check(Botrun.capMax and Botrun.capMax(nil), 0, "capMax: no plan, 0")
 end
 
 -- test_only_a_protected_death_has_a_cap (FR-009): the cap is on blue units and on units whose
@@ -2660,8 +2667,11 @@ do
             local a = { unit = u.id, unitId = u.id, act = "wait", move = { x = u.x, y = u.y } }
             return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
                         fallback = "FALLBACK_SACRIFICE",
-                        rank = { admitted = false, max_die = u.id == 0x01 and 0.3 or 0.2,
+                        -- unit 1's die the wear raised to 0.9; admission read its 0.3
+                        rank = { admitted = false, max_die = u.id == 0x01 and 0.9 or 0.2,
                                  max_exceed = 0.29 },
+                        protected = { { id = u.id, die = u.id == 0x01 and 0.9 or 0.2,
+                                        capDie = u.id == 0x01 and 0.3 or 0.2 } },
                         predict = { { id = 0x01, charId = 0x01, x = 0, y = 0, hp = 20, die = 0.3,
                                       taken = 20, strikes = 1, strikers = { 0x81 } } } }
         end,
@@ -2677,7 +2687,8 @@ do
         if x.kind == "fallback_sacrifice" then fb = x end
     end
     check(fb and fb.turn, 1, "fallback: an anomaly on the turn it was committed")
-    check(fb and fb.max_die, 0.3, "fallback: with the largest death chance it accepted")
+    check(fb and fb.max_die, 0.3, "fallback: with the largest death chance admission accepted")
+    check(fb and fb.max_die_all, 0.9, "fallback: and the rank's, the wear in it, apart (ADR 0515)")
     local n = 0
     for _, x in ipairs(r.anomalies) do
         if x.kind == "fallback_sacrifice" then n = n + 1 end

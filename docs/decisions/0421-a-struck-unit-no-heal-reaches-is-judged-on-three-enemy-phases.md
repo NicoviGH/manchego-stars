@@ -122,3 +122,8 @@ witness, not a verdict).**
   door at 0.82, `lap3e/9` turn 3 at 0.73.
 - In `scout-ch14`, Colm (charId 9) dies on turn 7 at 24.5% under a labelled fallback, with and
   without the rule.
+
+**Amended 2026-12-11 (#764, ADR 0515, an experiment):** admission reads the next enemy phase
+alone, but for a unit a retry remembers losing, whose cap still reads both phases (ADR 0514).
+The wear is still read and recorded, and ranks as a tie-breaker (`rank.wear`) after the fog
+among admitted plans. Of units the wear read at 0.9, 36% died within its three phases.

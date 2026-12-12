@@ -93,3 +93,8 @@ So the premise was false: a heal of 10 does not restore a blow of 25.
   strike him. Logged on #743.
 - Sizing (R6 traces, no new games): of 24 deaths with the shape, the new rule reaches 23 (the
   victim's own heal short of what it lost); the 24th holds an Elixir.
+
+**Amended 2026-12-11 (#764, ADR 0515, an experiment):** admission reads the next enemy phase
+alone, but for a unit a retry remembers losing, whose cap still reads both phases (ADR 0514).
+The wear is still read and recorded, and ranks as a tie-breaker (`rank.wear`) after the fog
+among admitted plans. Of units the wear read at 0.9, 36% died within its three phases.
