@@ -13922,7 +13922,8 @@ do
     do
         local b2, s2, st2 = wears()
         b2.turn = 3
-        st2.memory = { attempts = { { deaths = { { charId = 0x01, faction = "blue", turn = 5 } } } } }
+        st2.memory = { attempts = { { deaths = {
+            { charId = 0x01, faction = "blue", turn = 5 } } } } }
         local a2, p2 = Planner.plan(B, b2, s2, st2)
         local pr = p2.protected[1]
         check(p2.lookahead.remembered, true, "remembered worn: the second phase read for A")

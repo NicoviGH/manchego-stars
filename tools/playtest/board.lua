@@ -870,7 +870,8 @@ end
 -- the death a plan's protected entry (planner.lua's st.protected, a plan record's `protected`)
 -- is admitted by: the next phase alone, kept as `capDie` before the wear or the lookahead
 -- raise `die` (ADR 0470, 0515), except a unit a retry remembers losing, read over two phases
--- (ADR 0514). A record from before ADR 0515 kept it only when extended, the wear in it. The planner's admission and reseat and botrun's grading all read it here
+-- (ADR 0514). A record from before ADR 0515 kept it only when extended, the wear in it.
+-- The planner's admission and reseat and botrun's grading all read it here
 function Board.capDie(pr) return pr.capDie or pr.die end
 
 -- whether `v` is one of `list`'s entries

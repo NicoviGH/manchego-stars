@@ -920,7 +920,8 @@ end
 -- The death chance plan `plan` read for unit slot `id` once its own acts were played: its
 -- `protected` entry's weighted `capDie`, else `die` (what Planner.admit tests against the cap:
 -- every way of the judged phase alone, never the wear, nor the lookahead's second phase except
--- for a unit a retry remembers losing, read over two phases: ADR 0470, 0514, 0515), given the unit lived through the plan's own counters (M.givenCounter), else its
+-- for a unit a retry remembers losing, read over two phases: ADR 0470, 0514, 0515), given
+-- the unit lived through the plan's own counters (M.givenCounter), else its
 -- predict's for a unit it does not protect; nil when the plan read neither. montecarlo.py's
 -- death_read is its Python twin, for the traces.
 function M.deathRead(plan, id)
