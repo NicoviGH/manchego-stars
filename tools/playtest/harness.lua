@@ -4788,14 +4788,13 @@ INSPECT.nodeShops = function(nodes)
 end
 
 -- Campaign.run's api (campaign.lua's contract). `game` is "ours" or "vanilla".
-INSPECT.campaignApi = function(game)
+INSPECT.campaignApi = function(game, Campaign)
     local C = INSPECT.CAMPAIGN
     -- a campaign answers every full bag with the bot's chooser, between chapters too, before
     -- any attempt's botApi has run (a fresh game's first arrival)
     INSPECT.onFullBag = INSPECT.answerFullBag
     local Json = dofile(PLAYTEST_DIR .. "/json.lua")
     local Botrun = dofile(PLAYTEST_DIR .. "/botrun.lua")
-    local Campaign = dofile(PLAYTEST_DIR .. "/campaign.lua")
     local cfg = (PLAYTEST_CAMPAIGN ~= nil and PLAYTEST_CAMPAIGN ~= "") and Json.decode(PLAYTEST_CAMPAIGN)
         or {}
     local seed = tonumber(PLAYTEST_SEED) or 1
@@ -5058,7 +5057,7 @@ INSPECT.campaignApi = function(game)
         -- scene prompts' message trail)
         local bandsAsked, walking, refused, cycled = false, nil, nil, 0
         -- the walk to the next story node was refused: a band stands on its way (see below)
-        local blocked = false
+        local blocked, droppedA = false, 0
         -- written off: band nodes whose walk was refused; `selected`: the last A on a band's node
         -- and where the lord stood then
         local writtenOff, selected = {}, nil
@@ -5142,8 +5141,18 @@ INSPECT.campaignApi = function(game)
                                 selected.node, wm.lord_node, table.concat(by, ",")))
                             blocked, bandsAsked = by, false
                         else
+                            droppedA = droppedA + 1
                             log(string.format("campaign: A on story node %d left the lord at node %d "
-                                .. "with no band on the way: A again", selected.node, wm.lord_node))
+                                .. "with no band on the way (%d): A again", selected.node,
+                                wm.lord_node, droppedA))
+                            -- a route the search finds and the game does not walk (the game's own
+                            -- second search, flag 1, is not modelled) must not spin to the boot
+                            -- allowance as the l828 hang did
+                            if droppedA >= 3 then
+                                return nil, string.format("the walk to story node %d is refused "
+                                    .. "three times with no band found on its way (the lord stays at "
+                                    .. "node %d)", selected.node, wm.lord_node)
+                            end
                         end
                         selected = nil
                     end
@@ -5749,7 +5758,7 @@ end
 scenarios.campaign = function()
     local Campaign = dofile(PLAYTEST_DIR .. "/campaign.lua")
     if PLAYTEST_VANILLA == "1" then INSPECT.retailFastText() end
-    local ok, why = Campaign.run(INSPECT.campaignApi(PLAYTEST_VANILLA == "1" and "vanilla" or "ours"))
+    local ok, why = Campaign.run(INSPECT.campaignApi(PLAYTEST_VANILLA == "1" and "vanilla" or "ours", Campaign))
     return result(ok and "PASS" or "FAIL", why)
 end
 
