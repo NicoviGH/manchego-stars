@@ -2002,6 +2002,48 @@ class Suite(unittest.TestCase):
         mc.release_tag(store, second)
         self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330.2')
 
+    def test_a_stale_tag_claim_is_taken_again_but_a_young_one_is_not(self):
+        # a resume that died or refused leaves its claim; an hour on, with no states, the tag is free
+        store, _pins = self.resume_store()
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330')
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330.2')   # young
+        old = time.time() - mc.CLAIM_TTL_S - 60
+        os.utime(os.path.join(store, mc.TAG_CLAIMS, 'v330'), (old, old))
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330')     # stale, renewed
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330.3')   # v330 held again
+        os.makedirs(os.path.join(store, 'states', 'v331-cs-s4001'))   # states keep a tag taken
+        os.makedirs(os.path.join(store, mc.TAG_CLAIMS, 'v331'))
+        os.utime(os.path.join(store, mc.TAG_CLAIMS, 'v331'), (old, old))
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v331'), 'v331.2')
+
+    def test_an_unknown_version_with_an_explicit_tag_is_stamped_once_too(self):
+        store, _pins = self.resume_store()
+        seen = []
+
+        class Pool:
+            def __init__(self, *a, **k):
+                pass
+
+            def run(self, tasks):
+                seen.extend(tasks)
+                return iter(())
+        setup = ({}, {'ours': store, 'vanilla': store},
+                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+        with mock.patch.object(mc, 'suite_setup', return_value=setup), \
+                mock.patch.object(mc, 'Pool', Pool), \
+                mock.patch.object(mc, 'bot_version', return_value='unknown') as read, \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mc.main(['resume', '--game', 'vanilla', '--tag', 'x2']), 0)
+            self.assertEqual(mc.bot_stamp(seen[0])['bot_version'], 'unknown')
+        self.assertEqual(read.call_count, 1, 'launch would not read it again')
+
+    def test_bot_pathspecs_name_exactly_the_files_driver_source_hashes(self):
+        # one set, two spellings (a glob for history, a listing for the hash): they must not drift
+        listed = subprocess.run(
+            ['git', '-C', mc.HERE, 'ls-files', '-co', '--exclude-standard', '--',
+             *matrix.bot_pathspecs()], check=True, capture_output=True, text=True).stdout.split()
+        self.assertEqual(sorted(listed), sorted(list(matrix.driver_source(mc.HERE)) + ['harness.lua']))
+
     def test_resume_reads_the_version_once_and_stamps_every_task_with_it(self):
         # D5: an edit to a bot file mid-sweep must not make the id say v330 and a record v330+edits
         store, _pins = self.resume_store()

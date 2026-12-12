@@ -1176,9 +1176,14 @@ def bot_stamp(task=None):
 def default_tag(store, names, version):
     """The id prefix `resume` uses without --tag: the version's tag (version_tag), and
     `<tag>.2`, `.3`... when a game of that version already carried one of `names` on from this
-    store, so a second run of one version never overwrites or refuses. The tag is CLAIMED by
-    making `<store>/tag-claims/<tag>` (os.makedirs fails if it exists), so two resumes started
-    together take two tags; the caller drops the claim (release_tag) if it then plays nothing."""
+    store, so a second run of one version never overwrites or refuses. A tag is taken when a
+    `states/<tag>-<name>` exists, or when another resume holds its claim: CLAIMED by making
+    `<store>/tag-claims/<tag>` (os.makedirs fails if it exists), so two resumes started together
+    take two tags. A claim is only for that window before the states are copied: one older than
+    CLAIM_TTL_S with no states is a resume that died or refused, and its tag is taken again (the
+    claim's mtime is renewed). Two resumes finding the same stale claim together could both take
+    it; that needs a claim an hour old and two starts in the same moment. The caller drops the
+    claim (release_tag) if it then plays nothing."""
     base, n = version_tag(version), 1
     claims = os.path.join(store, TAG_CLAIMS)
     os.makedirs(claims, exist_ok=True)
@@ -1188,13 +1193,17 @@ def default_tag(store, names, version):
         if any(os.path.exists(os.path.join(store, 'states', '%s-%s' % (tag, name)))
                for name in names):
             continue
+        claim = os.path.join(claims, tag)
         try:
-            os.makedirs(os.path.join(claims, tag))
+            os.makedirs(claim)
         except FileExistsError:
-            continue
+            if time.time() - os.path.getmtime(claim) < CLAIM_TTL_S:
+                continue
+            os.utime(claim)   # stale: nothing was copied under it, so the tag is free again
         return tag
 
 
+CLAIM_TTL_S = 3600
 TAG_CLAIMS = 'tag-claims'
 
 
@@ -3422,9 +3431,8 @@ def resume_main(args, pool=None):
             release_tag(store, args.tag)
         print('refused: %s' % err)
         return 1
-    if version != 'unknown':
-        for task in tasks:
-            task['bot_version'] = version
+    for task in tasks:   # even `unknown`: no launch asks git again, game after game
+        task['bot_version'] = version
     print('%d %s campaigns carried on, as %s-<campaign>, on %d workers'
           % (len(tasks), args.game, args.tag, args.jobs), flush=True)
     # a start an older bot (or an unknown one) played up to is played all the same (Nicolas,

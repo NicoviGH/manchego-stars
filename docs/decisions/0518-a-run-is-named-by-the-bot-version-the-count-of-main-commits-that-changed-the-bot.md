@@ -36,7 +36,9 @@ bot and two runs of one plain number ran one bot (#827 is v327, #828 v328, #829 
 `--tag` names its campaigns `v<n>-<campaign>`; `+` is not path-safe in a campaign id or state
 dir, so `+branch` reads `b` and `+edits` reads `e` (`v330b`, `v330e`, `v330be`). A second run of
 one version from one store appends a counter (`v330.2`), never overwriting or refusing; the tag is
-claimed by making a directory, so two resumes started together take two tags. The version is read
+claimed by making a directory, so two resumes started together take two tags. A tag is taken while
+its `states/<tag>-*` exist; a claim with no states is held only for an hour, so a resume that died
+or refused does not make the next one skip to `.2` for good. The version is read
 once per `resume`, for the id and every task's record (the commit, `bot_commit`, is still read as
 each game launches). An explicit `--tag`
 still wins.
