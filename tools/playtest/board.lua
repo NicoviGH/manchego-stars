@@ -874,6 +874,11 @@ end
 -- The planner's admission and reseat and botrun's grading all read it here
 function Board.capDie(pr) return pr.capDie or pr.die end
 
+-- the death stage 1 of admission reads (ADR 0517): the next phase and the wear, `capWear`, kept
+-- once the wear read raised `die` and again for a unit a retry remembers losing; before then,
+-- and for a plan whose wear was not read (`wear_unread`), the next phase's own (Board.capDie)
+function Board.capDieWear(pr) return pr.capWear or Board.capDie(pr) end
+
 -- whether `v` is one of `list`'s entries
 function Board.listed(list, v)
     for _, x in ipairs(list) do

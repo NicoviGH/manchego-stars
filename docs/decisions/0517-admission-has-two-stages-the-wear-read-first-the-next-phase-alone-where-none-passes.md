@@ -1,0 +1,86 @@
+---
+id: 517
+title: "Admission has two stages: the wear read first, the next phase alone where no plan passes"
+date: "2026-12-12"
+section: "Combat System"
+issues: [764, 510]
+---
+
+# Admission has two stages: the wear read first, the next phase alone where no plan passes
+
+**Decided (2026-12-12, #764; the design is Nicolas's).** It amends ADR 0515 (admission reads the
+next enemy phase alone; the wear only ranks), and restores ADRs 0421 and 0495's reading as the
+first stage.
+
+**Why.** ADR 0515 (#828) made admission read the next enemy phase alone because the wear over-reads
+(about 2.5 times on vanilla Ch19) and left stuck chapters with no plan under the cap. The laps since,
+on vanilla FE8 from the same starting armies, show what it cost:
+- the army-growth laps (tags `g764*`, before #828) against the training laps (`l828`, `l829`, with
+  it), over 38 chapters played by both: 1.45 deaths an attempt with #828, 0.55 without (about 3 times);
+- the fallback sacrifice (a turn with no plan under the cap) 2.4 an attempt with it, 1.6 without; the
+  extra deaths are nearly all on turns that had no plan under the cap;
+- the losses concentrate in a few chapters' retries. Vanilla Ch13 on s4002 played 12 attempts in the
+  `l829` lap and none was clean.
+
+Reading: committing to a plan the wear would refuse leaves the worn unit dying two phases later, and
+the turns after it have no safe plan. The stores are the `resume-runs.jsonl` of
+`manchego-stars-assets/sim/vanilla/c25b145e3745/`.
+
+**What changed.** Three stages, one decision at a time:
+1. **Stage 1** admits a plan on the wear-inclusive read (`Board.capDieWear`, `pr.capWear`): the next
+   phase raised by the wear for a worn unit, as before #828. A unit a retry remembers losing
+   (ADR 0514) reads `1 - (1 - read)(1 - second)` on it, so ADR 0514's cap, on the next phase and the
+   second, is never above stage 1's.
+2. **Stage 2** runs only when no plan the game lets be played passes stage 1: admission reads the next
+   phase alone (`pr.capDie`, ADR 0515's rule, with ADR 0514's remembered-loss cap on it). This is what
+   moves a chapter like Ch19, where every plan fails the wear's over-read.
+3. **Stage 3**, when nothing passes stage 2: the fallback of ADR 0384 as today (`FALLBACK_SACRIFICE`,
+   the over-cap order on the next phase's own numbers first).
+
+The stage is the decision's (`restage()` in `Planner.plan`): it is re-read whenever a plan is
+judged, the idle rule turns on, or the lookahead extends a plan, and each plan's rank keeps both
+verdicts (`admitted1`, `admitted2`) with `admitted` the one of the decision's stage, so moving the
+stage needs no new judging. The reseat (ADR 0503) reads the stage's death too.
+
+**Ranking.** Inside the admitted set the order is the one before #828: the wear is not a rank key
+(`wear` and `wear_unread` stay recorded on the rank). ADR 0515's `wear` and `wear_unread` tie-breakers
+are removed. The over-cap order is unchanged: the next phase's own numbers first (`first_*`).
+
+**`wear_unread` plans.** A plan whose wear the budget skipped has no `capWear`, so stage 1 reads the
+next phase alone for it, which is what admission did before #828 for such a plan (the wear was
+simply not read). It can therefore pass stage 1 where an equal plan the wear read does not; the
+budget (`M.WEAR_DECISION`, `M.WEAR_ATTEMPT`) is spent on the plans that rank first.
+
+**The lookahead** uses the same stage as the decision: each extended plan is admitted at the current
+stage (`admit()` then `restage()`), and a stage move re-admits every judged plan.
+
+**Recorded.**
+- `rank.admit_stage` on the played plan (1, 2, or 0 for a fallback), in the trace's `plan` event;
+- `stage2_admits` on the attempt's record: committed plans the second stage admitted, so a lap counts
+  how often stage 2 fires and whether deaths follow. Replans count each.
+
+**What the fields hold now.** `Board.capDie` and `pr.capDie` stay the next phase's (stage 2's) read:
+botrun's and montecarlo's death grading (`deathRead`, `death_read`) are unchanged, so the graded
+calibration stays the calibrated number. `Botrun.capMax`, the fallback anomaly's `max_die`, is the
+stage 2 read (the next phase's, ADR 0384's fallback is what no stage admitted); `max_die_all` is the
+rank's, with the wear and the lookahead in it. `capWear` is stage 1's and is read by nothing else.
+
+**The five tests (ADR 0396).** 1) Names quantities the planner already computes (the next phase's
+death and the wear's). 2) Bans nothing: a plan the wear refuses is played where no other is safe. 3) Holds
+on every objective and style. 4) No other rule says it: stage 2 is ADR 0515's own, run second. 5) Names no
+unit or chapter.
+
+**Cost.** A second admission pass over already-read plans: no new search, sandbox or phase, so it is
+not timed (`admit()` is a loop over each plan's protected units; `restage()` loops the judged plans).
+
+**Tests.** Each fails without the change:
+- `test_bot.lua`, the wear scene (`wears()`): the march into reach is over stage 1's cap and under
+  stage 2's, the hold is admitted at stage 1 (`admit_stage` 1) and played; every "no heal reaches"
+  case reads "0,0 worn" again (the march is refused for the safe hold).
+- the same scene with A on its only tile: stage 2 admits the plan (`admit_stage` 2, `capDie` 0,
+  `die` 1, no fallback); with a blow that kills, no stage admits and the fallback is played (stage 0).
+- ADR 0514's remembered worn unit: `capWear` reads the wear and the second (1) where `capDie` reads
+  0; stage 1 refuses it, stage 2 plays it.
+- the wear ranks nowhere (`M.outranks`); `test_botrun.lua`: `stage2_admits` counts a stage 2 plan.
+Guards on both sides: ADR 0514's remembered-loss test (the march is not admitted on A's two-phase
+reading), the `capMax` and `max_die_all` tests, the grading tests.

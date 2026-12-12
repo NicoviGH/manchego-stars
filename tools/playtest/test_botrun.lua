@@ -2697,6 +2697,35 @@ do
     check(fb and fb.plans, 2, "fallback: counting the plans made over the cap that turn")
 end
 
+-- test_stage2_admits_are_counted (ADR 0517): a committed plan the planner's stage 2 admitted (its
+-- rank's admit_stage) is counted in the attempt's `stage2_admits`; a stage 1 plan is not.
+do
+    local function count(stage)
+        local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
+                             enemy = function(g) g.over = true return {} end }
+        g.api.Planner = {
+            CAPS = { careful = 0.01 },
+            admits = dofile(here .. "planner.lua").admits,
+            surprise = function() return "the plan is played out" end,
+            plan = function(_, board)
+                local u
+                for _, x in ipairs(board.units) do
+                    if x.faction == "blue" and not x.acted and not u then u = x end
+                end
+                if not u then return nil end
+                local a = { unit = u.id, unitId = u.id, act = "wait", move = { x = u.x, y = u.y } }
+                return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
+                            rank = { admitted = true, admit_stage = stage }, protected = {},
+                            predict = {} }
+            end,
+        }
+        Botrun.run(g.api)
+        return recordOf(g).stage2_admits
+    end
+    check(count(2), 1, "stage 2: the plan it admitted is counted")
+    check(count(1), 0, "stage 2: a stage 1 plan is not")
+end
+
 -- test_missed_reasons_under_the_planner: offered and never taken is skipped; closed by another
 -- side before any offer is closed; never offered is never_offered; a Talk never offered is
 -- not_reached.

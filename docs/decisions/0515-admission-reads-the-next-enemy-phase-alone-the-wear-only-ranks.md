@@ -98,3 +98,8 @@ These are guards and pass on both sides:
   admitted on A's two-phase reading (`first_max_exceed` > 0), the next phase alone being safe.
 - `test_botrun.lua` and `test_montecarlo.py`: the extended-plan grading on `capDie` (ADR 0470),
   only its comment reworded.
+
+**Amended 2026-12-12 (#764, ADR 0517):** admission has two stages. The wear-inclusive read comes
+first, and this ADR's next-phase read runs only where no plan passes it. The wear no longer ranks
+(`wear`, `wear_unread` are recorded, not keys), so "the wear only ranks" above is superseded; the
+over-cap order and grading read stand.

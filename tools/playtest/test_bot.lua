@@ -10463,10 +10463,8 @@ do
           "fog key: over the cap, after the seen excess")
 end
 
--- test_the_wear_ranks_admitted_plans_after_the_fog (ADR 0515, #764): admission no longer reads
--- the wear; among admitted plans alike up to the fog, the less wear first, and a plan whose wear
--- the budget skipped (wear_unread) after every plan the wear read. The progress still decides
--- ahead of it.
+-- test_the_wear_ranks_nowhere (ADR 0517, which put the wear back to admission alone): among
+-- admitted plans alike up to the fog the wear and `wear_unread` decide nothing; the key does.
 do
     local function r(t)
         local base = { admitted = true, forfeits = 0, complete = 0, behind = 0, green_die = 0,
@@ -10477,12 +10475,10 @@ do
         for k, v in pairs(t) do base[k] = v end
         return base
     end
-    check(Planner.outranks(r { wear = 0, key = "b" }, r { wear = 0.6 }), true,
-          "wear: among admitted plans, the less wear first")
-    check(Planner.outranks(r { wear = 0.6, progress = 1, key = "b" }, r { wear = 0 }), true,
-          "wear: after the progress")
-    check(Planner.outranks(r { wear = 0.3, key = "b" }, r { wear = 0, wear_unread = 1 }), true,
-          "wear: a plan the wear read outranks one its budget skipped")
+    check(Planner.outranks(r { wear = 0.6 }, r { wear = 0, key = "b" }), true,
+          "wear: ranks nowhere, the key decides")
+    check(Planner.outranks(r { wear_unread = 1 }, r { wear = 0.3, key = "b" }), true,
+          "wear: a skipped read ranks no differently")
 end
 -- test_under_fog_the_threatened_move_last (#510 PR A's fog rule): A ends beside the fog and
 -- its strike may kill it; U ends far from it. U's act is played first, so what U shows of the
@@ -13863,12 +13859,11 @@ local function wears(hp, o, ...)
     return boardOf(A, X, ...), sightOf(so), gifted("careful", 1000)
 end
 
--- Where A ends, and whether the wear reads the march into reach as a later death: "1,0 worn"
+-- Where A ends, and whether the wear reads the march into reach as a later death: "0,0 worn"
 -- when the march is played and its `wear` reads a death, "1,0 safe" when it reads none, "1,0
 -- unread" when the wear's budget skipped it (`wear_unread`: unknown, not safe), "0,0 ..." when
--- A holds. Since ADR 0515 the cap reads the next phase alone and the wear ranks the admitted
--- plans after the fog, so the march (more progress) is played either way; the wear tests read
--- what it saw.
+-- A holds. Admission's stage 1 reads the wear (ADR 0517), so a march whose wear reads a death
+-- is refused for the hold that is safe on it; the wear tests read what it saw.
 local function marchWorn(a, plan)
     local march
     for _, c in ipairs(plan and plan.considered or {}) do
@@ -13883,23 +13878,25 @@ end
 -- test_a_struck_unit_no_heal_reaches_is_judged_on_three_phases (ADR 0421): one blow of
 -- 12 a phase never kills 27 HP in the phase the cap reads; with no heal of the army's able to
 -- reach the unit its HP carries, and the third blow kills. The wear reads the three phases (the
--- second played by sight.nextPhase, the third taken as the second again). Since ADR 0515's
--- experiment the cap reads the next phase alone: the march is admitted and played, its wear
--- read and ranked after the value.
+-- second played by sight.nextPhase, the third taken as the second again). Admission's stage 1
+-- reads them (ADR 0517): the march is refused for a hold that is safe on the wear, and stage 2
+-- (the next phase alone) admits it only where no plan is safe on the wear.
 do
     local board, sight, st = wears()
     local a, plan, cost = Planner.plan(B, board, sight, st)
-    check(marchWorn(a, plan), "1,0 worn", "wear: three blows of 12 on 27 HP, no heal in reach: read")
+    check(marchWorn(a, plan), "0,0 worn", "wear: three blows of 12 on 27 HP, no heal in reach: read")
     local march
     for _, c in ipairs(plan.considered) do
         if c.acts[1] == "1>wait@1,0>nil" then march = c end
     end
-    check(march ~= nil and march.rank.admitted, true,
-          "wear: the march into reach is under the cap, which reads the next phase alone")
+    check(march ~= nil and march.rank.admitted, false,
+          "wear: the march into reach is over stage 1's cap, which reads the wear")
+    check(march and march.rank.admitted2, true, "wear: and under stage 2's, the next phase alone")
+    check(plan.rank.admit_stage, 1, "wear: the hold was admitted at stage 1")
     check(march and march.rank.wear, 1, "wear: its later death is the rank's `wear`")
     -- the played plan's record: botrun grades a death against `capDie`, the next phase's 0
-    check(tostring(plan.protected[1].capDie) .. " " .. plan.protected[1].die, "0 1",
-          "wear: the record's capDie is the next phase's, its die the wear's")
+    check(tostring(plan.protected[1].capDie) .. " " .. plan.protected[1].die, "0 0",
+          "wear: the played hold's capDie and die are 0")
     -- and a death is graded on it (botrun's M.deathRead, montecarlo's death_read twin): 0, not
     -- the wear's 1. A stands on (1,0), its only tile, so that plan is played either way
     do
@@ -13908,6 +13905,28 @@ do
         local _, only = Planner.plan(B, b1, s1, st1)
         check(dofile(here .. "botrun.lua").deathRead(only, 0x01), 0,
               "wear: a death is graded against the next phase's reading")
+        -- stage 2 (ADR 0517): no plan is safe on the wear, so the next phase alone admits it
+        check(only.rank.admitted and only.rank.admit_stage, 2,
+              "stage 2: every plan fails the wear read, the next phase's own admits the plan")
+        check(tostring(only.protected[1].capDie) .. " " .. only.protected[1].die, "0 1",
+              "stage 2: the played record's capDie is the next phase's, its die the wear's")
+        check(only.fallback, nil, "stage 2: an admitted plan is no fallback")
+        -- stage 3: over the cap on the next phase too (a blow that kills), the fallback as before
+        local function kills(plan)
+            for _, b in ipairs(plan.blues) do
+                if b.unit.id == 0x01 then
+                    return { { target = b.unit.id, takenHit = 100, takenDmg = 40, takenHits = 1,
+                               takenCrit = 0 } }
+                end
+            end
+            return {}
+        end
+        local b3, s3, st3 = wears(27, { reach = { [0x01] = tiles({ 1, 0 }) },
+                                        enemyPhase = kills, nextPhase = kills })
+        b3.units[1].x = 1
+        local _, dead = Planner.plan(B, b3, s3, st3)
+        check(tostring(dead.rank.admitted) .. " " .. dead.rank.admit_stage .. " " .. tostring(dead.fallback),
+              "false 0 FALLBACK_SACRIFICE", "stage 3: no stage admits, the fallback is played")
     end
     check(march and march.rank.max_die, 1, "wear: the third blow's sure death")
     check(march and march.rank.first_max_exceed, 0, "wear: the next phase's own reading is kept")
@@ -13915,12 +13934,16 @@ do
     check(cost.look.calls, 0, "wear: outside the lookahead's budget")
     check(plan.lookahead.calls, 0, "wear: the plan's lookahead made no call")
 
-    -- test_a_remembered_worn_unit_caps_on_two_phases_not_the_wear (ADR 0514, 0515): a retry
-    -- that saw A die on turn 5 reads A's cap over the next phase and the lookahead's second
-    -- (`1 - (1 - first)(1 - second)`): 0 here, the two blows of 12 leave 3 of 27 HP. The wear's
-    -- third blow (A's `die`, 1) is not in it, so the march is admitted and played
+    -- test_a_remembered_worn_unit_caps_on_two_phases_not_the_wear (ADR 0514, 0515, 0517): a
+    -- retry that saw A die on turn 5 reads A's stage 2 cap over the next phase and the
+    -- lookahead's second (`1 - (1 - first)(1 - second)`): 0 here, the two blows of 12 leave 3 of
+    -- 27 HP. The wear's third blow (A's `die`, 1) is not in `capDie`, but stage 1 reads it
+    -- (`capWear`, with the second): the march is refused for the hold, which stage 1 admits
     do
-        local b2, s2, st2 = wears()
+        -- A's only tile is (1,0), where it stands: the hold is the march, safe on neither the
+        -- wear nor, for a remembered loss, stage 1's second phase; stage 2 admits it
+        local b2, s2, st2 = wears(27, { reach = { [0x01] = tiles({ 1, 0 }) } })
+        b2.units[1].x = 1
         b2.turn = 3
         st2.memory = { attempts = { { deaths = {
             { charId = 0x01, faction = "blue", turn = 5 } } } } }
@@ -13931,8 +13954,10 @@ do
               "remembered worn: A is both remembered and worn-read")
         check(tostring(pr.capDie) .. " " .. pr.die,
               tostring(Planner.either(pr.first, pr.second)) .. " 1",
-              "remembered worn: its cap is the next phase and the second, the wear not in it")
-        check(at(a2), "1,0", "remembered worn: the march, safe on both phases, is played")
+              "remembered worn: its stage 2 cap is the next phase and the second, the wear not in it")
+        check(tostring(pr.capWear), "1", "remembered worn: stage 1's cap reads the wear and the second")
+        check(p2.rank.admit_stage .. " " .. at(a2), "2 1,0",
+              "remembered worn: stage 1 refuses it, stage 2 plays it")
     end
 
     -- test_the_worn_unit_makes_no_kill_in_the_reply (ADR 0496, run wl1): the wear's second
@@ -13970,7 +13995,7 @@ do
     check(at(a), "1,0", "wear: a Vulnerary's 10 a turn outlasts three blows of 12 on 27")
     check(cost.look.wear > 0, true, "wear: a heal short of the blow is read on the later phases")
     board, sight, st = wears(27, { salve = { [0x01] = 3 } })
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn", "wear: a heal of 3 a turn, the third blow kills")
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn", "wear: a heal of 3 a turn, the third blow kills")
     -- test_a_kill_in_the_copy_is_read_as_one_on_more_hp (ADR 0495, run w495j): a sure blow of
     -- 20 leaves 27 at 7, the Vulnerary brings it to 17, and the next blow of 20 kills. The copy
     -- plays that second phase at 7 HP, so its blow shows as 7 taken; read as it is on 17 HP the
@@ -13987,7 +14012,7 @@ do
     board, sight, st = wears(27, { salve = { [0x01] = 10 },
                                    enemyPhase = function(plan) return sure20(plan) end,
                                    nextPhase = function(plan) return sure20(plan, 7) end })
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn",
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn",
           "wear: a kill the copy read at 7 HP still kills on the 17 the heal leaves")
 
     -- test_a_heal_the_plan_drinks_is_gone_next_turn (ADR 0495 review, run w495d29): A stands in
@@ -14067,7 +14092,7 @@ do
     end
     check(march1 and march1.rank.max_die, 0, "wear: one use heals once, 1 HP left after three blows")
     board, sight, st = wears(25, { salve = { [0x01] = { amount = 10, uses = 1 } } })
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn", "wear: one use of 10 on 25 HP, the third blow kills")
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn", "wear: one use of 10 on 25 HP, the third blow kills")
 
     -- a staff of the army's one turn away: the same
     local H = blue(0x02, 1, 0, 1, { minRange = false })
@@ -14079,19 +14104,19 @@ do
     board, sight, st = wears(27, { staves = { [0x02] = { { slot = 0, amount = 3 } } },
                                    reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                              [0x02] = tiles({ 0, 1 }) } }, H)
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn", "wear: a staff of 3 a turn is short of the blow")
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn", "wear: a staff of 3 a turn is short of the blow")
     -- a staff of 10 with one use left heals once (25, 13, 23, 11, dead): read on 25 HP
     board, sight, st = wears(25, { staves = { [0x02] = { { slot = 0, amount = 10, uses = 1 } } },
                                    reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                              [0x02] = tiles({ 0, 1 }) } }, H)
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn", "wear: a staff's last use heals one turn only")
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn", "wear: a staff's last use heals one turn only")
 
     -- that staff too far to reach it next turn (MOV 5, 13 tiles off): read again
     H = blue(0x02, 1, 14, 0, { minRange = false })
     board, sight, st = wears(27, { staves = { [0x02] = { { slot = 0, amount = 10 } } },
                                    reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                              [0x02] = tiles({ 14, 0 }) } }, H)
-    check(marchWorn(Planner.plan(B, board, sight, st)), "1,0 worn", "wear: a staff two turns off is no heal in reach")
+    check(marchWorn(Planner.plan(B, board, sight, st)), "0,0 worn", "wear: a staff two turns off is no heal in reach")
 
     -- a staff's own reach (#629 review): from (8,0) on MOV 5 the healer gets to (3,0), two
     -- tiles from A on (1,0). A reach of 1 is no heal next turn; a staff reach of 3 is
@@ -14101,7 +14126,7 @@ do
                            reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }),
                                      [0x02] = tiles({ 8, 0 }) } }, H)
     end
-    check(marchWorn(Planner.plan(B, physic(1))), "1,0 worn", "wear: a reach of 1, seven tiles off, no heal")
+    check(marchWorn(Planner.plan(B, physic(1))), "0,0 worn", "wear: a reach of 1, seven tiles off, no heal")
     check(marchWorn(Planner.plan(B, physic(3))), "1,0 safe", "wear: a reach of 3 heals from two tiles off")
 
     -- the healer's move is read out from its own tile (#629 re-review): the costs out from (8,0)
@@ -14148,7 +14173,7 @@ do
     end
     board, sight, st = wears(27, { enemyPhase = halfway })
     a, plan = Planner.plan(B, board, sight, st)
-    check(marchWorn(a, plan), "1,0 worn", "wear: a blow in half the ways, then two more: read")
+    check(marchWorn(a, plan), "0,0 worn", "wear: a blow in half the ways, then two more: read")
     for _, c in ipairs(plan.considered) do
         if c.acts[1] == "1>wait@1,0>nil" then march = c end
     end

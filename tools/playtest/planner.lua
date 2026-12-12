@@ -103,8 +103,10 @@
 -- (whole turns short of the most progress judged), green_die (allied greens' summed death
 -- chance), value (the judged score), game_over (the chance a unit whose death ends the game
 -- dies), max_exceed, sum_exceed, max_die, sum_die, hp_left, wear (the wear's summed later
--- deaths, ADR 0515), wear_unread (1 when the wear's budget skipped a plan with worn units: its
--- `wear` is unknown), fog (the fog read's summed
+-- deaths) and wear_unread (1 when the wear's budget skipped a plan with worn units: its
+-- `wear` is unknown), both recorded, neither ranked (ADR 0517), admitted1 / admitted2 (the
+-- verdict of each admission stage, `admitted` the decision's stage's), admit_stage (on the
+-- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), fog (the fog read's summed
 -- chance to kill, where the chapter goes on), key }, forfeited = the ids it
 -- closes (a row's, "owed:<unit id>" or "stolen:<unit id>"), ledger = Goals.ledger's rows as the plan leaves them (what it forfeits `closed`),
 -- seizeJudged / seizeAdmitted = whether any plan judged took the Seize, and one within the
@@ -115,7 +117,9 @@
 -- lookahead's second phase's chance, when extended; `die` then counts both, but for a unit the
 -- wear read, whose `die` is the wear's reading of the later phases alone), capDie (the next
 -- phase's death alone, except a unit a retry remembers losing, read over two phases: ADR 0514;
--- what admission, the idle rule and the reseat read: ADR 0470, 0515), wear (what the
+-- what stage 2 of admission, the over-cap order and botrun's grading read: ADR 0470, 0515),
+-- capWear (what stage 1 reads: `die` as the wear left it, ADR 0517; absent where the wear
+-- added nothing), wear (what the
 -- phases after the next add for a unit the turn between cannot heal back, and `phases` how
 -- many were read: ADR 0421, 0495, M.WEAR; `die` counts it) }, lookahead =
 -- { trigger = the kinds M.triggers found | nil, remembered (a unit the retry remembers losing on
@@ -391,12 +395,9 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- chapter (Bot.fogRead), less first. A tie-breaker only: inside the cap it froze the bot on
 -- Ch6, and ranked right after admission it held the army back from the fog until the Bael
 -- reached the Civilians (#510 comments 6780781911, 6781704202); a first attempt cannot know
--- what the fog hides, a retry can (PR B). Then the wear (`wear`, the summed death the phases
--- after the next add for the units the turn between cannot heal back, ADR 0421): a tie-breaker
--- like the fog since admission stopped reading it (ADR 0515: its readings came true about 2.5
--- times too seldom), a plan whose read the wear's budget skipped (`wear_unread`, 1) after every
--- plan it read: unknown is no 0. Last the largest death chance, the summed one, more HP left,
--- and the acts as a stable key.
+-- what the fog hides, a retry can (PR B). Last the largest death chance, the summed one, more
+-- HP left, and the acts as a stable key. The wear (`wear`, `wear_unread`) ranks nowhere: it
+-- only admits, at the first of admission's two stages (ADR 0517, which put it back there).
 local ADMITTED = { { "forfeits", 1 }, { "fell_recruit", 1 }, { "complete", -1 }, { "behind", 1 },
                    { "green_die", 1 }, { "progress", -1 }, { "value", -1 } }
 -- Whether readings `near` (goal id -> turns) set a new low against `best` (the army's best so
@@ -411,8 +412,8 @@ end
 
 function M.outranks(a, b)
     if a.admitted ~= b.admitted then return a.admitted end
-    local order = { { "fog", 1 }, { "wear_unread", 1 }, { "wear", 1 }, { "max_die", 1 },
-                    { "sum_die", 1 }, { "hp_left", -1 }, { "key", 1 } }
+    local order = { { "fog", 1 }, { "max_die", 1 }, { "sum_die", 1 }, { "hp_left", -1 },
+                    { "key", 1 } }
     local lead = {}
     if not a.admitted then
         lead = { { "first_game_over", 1 }, { "idle", 1 }, { "first_max_exceed", 1 },
@@ -2631,35 +2632,51 @@ function M.plan(Bot, board, sight, style, opts)
     end
     -- The rank's admission (FR-009 to FR-011): each protected unit's death chance against its
     -- cap. admit() runs once the phase is judged, again after the wear, the idle rule and the
-    -- lookahead; only the rank's numbers change on those calls. Admission reads the next enemy
-    -- phase alone (`pr.capDie`, set on the first call with `pr.first` and the rank's `first_*`;
-    -- ADR 0515, amending ADRs 0470, 0421 and 0495), but for a unit a retry remembers losing,
-    -- whose cap reads both phases once the lookahead reaches it (ADR 0514).
+    -- lookahead. Its two stages (ADR 0517, amending ADR 0515): stage 1 reads the next enemy
+    -- phase and the wear (`pr.capWear`, ADRs 0421, 0495), stage 2 the next phase alone
+    -- (`pr.capDie`, set on the first call with `pr.first` and the rank's `first_*`; ADR 0515,
+    -- amending ADRs 0470, 0421 and 0495). A unit a retry remembers losing has either read
+    -- over both phases once the lookahead reaches it (ADR 0514).
     -- - The lookahead's second phase was never the cap's (ADR 0470): over 300 stored runs its
     --   readings of 0.05 or more summed to 345 deaths where 54 units died.
     -- - The wear no longer is. On vanilla Ch19 the next phase's reading came true (read 0.50,
     --   47% died; read 0.90, 90%), while the wear's three phases read about 2.5 times too high
     --   (read 0.9, 36% died within them): the army moves, heals and kills between them.
-    -- Both still rank (M.outranks): the wear (`wear`) among admitted plans after the fog, and
-    -- both in the over-cap numbers after the next phase's own (`first_*`).
+    --   Stage 2 runs only where no plan passes stage 1, so a chapter stage 1 would leave with
+    --   no plan still moves (ADR 0515); both still count in the over-cap numbers after the
+    --   next phase's own (`first_*`).
     local capDieOf = Board.capDie
+    -- Admission has two stages, one per decision (ADR 0517, amending ADR 0515): stage 1 reads the
+    -- wear too (Board.capDieWear, as before ADR 0515); only when no plan judged passes it does
+    -- stage 2 read the next phase alone (capDieOf, ADR 0515's rule). `stage` is the decision's:
+    -- restage() moves it, and admit() sets each rank's `admitted` by it, keeping both stages'
+    -- verdicts (`admitted1`, `admitted2`) so a move needs no new judging.
+    local stage = 1
+    -- the death a protected unit's admission reads at the decision's stage
+    local function readOf(pr)
+        if stage == 1 then return Board.capDieWear(pr) end
+        return capDieOf(pr)
+    end
     local function admit(st)
         local rank = st.rank
         local firstCall = rank.first_game_over == nil
         if firstCall then rank.first_game_over = rank.game_over end
-        rank.admitted, rank.max_exceed, rank.sum_exceed, rank.max_die, rank.sum_die =
-            true, 0, 0, 0, 0
-        local capExceed = 0
+        rank.max_exceed, rank.sum_exceed, rank.max_die, rank.sum_die = 0, 0, 0, 0
+        local under1, under2, capExceed1, capExceed2 = true, true, 0, 0
         for _, pr in ipairs(st.protected) do
-            -- the cap's reading is the next phase's alone (ADR 0515): the wear and the
-            -- lookahead raise `pr.die` after this call, never `capDie`
+            -- the next phase's reading is kept (ADR 0515): the wear and the lookahead raise
+            -- `pr.die` after this call, never `capDie`; stage 1's, `capWear`, follows the wear
             if firstCall then pr.first, pr.capDie = pr.die, pr.die end
             local pcap = capOf(pr.charId)
             local over = M.admits(pr.die, pcap) and 0 or pr.die - pcap
             local capDie = capDieOf(pr)
             local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
-            capExceed = math.max(capExceed, capOver)
-            rank.admitted = rank.admitted and capOver == 0
+            local wearDie = Board.capDieWear(pr)
+            local wearOver = M.admits(wearDie, pcap) and 0 or wearDie - pcap
+            capExceed2 = math.max(capExceed2, capOver)
+            capExceed1 = math.max(capExceed1, wearOver)
+            under2 = under2 and capOver == 0
+            under1 = under1 and wearOver == 0
             rank.max_exceed = math.max(rank.max_exceed, over)
             rank.sum_exceed = rank.sum_exceed + over
             rank.max_die = math.max(rank.max_die, pr.die)
@@ -2682,18 +2699,26 @@ function M.plan(Bot, board, sight, style, opts)
                 rank.first_sum_exceed = rank.first_sum_exceed + capOver - (pr.firstOver or 0)
             end
         end
-        st.capExceed = capExceed
         -- a plan that does not advance is no plan once the stall reading fired (ADR 0439); one
         -- under the cap that brings a goal nearer than the army has ever had it is not idle
         -- (#744, #698): the cap already keeps it safe, and idling it handed the turn to a
         -- 0.93-death bait. Against the best so far, not this board: a shuffle always nears
         -- something, and read against this turn it played the all-wait plan over every boss
         -- wound for 30 turns (Ch15, Ch21). `idleOn` still turns on only for a real advance
-        -- (pick()), so a march never switches the rule on.
-        local idle = idleOn and not advancing(st)
-            and not (capExceed == 0 and M.setsLow(nearOf(st), bestNear))
-        rank.idle = idle and 1 or 0
-        rank.admitted = rank.admitted and rank.idle ~= 1
+        -- (pick()), so a march never switches the rule on. Read at each stage's own excess
+        local function idleAt(excess)
+            st.capExceed = excess
+            return idleOn and not advancing(st)
+                and not (excess == 0 and M.setsLow(nearOf(st), bestNear))
+        end
+        local idle1, idle2 = idleAt(capExceed1), idleAt(capExceed2)
+        rank.admitted1, rank.admitted2 = under1 and not idle1, under2 and not idle2
+        -- (no `a and b or c` here: b is a boolean)
+        if stage == 1 then
+            st.capExceed, rank.idle, rank.admitted = capExceed1, idle1 and 1 or 0, rank.admitted1
+        else
+            st.capExceed, rank.idle, rank.admitted = capExceed2, idle2 and 1 or 0, rank.admitted2
+        end
     end
     -- One enemy phase outcome's strikes on `units` ({ id, charId, hp, maxhp?, back?, fought?,
     -- heal? }): per id { d (its chance to die), t (HP taken), sh (HP short at the end, when
@@ -3625,6 +3650,19 @@ function M.plan(Bot, board, sight, style, opts)
     -- every plan judged, for the run's trace: its acts, its score and where it came from; and
     -- the plans themselves, with whether a stalled board lets each be played
     local considered, judgedPlans, playable = {}, {}, {}
+    -- The decision's admission stage (ADR 0517): 1 while any plan the game lets be played passes
+    -- the wear-inclusive read, else 2. Moving it re-reads every plan's `admitted` from the
+    -- verdicts admit() kept for both stages.
+    local function restage()
+        local want = 2
+        for _, j in ipairs(judgedPlans) do
+            if j.ok and j.st.rank.admitted1 then want = 1 break end
+        end
+        if want ~= stage then
+            stage = want
+            for _, j in ipairs(judgedPlans) do admit(j.st) end
+        end
+    end
     local function pick()
         local was = idleOn
         idleOn = false
@@ -3634,6 +3672,7 @@ function M.plan(Bot, board, sight, style, opts)
         if idleOn ~= was then
             for _, j in ipairs(judgedPlans) do admit(j.st) end
         end
+        restage()
         local ranks = {}
         for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
         local i = M.rebase(ranks, function(k) return judgedPlans[k].ok end)
@@ -3666,8 +3705,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- phase went (judge's
     -- st.outcomes, on that way's HP: st.hitOf), the same ways its own death is read over, then
     -- the later phases' strikes on what is left. A unit whose death ends the game adds its
-    -- later death to the game over, as the lookahead's second phase does. What it reads
-    -- ranks (the plan's `wear`, its `die`); the cap does not read it (ADR 0515).
+    -- later death to the game over, as the lookahead's second phase does. What it reads is
+    -- recorded (the plan's `wear`, its `die`, `capWear`): stage 1 of admission reads it, stage 2
+    -- and the over-cap order do not (ADR 0515, 0517).
     -- Only such a unit takes the later phases here: any other the turn between heals back,
     -- and the hold is no reading (ADR 0389's amendment of 2026-11-08). One
     -- sight.nextPhase call a plan, within its own budget beside the lookahead's: M.WEAR_DECISION
@@ -3685,8 +3725,8 @@ function M.plan(Bot, board, sight, style, opts)
         if not (sight.nextPhase and st.worn and #st.worn > 0) or seizesIn(st) then return end
         if wearCalls >= wearRoom then
             wearSkipped = wearSkipped + 1
-            -- its later death is unknown, not none: ranked below every plan the wear read
-            -- (`wear_unread`, M.outranks), so a skipped read never wins the wear's tie
+            -- its later death is unknown, not none: recorded (`wear_unread`), and stage 1 reads
+            -- the next phase alone for it, as before ADR 0515 did for a plan the wear skipped
             st.rank.wear_unread = 1
             return
         end
@@ -3772,6 +3812,7 @@ function M.plan(Bot, board, sight, style, opts)
                 wearSum = wearSum + more
                 pr.wear, pr.phases = more, st.wearFor[pr.id]
                 pr.die, any = math.min(1, pr.die + more), true
+                pr.capWear = pr.die   -- stage 1's reading (ADR 0517)
                 -- `more` is the chance it lives through the next phase and dies after; the game
                 -- over already holds the next phase's, so it takes the later death given that
                 -- one lived (#629 re-review: unconditioned, a lord's game over read below its death)
@@ -3802,6 +3843,7 @@ function M.plan(Bot, board, sight, style, opts)
                     seizes = seizesIn(st) or nil, weights = st.weights, screen = before }
         considered[#considered + 1] = c
         judgedPlans[#judgedPlans + 1] = { st = st, ok = not stalled or changes(st) }
+        restage()
         playable[c] = judgedPlans[#judgedPlans].ok
     end
     for _, f in ipairs(finals) do consider(f.st, f.kind) end
@@ -3811,7 +3853,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- the boss together: vanilla Ch16 s4009 a2 (replay `k764k`), Myrrh (charId 0x1E) read 0.155
     -- at Orson (0x6D), Ephraim, Gerik and Saleh 0.011, 0.013 and 0, and the army waited beside
     -- him for 33 turns. One more plan for the rank each time, no ban and no weight (ADR 0396).
-    -- The death is the admission's (capDieOf): the striker's counter and the phase's strikes
+    -- The death is the admission's (readOf, the decision's stage): the striker's counter and the phase's strikes
     -- alike. It stops once a plan is under the cap, fewer than two strikers are left, the build
     -- was judged already, or a rebuild leaves the plan's worst death no lower: a death that is
     -- not the strikes' (a second boss's phase) is not shed by dropping strikers one by one, and
@@ -3819,7 +3861,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- the worst death a judged plan admits, over every protected unit
     local function worstDie(st)
         local most = 0
-        for _, pr in ipairs(st.protected) do most = math.max(most, capDieOf(pr)) end
+        for _, pr in ipairs(st.protected) do most = math.max(most, readOf(pr)) end
         return most
     end
     for _, f in ipairs(finals) do
@@ -3831,7 +3873,7 @@ function M.plan(Bot, board, sight, style, opts)
                     if a.act == "attack" and a.targetId == f.boss.id then seated[a.unitId] = true end
                 end
                 for _, pr in ipairs(st.protected) do
-                    local d = capDieOf(pr)
+                    local d = readOf(pr)
                     if seated[pr.id] and not M.admits(d, capOf(pr.charId)) and (not most or d > most) then
                         worst, most = pr.id, d
                     end
@@ -4398,6 +4440,7 @@ function M.plan(Bot, board, sight, style, opts)
                         -- the cap's reading stays the next phase's (ADR 0470, 0515), but for a
                         -- unit the retry remembers losing, whose cap reads both phases (ADR 0514)
                         if remembered and remembered[pr.charId] then
+                            pr.capWear = M.either(Board.capDieWear(pr), pr.second)
                             pr.capDie = M.either(capDieOf(pr), pr.second)
                             pr.remembered = true
                         end
@@ -4435,6 +4478,7 @@ function M.plan(Bot, board, sight, style, opts)
                         st.lookWin = { won = won, gain = later - st.goalNow, worth = rows }
                     end
                     admit(st)
+                    restage()
                     st.extended = true
                 end
                 for _, st in ipairs(fin) do extend(st) end
@@ -4622,6 +4666,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- (a plan inadmissible only for being idle, a hold the game-over plans lost to, is no sacrifice)
     best.fallback = (not best.rank.admitted and best.rank.max_exceed > 0)
         and "FALLBACK_SACRIFICE" or nil
+    -- the stage that admitted the played plan: 1 the wear-inclusive read, 2 the next phase's
+    -- alone, 0 none (ADR 0517; a fallback is stage 3 in the ADR's count)
+    best.rank.admit_stage = best.rank.admitted and stage or 0
     -- the rule's record: each Visit or Chest offered, and whether the plan played it credited
     -- (its standing chance 0 and the judged phase's 0 too)
     for _, o in ipairs(offered) do

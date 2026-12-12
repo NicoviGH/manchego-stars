@@ -1119,6 +1119,9 @@ function M.run(api)
                                 remembered_calls = 0, extended = 0, skipped_budget = 0,
                                 calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0,
                                 wear_skipped = 0 },
+                  -- the plans committed that stage 2 of admission admitted (the next phase's
+                  -- death alone, where no plan passed the wear-inclusive stage 1: ADR 0517)
+                  stage2_admits = 0,
                   seize_skips = {}, stall_events = {}, anomalies = {},
                   -- the experience reads checked against the game's award (ADR 0414), per kind:
                   -- a pass with none checked proves nothing
@@ -2326,6 +2329,9 @@ function M.run(api)
                             -- death's plan_ref)
                             plan.ref, plan.snapshot = rec.plans.made, M.snapshot(board)
                             commit = plan
+                            if plan.rank and plan.rank.admit_stage == 2 then
+                                rec.stage2_admits = rec.stage2_admits + 1
+                            end
                             if plan.fallback then
                                 -- every plan was over the cap: the least likely to end the
                                 -- game, then the least over it, was played.
