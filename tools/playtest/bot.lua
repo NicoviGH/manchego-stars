@@ -1526,7 +1526,8 @@ end
 -- nearest remembered enemy instead reached vanilla Ch6's boss turns late (ADR 0401). A
 -- remembered boss is aimed at where it stands now, as every remembered unit is read (ADR 0399).
 -- With no enemy in sight (fog) and no boss known, the nearest tile the party cannot see: a
--- player knows no more than the fog shows, so it pushes the fog back.
+-- player knows no more than the fog shows, so it pushes the fog back. On a Rout map an enemy
+-- seen before in fog comes first (below).
 local objectiveTile
 local function goalFor(ctx, u, objective)
     local explore = ctx.exploreGoal and ctx.exploreGoal[u.id]
@@ -1547,7 +1548,26 @@ objectiveTile = function(ctx, u, objective)
     end
     if #ctx.enemies == 0 and ctx.sight.unseen then
         local best, bestD
-        for _, t in ipairs(ctx.fogRead().unseen) do
+        local unseen = ctx.fogRead().unseen
+        -- a Rout map's enemies seen this attempt (ghosts) or remembered by a retry, gone into
+        -- the fog: the nearest whose tile the fog still hides. A player who saw where the last
+        -- enemies stood walks there; the nearest hidden tile alone flips as each step reveals it
+        -- (run tr764i: Seth paced between two tiles for ten turns while three enemies he had
+        -- seen held their ground, and the try ended stuck). A tile now seen and empty is no
+        -- goal: the enemy left it. Not on a Defeat Boss map, which marches on the boss alone
+        -- (ADR 0401)
+        if kind == "rout" then
+            local hidden = {}
+            for _, t in ipairs(unseen) do hidden[tileKey(t.x, t.y)] = true end
+            for _, e in ipairs(ctx.threats) do
+                local d = manhattan(u.x, u.y, e.x, e.y)
+                if e.fogged and hidden[tileKey(e.x, e.y)] and (not bestD or d < bestD) then
+                    best, bestD = e, d
+                end
+            end
+            if best then return best end
+        end
+        for _, t in ipairs(unseen) do
             local d = manhattan(u.x, u.y, t.x, t.y)
             if not bestD or d < bestD then best, bestD = t, d end
         end

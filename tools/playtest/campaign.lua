@@ -673,7 +673,8 @@ function M.run(api)
                     return nil
                 end
                 cur = { node = band.node, tower = band.tower, token = api.keep(), tries = {}, reloads = 0,
-                        deathsReloaded = 0, clock = os.clock(), before = growth, behind = left }
+                        deathsReloaded = 0, clock = os.clock(), before = growth, behind = left,
+                        memory = {} }
             end
             api.log(string.format("campaign: skirmish %d at node %d after chapter %s, try %d; "
                 .. "trainees behind %s", stop.count + 1, cur.node, tostring(stop.after),
@@ -751,6 +752,12 @@ function M.run(api)
             -- the trainees credited are the ones this skirmish fields, whatever the curve of
             -- this small team says
             style.trainees = { ids = train, target = stop.trainees.target }
+            -- a retry remembers what the failed tries showed, as a chapter's retry does (#765):
+            -- the reload puts the same band on the same tiles (run tr764i: band 6's second try
+            -- lost three units to enemies the first had seen, in fog, with no memory of them)
+            if #cur.memory > 0 then
+                style.memory = { attempts = table.move(cur.memory, 1, #cur.memory, 1, {}) }
+            end
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n))
             local rec = api.play(style, {}, n, team.pick, dice)
@@ -771,6 +778,7 @@ function M.run(api)
                 return true
             end
             -- a try that lost a unit or did not win: the world map before the walk is loaded back
+            if rec.timeline then cur.memory[#cur.memory + 1] = rec.timeline end
             cur.reloads = cur.reloads + 1
             cur.deathsReloaded = cur.deathsReloaded + #dead
             local ok, rwhy = api.restore(cur.token)

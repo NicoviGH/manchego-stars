@@ -6107,6 +6107,27 @@ do
     check(at(a), "0,1", "fog: toward the unseen, not the hidden enemy")
 end
 
+-- test_a_rout_march_seeks_an_enemy_it_saw: with no enemy in sight on a Rout map, the march
+-- heads for an enemy seen this attempt (a ghost on its last-seen tile) the fog still hides,
+-- not the nearer unseen tile; once that tile is seen (the enemy left it) the fog's pull again.
+-- A Defeat Boss map keeps the fog's pull (ADR 0401).
+do
+    local function march(kind, hiddenTile)
+        local A = blue(0x01, 0, 0, 0)
+        local E = red(0x81, 5, 0, { fogged = true })
+        local o = { objective = { kind = kind },
+                    reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }) },
+                    unseen = { { x = 0, y = 3 } } }
+        if hiddenTile then o.unseen[#o.unseen + 1] = { x = 5, y = 0 } end
+        local sight = sightOf(o)
+        sight.ghostOf = function(u) return u.id == 0x81 and { x = 5, y = 0 } or nil end
+        return at(B.decide(boardOf(A, E), sight, style("bold")))
+    end
+    check(march("rout", true), "1,0", "rout march: toward the enemy seen, in fog")
+    check(march("rout", false), "0,1", "rout march: its tile seen empty, the fog's pull again")
+    check(march("boss", true), "0,1", "rout march: a Defeat Boss map keeps the fog's pull")
+end
+
 -- ── The planner ─────────────────────────────────────────────────────────────────────────
 
 -- test_planner_takes_the_sure_kill: E1 dies to A's blow, E2 only takes a chip.

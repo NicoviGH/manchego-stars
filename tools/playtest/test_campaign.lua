@@ -1357,7 +1357,8 @@ local function skirmishGame(tries, growth, gain, cap, extra)
                 end
             end
             return { outcome = out == "lost" and "lost" or "won", turns = 5, deaths = deaths,
-                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2 }
+                     kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2,
+                     timeline = { try = n } }
         end
         return play(style, claims, attempt, pick, dice)
     end
@@ -1563,6 +1564,18 @@ test_a_resumed_start_takes_the_wall_back()
 local function test_a_stop_trains_until_its_bound()
 
 local function test_the_tower_comes_after_the_bands()
+
+local function test_a_skirmish_retry_remembers_the_failed_tries()
+    -- a try that lost a unit is reloaded; the retry's style carries that try's timeline, as a
+    -- chapter's retry does, and the first try none
+    local g = skirmishGame({ "lost", "won" }, GROWING, 3)
+    Campaign.run(g.api)
+    local p = g.skirmishPlays
+    check(p[1].style.memory, nil, "skirmish memory: the first try has none")
+    check(p[2].style.memory and #p[2].style.memory.attempts, 1, "skirmish memory: the retry has one")
+    check(p[2].style.memory.attempts[1].try, 1, "skirmish memory: the failed try's timeline")
+end
+test_a_skirmish_retry_remembers_the_failed_tries()
 
 local function test_a_skirmish_prep_buys_no_upgrade()
     -- every unit holds five Iron Swords and may use a Steel Sword: the upgrade's buy. A skirmish's
