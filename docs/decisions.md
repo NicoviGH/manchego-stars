@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-512 decisions. Read this index, then open the two or three you need — the whole
+513 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -354,6 +354,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0513` | [The shop reserves chest keys for the most chests seen, and sells money for them](decisions/0513-the-shop-reserves-chest-keys-and-sells-money.md) | 2026-12-10 | #711 #764 #510 |
 | `0514` | [A skirmish charges a strong unit's kill the experience the trainees forgo, trains two behind a strong wall, and the...](decisions/0514-a-skirmish-charges-a-strong-kill-the-trainees-forgone-experience.md) | 2026-12-11 | #764 #510 |
 | `0515` | [Admission reads the next enemy phase alone; the wear only ranks](decisions/0515-admission-reads-the-next-enemy-phase-alone-the-wear-only-ranks.md) | 2026-12-11 | #764 #510 |
+| `0516` | [A refused story walk fights the band in the way with the whole team, and a band's map can carry the chapter just played](decisions/0516-a-refused-story-walk-fights-the-band-in-the-way-with-the-whole-team.md) | 2026-12-12 | #764 #510 |
 
 ---
 

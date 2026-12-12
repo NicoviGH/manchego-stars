@@ -4577,6 +4577,18 @@ INSPECT.worldMap = function()
     return wm
 end
 
+-- The game's node links (gUnknown_0201AFF0, GMapNodeLink: a count then seven node ids, the table
+-- worldmap_path.c's route searches walk): { [node] = { neighbour, ... } }.
+INSPECT.nodeLinks = function()
+    local C, links = INSPECT.CAMPAIGN, {}
+    for n = 0, C.NODES - 1 do
+        local at, row = SYM.gUnknown_0201AFF0 + n * 8, {}
+        for i = 1, math.min(ru8(at), 7) do row[i] = ru8(at + i) end
+        links[n] = row
+    end
+    return links
+end
+
 -- The monster bands on the world map: gGMData.units[4..6] (worldmap.h WM_MONS_UID_ENTRY, a
 -- GMUnit of 4 bytes from +10: state, location (its node), id (its class)), each one with an id:
 -- { { node, classId } }, in slot order.
@@ -4776,7 +4788,7 @@ INSPECT.nodeShops = function(nodes)
 end
 
 -- Campaign.run's api (campaign.lua's contract). `game` is "ours" or "vanilla".
-INSPECT.campaignApi = function(game)
+INSPECT.campaignApi = function(game, Campaign)
     local C = INSPECT.CAMPAIGN
     -- a campaign answers every full bag with the bot's chooser, between chapters too, before
     -- any attempt's botApi has run (a fresh game's first arrival)
@@ -5044,6 +5056,8 @@ INSPECT.campaignApi = function(game)
         -- bandsAsked: the stop's skirmish question is asked once a call (`asked` below is the
         -- scene prompts' message trail)
         local bandsAsked, walking, refused, cycled = false, nil, nil, 0
+        -- the walk to the next story node was refused: a band stands on its way (see below)
+        local blocked, droppedA = false, 0
         -- written off: band nodes whose walk was refused; `selected`: the last A on a band's node
         -- and where the lord stood then
         local writtenOff, selected = {}, nil
@@ -5078,8 +5092,12 @@ INSPECT.campaignApi = function(game)
                 return nil, "parked on an unclassified wait (see the inspect snapshot)"
             end
             local ch = chapter()
-            if walking and ch ~= played and (state == "prep_main" or state == "player_map_idle") then
-                -- the band's battle: never a chapter start (`played` is the story's)
+            if walking and (state == "prep_main" or state == "player_map_idle")
+                    and ru8(SYM.gGMData + C.GM_LORD) == walking then
+                -- the band's battle: never a chapter start (`played` is the story's). Its map may
+                -- carry the chapter id just played (node 10's is Ch11's: run l828, s4002), so the
+                -- id says nothing: the walk to a band, with the lord standing on that band's node,
+                -- is what started it (a story chapter's prep after a walk stands on its own node)
                 log(string.format("campaign: skirmish at node %d starts on chapter %d's map (%s)",
                     walking, ch, state))
                 return { chapter = ch, skirmish = { node = walking } }
@@ -5100,11 +5118,47 @@ INSPECT.campaignApi = function(game)
                 -- the battle played before is over: no question after it is its own
                 INSPECT.skirmishAt = nil
                 local wm = obs.world_map
-                if walking and selected and selected.node == walking
-                        and wm.lord_node == selected.lord then
-                    -- A on the band's node left the lord where it stood: another band in the
-                    -- way stops the walk (run trs5: a band on node 4 between the lord and node 6)
-                    giveUp(string.format("the lord does not move to node %d", walking))
+                if selected and wm.lord_node == selected.lord then
+                    if walking and selected.node == walking then
+                        -- A on the band's node left the lord where it stood: another band in the
+                        -- way stops the walk (run trs5: a band on node 4 between the lord and
+                        -- node 6)
+                        giveUp(string.format("the lord does not move to node %d", walking))
+                    elseif not walking then
+                        -- the same for the story node: the game finds no way past the bands
+                        -- (worldmap_path.c sub_80BCCFC: a search that avoids every band's node,
+                        -- the target apart) and A walks nowhere; a band is fought to clear it
+                        -- (runs l828: the stop's six skirmishes were spent with a band left, and
+                        -- the cursor cycled until the boot allowance ran out). A lord unmoved with
+                        -- no band on the way is a dropped A instead: the old recovery (A again)
+                        local bandNodes = {}
+                        for _, b in ipairs(INSPECT.monsters()) do bandNodes[#bandNodes + 1] = b.node end
+                        local by = Campaign.blockingBands(INSPECT.nodeLinks(), wm.lord_node,
+                                                          selected.node, bandNodes)
+                        if by then
+                            log(string.format("campaign: the walk to story node %d is refused (the "
+                                .. "lord stays at node %d; band node(s) on the way: %s)",
+                                selected.node, wm.lord_node, table.concat(by, ",")))
+                            blocked, bandsAsked = by, false
+                        else
+                            droppedA = droppedA + 1
+                            log(string.format("campaign: A on story node %d left the lord at node %d "
+                                .. "with no band on the way (%d): A again", selected.node,
+                                wm.lord_node, droppedA))
+                            -- a route the search finds and the game does not walk (the game's own
+                            -- second search, flag 1, is not modelled) must not spin to the boot
+                            -- allowance as the l828 hang did
+                            if droppedA >= 3 then
+                                return nil, string.format("the walk to story node %d is refused "
+                                    .. "three times with no band found on its way (the lord stays at "
+                                    .. "node %d)", selected.node, wm.lord_node)
+                            end
+                        end
+                        selected = nil
+                    end
+                end
+                if blocked and not skirmish then
+                    return nil, "the walk to the next story node is refused and nothing asks for a band to fight"
                 end
                 if skirmish and not bandsAsked then
                     bandsAsked = true
@@ -5120,12 +5174,18 @@ INSPECT.campaignApi = function(game)
                     end
                     log(string.format("campaign: the world map shows %d monster band(s)%s", #said,
                         #said > 0 and (": " .. table.concat(said, ", ")) or ""))
+                    -- a tower trip clears no band from the way
                     local tower = INSPECT.Sight.TOWER.node
-                    if open[tower] and not writtenOff[tower] then
+                    if open[tower] and not writtenOff[tower] and not blocked then
                         bands[#bands + 1] = { node = tower, tower = true }
                     end
                     -- asked again after a refusal even with no band left: it writes that one off
-                    if #bands > 0 or refused then walking, cycled = skirmish(bands, refused), 0 end
+                    if #bands > 0 or refused then
+                        walking, cycled = skirmish(bands, refused, blocked or nil), 0
+                    end
+                    if blocked and not walking then
+                        return nil, "the walk to the next story node is refused and no band is left to fight"
+                    end
                 end
                 local target = walking or INSPECT.gameCalls(function(call)
                     return call(SYM.GetNextUnclearedNode, { SYM.gGMData })
@@ -5142,7 +5202,8 @@ INSPECT.campaignApi = function(game)
                             return after.world_map == nil or after.world_map.cursor_node ~= wm.cursor_node
                         end, 120)
                 else
-                    if walking then selected = { node = walking, lord = wm.lord_node } end
+                    -- a walk from the node the lord stands on is no walk: its A opens the node
+                    if target ~= wm.lord_node then selected = { node = target, lord = wm.lord_node } end
                     ok = guardedInput("wm_select", "A", "A on the node walks or enters",
                         function(after) return controllerState(after) ~= "world_map_idle" end, 120)
                     if not ok and walking then
@@ -5697,7 +5758,7 @@ end
 scenarios.campaign = function()
     local Campaign = dofile(PLAYTEST_DIR .. "/campaign.lua")
     if PLAYTEST_VANILLA == "1" then INSPECT.retailFastText() end
-    local ok, why = Campaign.run(INSPECT.campaignApi(PLAYTEST_VANILLA == "1" and "vanilla" or "ours"))
+    local ok, why = Campaign.run(INSPECT.campaignApi(PLAYTEST_VANILLA == "1" and "vanilla" or "ours", Campaign))
     return result(ok and "PASS" or "FAIL", why)
 end
 

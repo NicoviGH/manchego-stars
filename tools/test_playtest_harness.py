@@ -196,7 +196,7 @@ class TestAwaitControllerState(unittest.TestCase):
         # its answer is marked read: the next chapter's record never claims it (PR #635 review)
         self.assertRegex(branch, r'INSPECT\.bagLog\.seen\s*=\s*#INSPECT\.bagLog')
         # the campaign installs the chooser itself, before any attempt's botApi
-        camp = _block(harness, 'INSPECT.campaignApi = function(game)', 'local seed = ')
+        camp = _block(harness, 'INSPECT.campaignApi = function(game, Campaign)', 'local seed = ')
         self.assertIn('INSPECT.onFullBag = INSPECT.answerFullBag', camp)
 
     def test_a_trade_drives_the_real_trade_screen(self):
