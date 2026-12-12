@@ -941,6 +941,18 @@ def scenario_driver_modules(entry, source=None):
             if re.search(r'\b%s\b' % re.escape(binding), text)}
 
 
+GENERATED_TABLES = ('symbols.lua', 'procscr.lua')   # run.sh writes them; never part of the source
+
+
+def bot_pathspecs():
+    """git pathspecs (from the playtest dir) for the bot's files, the same set as
+    driver_source plus harness.lua: every `*.lua` but the tests and the generated tables, and
+    the global driver files. Pathspecs need no existing file, so a history count over them
+    still sees a file a later commit renamed or deleted (the bot version, ADR 0518)."""
+    return ([':(glob)*.lua', ':(exclude,glob)test_*']
+            + [':(exclude)%s' % n for n in GENERATED_TABLES] + list(GLOBAL_DRIVER_FILES))
+
+
 def driver_source(here=None):
     """Everything OUTSIDE harness.lua that decides what a scenario does.
 
@@ -961,13 +973,11 @@ def driver_source(here=None):
     here would undo the whole reason the closure exists.
     """
     here = here or HERE
-    generated = ('symbols.lua', 'procscr.lua')
     files = [p for p in glob.glob(os.path.join(here, '*.lua'))
              if not os.path.basename(p).startswith('test_')
-             and os.path.basename(p) not in generated
+             and os.path.basename(p) not in GENERATED_TABLES
              and os.path.basename(p) != 'harness.lua']
-    files.append(os.path.join(here, 'run.sh'))
-    files.append(os.path.join(here, 'gen_symbols.py'))
+    files += [os.path.join(here, n) for n in GLOBAL_DRIVER_FILES]
     out = {}
     for path in sorted(files):
         if os.path.isfile(path):

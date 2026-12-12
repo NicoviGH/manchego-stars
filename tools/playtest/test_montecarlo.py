@@ -525,6 +525,52 @@ class Workers(unittest.TestCase):
                 self.assertEqual(mc.bot_version(root, root), 'unknown')
             self.assertIn('git fetch origin', err.getvalue())
 
+    def test_bot_version_keeps_the_history_of_a_deleted_or_renamed_bot_file(self):
+        # D1: the count matches pathspecs, not today's files, so a number is never reused
+        with tempfile.TemporaryDirectory() as root:
+            git, commit = self._version_repo(root)
+            self.assertEqual(mc.bot_version(root, root), 'v3')
+            git('rm', '-q', 'harness.lua')   # its one commit still counts
+            git('commit', '-qm', 'drop harness')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            self.assertEqual(mc.bot_version(root, root), 'v4')
+            commit('bot.lua', '9')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            self.assertEqual(mc.bot_version(root, root), 'v5')
+
+    def test_bot_version_of_a_merge_commit_landed_branch_is_plus_branch(self):
+        # D3: main 1,5,6 and a --no-ff merge of a branch holding 3,4: the branch's commits are
+        # ancestors of main but not on its first-parent line, so they are no plain number
+        with tempfile.TemporaryDirectory() as root:
+            def git(*a):
+                return subprocess.run(['git', '-C', root, '-c', 'user.name=t', '-c',
+                                       'user.email=t@t'] + list(a), check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            def commit(text, name='bot.lua'):
+                with open(os.path.join(root, name), 'w') as fh:
+                    fh.write(text)
+                git('add', '.')
+                git('commit', '-qm', text)
+            git('init', '-q', '-b', 'main')
+            commit('1')
+            git('checkout', '-q', '-b', 'side')
+            commit('3', 'jobs.lua')
+            third = git('rev-parse', 'HEAD')
+            commit('4', 'jobs.lua')
+            fourth = git('rev-parse', 'HEAD')
+            git('checkout', '-q', 'main')
+            commit('5')
+            git('merge', '-q', '--no-ff', '-m', 'merge', 'side')
+            commit('6')
+            git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+            self.assertEqual(mc.bot_version(root, root), 'v4')   # 1, 5, merge, 6 on its line
+            versions = []
+            for c in (third, fourth):
+                git('checkout', '-q', c)
+                versions.append(mc.bot_version(root, root))
+            self.assertEqual(versions, ['v1+branch'] * 2)
+
     def test_version_tags_are_path_safe_and_stamped_on_records(self):
         self.assertEqual([mc.version_tag(v) for v in (
             'v330', 'v330+branch', 'v330+edits', 'v330+branch.edits')],
@@ -534,6 +580,39 @@ class Workers(unittest.TestCase):
             recs = mc.records_of({}, 'BOTRUN {"outcome": "won"}', '/tmp/w', '/nonexistent.log')
             none = mc.records_of({'bot_version': 'v7'}, '', '/tmp/w', '/nonexistent.log')
         self.assertEqual([r['bot_version'] for r in recs + none], ['v9', 'v7'])
+
+    def test_launch_and_skirmish_records_carry_the_bot_version(self):
+        # D7: launch stamps the task once; a skirmish record is stamped from the task, too
+        seen = {}
+
+        def run(*a, **k):
+            seen.update(k['env'])
+            return subprocess.CompletedProcess(a, 0, stdout='', stderr='')
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        task = {'seed': 1, 'instrument': 'i'}
+        with mock.patch.object(mc.subprocess, 'run', run), \
+                mock.patch.object(mc, 'bot_commit', return_value='abc'), \
+                mock.patch.object(mc, 'bot_version', return_value='v8+edits'):
+            mc.launch(task, 'tag', os.path.join(d, 'log'))
+        self.assertEqual((task['bot_commit'], task['bot_version']), ('abc', 'v8+edits'))
+        with mock.patch.object(mc, 'bot_commit', return_value='later'), \
+                mock.patch.object(mc, 'bot_version', return_value='v9'):
+            self.assertEqual(mc.bot_stamp(task), {'bot_commit': 'abc', 'bot_version': 'v8+edits'})
+            self.assertEqual(mc.bot_stamp({}), {'bot_commit': 'later', 'bot_version': 'v9'})
+
+    def test_a_pool_stamps_the_bot_version_on_the_skirmish_records_too(self):
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+
+        def launch(task, tag, log_path):
+            return 'BOTRUN {"outcome": "won"}\nSKIRMISH {"n": 1}\n', '/tmp/x'
+        task = {'bot_commit': 'abc', 'bot_version': 'v7'}
+        with mock.patch.object(mc, 'bot_version', return_value='later'):
+            list(mc.Pool(jobs=1, out=os.path.join(d, 'runs.jsonl'), launch=launch).run([task]))
+        with open(os.path.join(d, mc.SKIRMISH_RUNS)) as fh:
+            rec = json.loads(fh.readline())
+        self.assertEqual((rec['bot_commit'], rec['bot_version']), ('abc', 'v7'))
 
     def test_default_tag_is_the_version_and_counts_up_when_taken(self):
         with tempfile.TemporaryDirectory() as store:
@@ -1767,17 +1846,32 @@ class Suite(unittest.TestCase):
         # a copy that fails part way removes every copy the call made (the tag stays free)
         real, calls = shutil.copytree, []
 
-        def flaky(src, dst):
+        def flaky(src, dst, **kw):
             calls.append(dst)
             if len(calls) == 2:
-                os.makedirs(dst)
                 raise OSError('disk full')
-            return real(src, dst)
+            return real(src, dst, **kw)
         with mock.patch.object(mc.shutil, 'copytree', flaky):
             with self.assertRaises(OSError):
                 mc.resume_tasks(store, env, ['cs-s4001', 'full-s4008'], {}, 'mem5', vanilla=True)
         self.assertEqual([n for n in os.listdir(os.path.join(store, 'states')) if n.startswith('mem5')],
                          [], 'no copy is left behind')
+        # an id another run already holds is refused and left alone: this call's rollback
+        # removes only what it made (two resumes started together, D2)
+        held = os.path.join(store, 'states', 'mem9-full-s4008')
+        real_makedirs = os.makedirs
+
+        def raced(path, *a, **k):   # the other run takes the id between our check and our claim
+            if path == held:
+                real_makedirs(path)
+                with open(os.path.join(held, 'theirs'), 'w') as fh:
+                    fh.write('a running campaign')
+            return real_makedirs(path, *a, **k)
+        with mock.patch.object(mc.os, 'makedirs', raced):
+            with self.assertRaisesRegex(ValueError, 'mem9-full-s4008 already exists'):
+                mc.resume_tasks(store, env, ['cs-s4001', 'full-s4008'], {}, 'mem9', vanilla=True)
+        self.assertTrue(os.path.exists(os.path.join(held, 'theirs')))
+        self.assertFalse(os.path.exists(os.path.join(store, 'states', 'mem9-cs-s4001')))
 
     def resume_store(self):
         top = tempfile.mkdtemp()
@@ -1898,6 +1992,41 @@ class Suite(unittest.TestCase):
                 mock.patch.object(mc, 'Pool', Pool), contextlib.redirect_stdout(out):
             self.assertEqual(mc.main(['resume', '--game', 'vanilla', '--tag', 'm3']), 1)
         self.assertIn('0 crashed, 1 timed out', out.getvalue())
+
+    def test_two_resumes_started_together_claim_two_tags(self):
+        # D2: the claim is made, not just checked, so a second default_tag cannot take the first's
+        store, _pins = self.resume_store()
+        first = mc.default_tag(store, ['cs-s4001'], 'v330')
+        second = mc.default_tag(store, ['cs-s4001'], 'v330')   # nothing copied yet
+        self.assertEqual((first, second), ('v330', 'v330.2'))
+        mc.release_tag(store, second)
+        self.assertEqual(mc.default_tag(store, ['cs-s4001'], 'v330'), 'v330.2')
+
+    def test_resume_reads_the_version_once_and_stamps_every_task_with_it(self):
+        # D5: an edit to a bot file mid-sweep must not make the id say v330 and a record v330+edits
+        store, _pins = self.resume_store()
+        seen = []
+
+        class Pool:
+            def __init__(self, *a, **k):
+                pass
+
+            def run(self, tasks):
+                seen.extend(tasks)
+                return iter(())
+        setup = ({}, {'ours': store, 'vanilla': store},
+                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+        reads = iter(['v330', 'v330+edits'])
+        with mock.patch.object(mc, 'suite_setup', return_value=setup), \
+                mock.patch.object(mc, 'Pool', Pool), \
+                mock.patch.object(mc, 'bot_version', side_effect=lambda: next(reads)), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(mc.main(['resume', '--game', 'vanilla', '--tag', 'x1']), 0)
+            self.assertEqual(seen[0]['bot_version'], 'v330')
+            seen.clear()
+            self.assertEqual(mc.main(['resume', '--game', 'vanilla']), 0)   # edited: its tag e
+        self.assertEqual((seen[0]['campaign']['id'], seen[0]['bot_version']),
+                         ('v330e-cs-s4001', 'v330+edits'))
 
     def test_resume_without_a_tag_is_named_by_the_bot_version(self):
         store, _pins = self.resume_store()

@@ -437,7 +437,8 @@ def records_of(task, text, where, log_path):
     end is a `crashed` record in run.sh's words (#665). Each attempt's prep (a chapter line's
     `prep`: what the convoy gave and took and the shop bought) goes on that attempt's BOTRUN
     record as `supply`, `buys` and `shop`. Every record names the bot commit that played it
-    (`bot_commit`) and its version (`bot_version`), both from bot_stamp (#764). A worker that left neither says why it has none, from its log."""
+    (`bot_commit`) and its version (`bot_version`), both from bot_stamp (#764). A worker that
+    left neither says why it has none, from its log."""
     recs = parse_lines(text, BOTRUN)
     lines = parse_lines(text, CAMPAIGN)
     chapters = [c for c in lines if c.get('chapter') is not None]
@@ -1122,26 +1123,33 @@ MAIN_REF = 'origin/main'
 
 def bot_version(root=HERE, repo=REPO, ref=MAIN_REF):
     """The bot's version, a number a person can read in place of a hash (a record's
-    `bot_version`, #764): `v<n>`, n the count of first-parent commits on `ref` (origin/main), up
-    to the bot's commit, that changed a bot file (bot_paths). Each merged bot change is one
-    more, so v330 is newer than v329 and two runs of one version ran one bot. A commit not on
-    `ref` is its merge-base's version plus `+branch` (SemVer build suffix: it is a branch's
-    code, no number of main's); bot files that differ from HEAD add `+edits` (`+branch.edits`
-    on both). The number counts what the local `ref` holds and nothing is fetched (a launch
-    needs no network): offline or stale, a commit the ref does not hold yet reads as
-    `+branch` of an older version, never as a wrong plain number. 'unknown' (and a line on
-    stderr) when git cannot say: no `ref`, no repo, no bot file; a caller that needs a number
-    refuses on it."""
-    names = bot_paths(root)
-    if not names:
-        return 'unknown'
+    `bot_version`, #764): `v<n>`, n the count of commits on `ref`'s (origin/main) first-parent
+    line, up to the bot's commit, that changed a bot file. The files are matched by
+    matrix.bot_pathspecs, which need no existing file, so a file later renamed or deleted keeps
+    its history and a number is never reused. Each merged bot change is one more, so v330 is
+    newer than v329 and two runs of one plain number ran one bot. A commit not on that line
+    (a branch, or an ancestor a `--merge` brought in but is no first-parent commit) is the
+    version of the newest first-parent commit it contains, plus `+branch` (SemVer build
+    suffix); bot files that differ from HEAD add `+edits` (`+branch.edits` on both). Those two
+    suffixes do not say which branch or edit: `bot_commit` does. The number counts what the
+    local `ref` holds and nothing is fetched (a launch needs no network): offline or stale, a
+    commit the ref does not hold yet reads as `+branch` of an older version, never as a wrong
+    plain number. 'unknown' (and a line on stderr) when git cannot say: no `ref`, no repo; a
+    caller that needs a number refuses on it."""
+    import matrix
+    specs = matrix.bot_pathspecs()
     try:
         head = _git(repo, 'rev-parse', 'HEAD', capture=True)
-        base = _git(repo, 'merge-base', head, ref, capture=True)
-        count = _git(root, 'rev-list', '--first-parent', '--count', base, '--', *names,
+        line = _git(repo, 'rev-list', '--first-parent', ref, capture=True).split()
+        if head in line:
+            base = head
+        else:   # the newest first-parent commit that head contains
+            have = set(_git(repo, 'rev-list', head, capture=True).split())
+            base = next(c for c in line if c in have)
+        count = _git(root, 'rev-list', '--first-parent', '--count', base, '--', *specs,
                      capture=True)
-        edited = bool(bot_dirty(root, names))
-    except (OSError, subprocess.CalledProcessError):
+        edited = bool(bot_dirty(root, bot_paths(root)))
+    except (OSError, subprocess.CalledProcessError, StopIteration):
         print('bot_version: git cannot place HEAD against %s (git fetch origin?); '
               'the version is unknown' % ref, file=sys.stderr)
         return 'unknown'
@@ -1168,12 +1176,31 @@ def bot_stamp(task=None):
 def default_tag(store, names, version):
     """The id prefix `resume` uses without --tag: the version's tag (version_tag), and
     `<tag>.2`, `.3`... when a game of that version already carried one of `names` on from this
-    store, so a second run of one version never overwrites or refuses."""
+    store, so a second run of one version never overwrites or refuses. The tag is CLAIMED by
+    making `<store>/tag-claims/<tag>` (os.makedirs fails if it exists), so two resumes started
+    together take two tags; the caller drops the claim (release_tag) if it then plays nothing."""
     base, n = version_tag(version), 1
-    while any(os.path.exists(os.path.join(store, 'states', '%s-%s' % (
-            base if n == 1 else '%s.%d' % (base, n), name))) for name in names):
+    claims = os.path.join(store, TAG_CLAIMS)
+    os.makedirs(claims, exist_ok=True)
+    while True:
+        tag = base if n == 1 else '%s.%d' % (base, n)
         n += 1
-    return base if n == 1 else '%s.%d' % (base, n)
+        if any(os.path.exists(os.path.join(store, 'states', '%s-%s' % (tag, name)))
+               for name in names):
+            continue
+        try:
+            os.makedirs(os.path.join(claims, tag))
+        except FileExistsError:
+            continue
+        return tag
+
+
+TAG_CLAIMS = 'tag-claims'
+
+
+def release_tag(store, tag):
+    """Drop default_tag's claim on `tag` (a resume that refused before copying anything)."""
+    shutil.rmtree(os.path.join(store, TAG_CLAIMS, tag), ignore_errors=True)
 
 
 def end_line(rec):
@@ -3282,14 +3309,19 @@ def resume_tasks(store, env, names, pins, tag, chapter=None, last=None, vanilla=
         plan.append((name, new, at, seed, level))
     tasks, copied = [], []
     for name, new, at, seed, level in plan:
+        dest = os.path.join(store, 'states', new)
         try:
-            shutil.copytree(os.path.join(store, 'states', name), os.path.join(store, 'states', new))
-        except OSError:
-            # a copy that fails leaves none behind: the tag stays free to try again
-            for path in copied + [os.path.join(store, 'states', new)]:
+            os.makedirs(dest)   # claims the id: fails, touching nothing, if another run holds it
+            copied.append(dest)
+            shutil.copytree(os.path.join(store, 'states', name), dest, dirs_exist_ok=True)
+        except OSError as err:
+            # a copy that fails leaves none of THIS call's behind (never a dir another run
+            # made): the tag stays free to try again
+            for path in copied:
                 shutil.rmtree(path, ignore_errors=True)
+            if isinstance(err, FileExistsError):
+                raise ValueError('%s already exists: pick another --tag' % new)
             raise
-        copied.append(os.path.join(store, 'states', new))
         if scout:
             write_mark(os.path.join(store, 'states', new), SCOUT_MARK,
                        'a scout lap (ADR 0409): never a clean start')
@@ -3369,8 +3401,12 @@ def resume_main(args, pool=None):
     store, vanilla = simdirs[args.game], args.game == 'vanilla'
     pins = {c['campaign']: c for c in cell_pins(store)}
     names = args.campaigns.split(',') if args.campaigns else sorted(pins)
-    if not args.tag:   # the bot's version names the run (#764); a number git cannot give is no tag
-        version = bot_version()
+    # the bot's version names the run (#764), read ONCE for the id and every task's record (a
+    # bot file edited mid-sweep does not make the id say v330 and a record v330+edits; the
+    # commit, `bot_commit`, is still read as each game launches)
+    version = bot_version()
+    claimed = not args.tag
+    if claimed:   # a number git cannot give is no tag
         if version == 'unknown':
             print('refused: no --tag, and the bot version is unknown (git fetch origin, or pass '
                   '--tag)')
@@ -3381,9 +3417,14 @@ def resume_main(args, pool=None):
         tasks = resume_tasks(store, envs()[args.game], names, pins, args.tag, args.chapter,
                              args.last, vanilla, args.attempts, args.scout, args.route,
                              seal_at=args.seal_at, start_only=args.start_only)
-    except (ValueError, ManifestError) as err:
+    except (ValueError, ManifestError, OSError) as err:
+        if claimed:
+            release_tag(store, args.tag)
         print('refused: %s' % err)
         return 1
+    if version != 'unknown':
+        for task in tasks:
+            task['bot_version'] = version
     print('%d %s campaigns carried on, as %s-<campaign>, on %d workers'
           % (len(tasks), args.game, args.tag, args.jobs), flush=True)
     # a start an older bot (or an unknown one) played up to is played all the same (Nicolas,
