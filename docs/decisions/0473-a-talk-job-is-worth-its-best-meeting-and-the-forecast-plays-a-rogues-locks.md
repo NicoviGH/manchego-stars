@@ -101,3 +101,7 @@ the forecast's phases outrank the memory. Fix 2, memory over forecast, was not n
   nested in its replay.
 - **Planning cost.** A pick is one more branch on a decision the replay already reads. The chest
   items are read once per game. No new search or simulated phase, so no timing (ADR 0430).
+
+**Amended by ADR 0523 (2026-12-13).** The death on a job's way reads each stop at the enemy phase
+it is stood on: the coming phase against every red as the board stands, a later one against the
+reds that hold their tile only.
