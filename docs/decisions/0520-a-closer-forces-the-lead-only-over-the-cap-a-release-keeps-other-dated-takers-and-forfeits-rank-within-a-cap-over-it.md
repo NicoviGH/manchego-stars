@@ -110,3 +110,22 @@ diag log on): attempt 1 (style even) **won clean** on turn 17 with 0 deaths.
 - Amelia was recruited on turn 11.
 - No fallback was played. Attempts 2 and 3 were not played (a clean attempt 1 ends the start),
   so the careful retry where v331 failed was not exercised.
+
+**The band's width is measured, 2026-12-13.** Read off 902 runs' traces (15,216 plan records, the
+candidate lists of older code, so a counterfactual read, not the rule played; scripts in the
+session's band/ scratch):
+
+- 1,548 decisions had no admitted plan. In 37 of them (22 chapter-runs) a plan in the first group
+  forfeited fewer goals than the least-excess one; 102 more forfeited with no such plan at all. The
+  band can change a pick in about 2% of fallbacks.
+- The cheaper plan that forfeits fewer cost a median 0.25 more first-phase death chance; its own
+  death chance was over 0.3 in 35 of the 37 (over 0.6 in 23).
+- The first-phase death read is calibrated: predicted 0.09 / 0.23 / 0.44 / 0.78 against realized
+  0.06 / 0.26 / 0.40 / 0.80 (n = 374 / 156 / 245 / 254 protected-unit reads).
+- Of 208 settled chapter-runs, 13 carried a dirty final attempt: 7 a missed reward only, 3 a death
+  only, 3 both. Deaths and misses both carry.
+
+So past one cap the swap mostly buys a real 40–80% death, which spoils the attempt anyway and costs
+a unit: one cap stays. Wider is not ruled out where the goal-keeping plan is itself safe (2 of 37,
+too few to set a rule on). The cap is a different absolute width per style (0.01 careful, 0.15
+bold); a fixed absolute band would be a separate call the data does not ask for.
