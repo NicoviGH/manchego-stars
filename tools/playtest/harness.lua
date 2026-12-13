@@ -4128,6 +4128,14 @@ INSPECT.blueGrowth = function()
     for _, u in BOARD.each("blue") do
         local g = BOARD.growth(u.addr)
         g.charId, g.onField, g.dead = u.charId, u.onField and not u.dead, u.dead or nil
+        -- the weapons it holds, for what a skirmish spent (Bot.weaponUse)
+        g.items = {}
+        for _, it in ipairs(u.items or {}) do
+            local f = INSPECT.itemFacts(it.id)
+            if f.kind == "weapon" and not f.staff then
+                g.items[#g.items + 1] = { id = it.id, uses = it.uses, usePrice = f.usePrice }
+            end
+        end
         out[#out + 1] = g
     end
     return out
@@ -4656,10 +4664,12 @@ INSPECT.itemFacts = function(id)
         facts.might, facts.hit, facts.crit = ru8(data + K.ITEM_MIGHT), ru8(data + K.ITEM_HIT),
             ru8(data + K.ITEM_CRIT)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
-        -- what a use costs (ItemData costPerUse); 0 for IA_UNBREAKABLE, whose uses never wear
-        -- (GetItemAfterUse): Bot.unarm's and the skirmish shop's price of fighting with it
-        facts.costPerUse = (ru32(data + C.ITEM_ATTRIBUTES) & INSPECT.BAG.IA_UNBREAKABLE) ~= 0 and 0
-            or ru16(data + K.ITEM_COST_PER_USE)
+        -- what one use costs: the bot's one price, Sight.usePriceOf, on the game's own two numbers
+        -- (GetItemCost = costPerUse x full uses; GetItemMaxUses reads 0xFF for IA_UNBREAKABLE);
+        -- nil when the game gives the item none
+        local uses = (ru32(data + C.ITEM_ATTRIBUTES) & K.IA_UNBREAKABLE) ~= 0
+            and INSPECT.loadSight().UNBREAKABLE_USES or facts.maxUses
+        facts.usePrice = INSPECT.loadSight().usePriceOf(ru16(data + K.ITEM_COST_PER_USE) * uses, uses)
         local eff = ru32(data + K.ITEM_EFFECTIVE)
         facts.effective = eff ~= 0 and eff or nil
     end
@@ -4828,7 +4838,7 @@ INSPECT.campaignApi = function(game, Campaign)
                     list[#list + 1] = { item = it, type = e.type, kind = e.kind, vulnerary = e.vulnerary,
                                         maxUses = e.maxUses, shop = shop, staff = e.staff,
                                         might = e.might, hit = e.hit, crit = e.crit,
-                                        costPerUse = e.costPerUse }
+                                        usePrice = e.usePrice }
                 end
             end
         end
@@ -4969,7 +4979,14 @@ INSPECT.campaignApi = function(game, Campaign)
     -- What the map asks of a team and how each roster unit answers it, read at the prep screen
     -- by sight.lua (the game's own checks). A demand's `rep` (a board unit) is dropped before it
     -- is returned: the record keeps the demand's id.
-    api.needs = function(roster, arms, gives)
+    api.needs = function(roster, arms, gives, only)
+        if only ~= nil then   -- one unit's answers (`only`: its charId), the strike read alone
+            local one = {}
+            for _, e in ipairs(roster) do
+                if e.charId == only then one[#one + 1] = e end
+            end
+            roster = one
+        end
         local sight = INSPECT.Sight.new(INSPECT.sightApi())
         local demands, byChar = sight.demands(), {}
         for _, u in ipairs(units()) do byChar[u.charId] = u end

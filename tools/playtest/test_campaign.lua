@@ -2017,6 +2017,14 @@ check(table.concat(Campaign.escorts({
 -- those alone: three behind field two, the third waits (seven weak units fielded at once lost
 -- 57 of the 73 stops of the four Ch19-start campaigns)
 local function test_a_skirmish_fields_two_trainees()
+
+-- the weapons a skirmish's record counts: only the units it fielded (Campaign.weaponBags)
+do
+    local bags = Campaign.weaponBags({ { charId = 1, items = { { id = 20, uses = 3 } } },
+                                       { charId = 2, items = { { id = 21, uses = 4 } } } }, { 1 })
+    check(bags[1] and bags[1][1].id, 20, "weaponBags: a fielded unit's weapons")
+    check(bags[2], nil, "weaponBags: a benched unit's are not counted")
+end
     local many = {
         { charId = 0x01, level = 9, exp = 0, promoted = false, expLevel = 9, forced = true },
         { charId = 0x02, level = 1, exp = 0, promoted = false, expLevel = 1 },

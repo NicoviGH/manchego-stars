@@ -494,16 +494,18 @@ local function lackedTypes(u, list, usable)
     return out, gap
 end
 
--- What one use of a weapon costs in gold (ItemData costPerUse; 0 for an unbreakable one: the
--- harness reads it for every stock, convoy and bag weapon, INSPECT.itemFacts). A weapon
--- without it raises, so a missing read never passes as "free".
+-- What one use of a weapon costs in gold: the harness reads it for every stock, convoy and bag
+-- weapon with the bot's one price (Sight.usePriceOf, sight.lua: `usePrice`; 0 for an unbreakable
+-- weapon). The game gives some weapons none (costPerUse 0: Siegmund, Vidofnir, Audhulma, Gleipnir),
+-- which Sight reads as the dearest use there is, and so does this.
 local function useCost(x)
-    return x.costPerUse or error(string.format("item 0x%X has no costPerUse", x.item or x.id or -1))
+    return x.usePrice or math.huge
 end
 
 -- A weapon is costly to fight a skirmish with from this price per use up (ADR 0527). Read off the
--- game's own prices: Iron and Slim weapons are 8 to 16 a use, javelins 20 and steel lances 16;
--- Silver, Killer, Brave and the Steel Sword are 50 and up. A story chapter keeps the costly ones.
+-- game's own prices: Iron and Slim weapons are 8 to 16 a use, javelins 20, the Steel Sword and steel
+-- lances 16 to 20; Silver, Killer, Brave and the Steel Blade are 50 and up, a weapon with no price
+-- (usePrice nil) the dearest. A story chapter keeps the costly ones.
 M.COSTLY_USE = 40
 
 -- A weapon a skirmish can put in a fighter's hands as a cheap one: one that fights (`fighting`)
@@ -1352,9 +1354,17 @@ end
 
 -- The one escort a skirmish leaves armed: the highest experience level among the fielded units
 -- that are no trainee and hold a weapon that fights, or nil.
+-- the note when a give found the convoy full: the fighters' costly weapons stay in the bags
+local CONVOY_FULL = "the convoy is full: the wall is not complete"
+
+local function setOf(ids)
+    local out = {}
+    for _, id in ipairs(ids or {}) do out[id] = true end
+    return out
+end
+
 function M.keeper(party, trainees)
-    local isTrainee = {}
-    for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
+    local isTrainee = setOf(trainees)
     local keeper, best
     for _, u in ipairs(party) do
         local level = u.expLevel or u.level or 0
@@ -1423,10 +1433,12 @@ end
 -- Seth's lone Silver Sword broke on turns 2 to 5 and every try after it ended stuck, the spares
 -- in the convoy (run tr764g). A staff stays: a heal is no kill, and is no spare. Stops where the
 -- convoy is full. -> the give and take acts, in order (each { act, unit, item, uses, why }),
--- and a note when the armed escort's bag had no room for its spare. Pure.
-function M.unarm(party, convoy, trainees)
-    local isTrainee = {}
-    for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
+-- and a note when the convoy was full (the wall stops there) or the armed escort's bag had no room
+-- for its spare. `answered(charId, away)`, when given, is the strike read: how many of the band's
+-- enemy demands the unit's strike kills holding its bag less `away` (a list of { id, uses }); a
+-- fighter whose cheap weapons kill fewer than its whole bag does keeps the whole bag. Pure.
+function M.unarm(party, convoy, trainees, answered)
+    local isTrainee = setOf(trainees)
     local keeper = M.keeper(party, trainees)
     local L = ledger(party, convoy)
     for _, u in ipairs(party) do
@@ -1437,15 +1449,26 @@ function M.unarm(party, convoy, trainees)
                 -- every weapon, a broken or unusable one too (wider than `fighting` on purpose:
                 -- the wall's escorts hold none, and rearm gives each back)
                 if it.kind == "weapon" and not it.staff then
-                    if not L.give(u.charId, k, "the skirmish's wall: no counter") then return L.acts end
+                    if not L.give(u.charId, k, "the skirmish's wall: no counter") then
+                        return L.acts, CONVOY_FULL
+                    end
                 end
             end
         elseif isTrainee[u.charId] or u.charId == keeper then
             -- a fighter's costly weapons (ADR 0527): the convoy keeps them for the story
             local away = costlier(L.bags[u.charId])
+            -- ... unless the cheap ones answer fewer of the band's units than the whole bag does
+            -- (`answered`: the strike read, api.needs: the enemy demands the unit's strike kills)
+            if answered and next(away) then
+                local gone = {}
+                for it in pairs(away) do gone[#gone + 1] = { id = it.id, uses = it.uses } end
+                if answered(u.charId, gone) < answered(u.charId, {}) then away = {} end
+            end
             for k = #L.bags[u.charId], 1, -1 do
                 if away[L.bags[u.charId][k]] then
-                    if not L.give(u.charId, k, "the skirmish's cheap weapons") then return L.acts end
+                    if not L.give(u.charId, k, "the skirmish's cheap weapons") then
+                        return L.acts, CONVOY_FULL
+                    end
                 end
             end
         end
@@ -1471,22 +1494,69 @@ end
 
 -- The weapons a skirmish's wall put away (`given`: M.unarm's acts), back to their holders: each
 -- one the convoy still holds (the same item at the same uses), into its holder's bag while it
--- has room. `party`: the roster (benched too). -> the take acts. Pure.
+-- has room. A holder with a full bag (the shop bought it a cheap weapon) gives the cheaper
+-- weapon of the returning one's type to the convoy first, so a costly weapon is never left
+-- behind for good. `party`: the roster (benched too). -> the acts, and `left`, the weapons that
+-- found no room and no cheaper one to swap (each { unit, item, uses }): the caller says so. Pure.
 function M.rearm(given, party, convoy)
     local L = ledger(party, convoy)
+    local left = {}
     for _, g in ipairs(given or {}) do
         -- the armed escort's spare (a take) stays with it: its uses are spent, so nothing in the
         -- convoy is its; the giver short of it is served by the next prep's supply
         if g.act == "give" and L.bags[g.unit] then
             for i, it in ipairs(L.pool) do
                 if it.id == g.item and it.uses == g.uses then
-                    L.take(g.unit, i, "back after the skirmish")
+                    local bag = L.bags[g.unit]
+                    if #bag >= Board.ITEM_COUNT then
+                        local swap
+                        for k, held in ipairs(bag) do
+                            if cheapPick(held) and held.type == it.type and useCost(held) < useCost(it)
+                                    and (not swap or useCost(held) > useCost(bag[swap])) then
+                                swap = k
+                            end
+                        end
+                        -- the pool grows at its end: the weapon returning is still at i
+                        if swap then L.give(g.unit, swap, "back after the skirmish: its cheap weapon out") end
+                    end
+                    if not L.take(g.unit, i, "back after the skirmish") then
+                        left[#left + 1] = { unit = g.unit, item = g.item, uses = g.uses }
+                    end
                     break
                 end
             end
         end
     end
-    return L.acts
+    return L.acts, left
+end
+
+-- What a skirmish cost in weapon uses: the bags of the fielded units before it (`before`) and
+-- after it (`after`), each { [charId] = { { id, uses, usePrice }... } } (api.growth's `items`).
+-- Per unit, an item that lost uses (a broken one is gone: all its uses), its gold at the weapon's
+-- use price (`usePrice`; a weapon the game gives no price counts its uses, no gold).
+-- -> { { unit, item, uses, gold }... }, the total gold, the uses of weapons with no price. Pure.
+function M.weaponUse(before, after)
+    local out, gold, unpriced = {}, 0, 0
+    local ids = {}
+    for charId in pairs(before) do ids[#ids + 1] = charId end
+    table.sort(ids)
+    for _, charId in ipairs(ids) do
+        local now = copyList(after[charId] or {})
+        for _, it in ipairs(before[charId]) do
+            local k
+            for i, n in ipairs(now) do
+                if n.id == it.id and n.uses <= it.uses then k = i; break end
+            end
+            local left = k and table.remove(now, k).uses or 0
+            local spent = it.uses - left
+            if spent > 0 then
+                local g = it.usePrice and spent * it.usePrice or nil
+                out[#out + 1] = { unit = charId, item = it.id, uses = spent, gold = g }
+                if g then gold = gold + g else unpriced = unpriced + spent end
+            end
+        end
+    end
+    return out, gold, unpriced
 end
 
 -- Bot.supply(party, convoy, benched) -> acts, before the shop: what the roster gives the convoy

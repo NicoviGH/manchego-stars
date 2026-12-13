@@ -250,6 +250,17 @@ function M.needsArmed(api)
     return api.needs(roster0, arms, gives)
 end
 
+-- The weapons the `deploy` units hold, { [charId] = { { id, uses, usePrice }... } }, from
+-- api.growth's `items` (Bot.weaponUse's before and after).
+function M.weaponBags(growth, deploy)
+    local fielded, out = {}, {}
+    for _, id in ipairs(deploy) do fielded[id] = true end
+    for _, g in ipairs(growth) do
+        if fielded[g.charId] then out[g.charId] = g.items or {} end
+    end
+    return out
+end
+
 local function byCharId(roster)
     local out = {}
     for _, u in ipairs(roster) do out[u.charId] = u end
@@ -373,7 +384,12 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         local all = {}
         for _, u in ipairs(fielded) do all[#all + 1] = u end
         for _, u in ipairs(benched) do all[#all + 1] = u end
-        team.rearmed = Bot.rearm(rearm, all, convoy)
+        local left
+        team.rearmed, left = Bot.rearm(rearm, all, convoy)
+        for _, l in ipairs(left) do
+            api.log(string.format("campaign: rearm: 0x%02X's item 0x%X (%d uses) found no room and "
+                .. "no cheaper weapon to swap: it stays in the convoy", l.unit, l.item, l.uses))
+        end
         local ok, why = apply(team.rearmed)
         if not ok then return nil, "rearm: " .. why, team end
         fielded, convoy, benched = fieldedNow(true)
@@ -485,7 +501,18 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     if unarm and convoy then
         local now, stored = fieldedNow(true)
         local note
-        team.unarmed, note = Bot.unarm(now, stored or {}, unarm)
+        -- the strike read on the band's own units, as the team pick reads them (api.needs): the
+        -- enemy demands one unit's strike kills holding its bag less `away`
+        local function answered(charId, away)
+            local need = api.needs({ { charId = charId } }, nil,
+                                   #away > 0 and { [charId] = away } or nil, charId)
+            local n = 0
+            for _, d in ipairs(need.demands) do
+                if d.kind == "enemy" and need.answers[charId][d.id] then n = n + 1 end
+            end
+            return n
+        end
+        team.unarmed, note = Bot.unarm(now, stored or {}, unarm, answered)
         if note then api.log("campaign: skirmish wall: " .. note) end
         ok, why = apply(team.unarmed)
         if not ok then return nil, "unarm: " .. why, team end
@@ -817,7 +844,10 @@ function M.run(api)
             return cur.node
         end
         -- each skirmish's SKIRMISH line: what it did to every unit it fielded, and where the
-        -- stop's trainees stand against the level they started the stop at
+        -- stop's trainees stand against the level they started the stop at. `outcome` is "won"
+        -- (a try won with no unit lost), "skipped" (the band given up after its SKIRMISH_TRIES,
+        -- whatever the last try did: a try that won with units lost counts too, `why` says so) or
+        -- "unreached" (no way to the band); a `tries` entry holds each try's own outcome.
         function skirmishLine(outcome, why, deploy, rec)
             local fielded = {}
             for _, charId in ipairs(deploy or {}) do fielded[charId] = true end
@@ -852,6 +882,8 @@ function M.run(api)
                 exp = Bot.growthRecord(start, growth, rec and rec.kills),
                 kills_enemy_phase = rec and rec.kills_enemy_phase,
                 escorts_unarmed = cur.unarmed, rearmed = cur.rearmed,
+                -- what the fielded units' weapons cost (Bot.weaponUse): in `tries`, per try
+                weapon_gold = last and last.weapon_gold, weapon_uses = last and last.weapon_uses,
                 stop_trainees = standing,
                 tries = cur.tries, reloads = cur.reloads, deaths_reloaded = cur.deathsReloaded,
                 turns = last and last.turns, cpu_s = os.clock() - cur.clock }))
@@ -896,7 +928,9 @@ function M.run(api)
             style.memory = M.memoryOf(cur.memory)
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n + cur.prior))
+            local bagsBefore = M.weaponBags(api.growth(), team.deploy)
             local rec = api.play(style, {}, n + cur.prior, team.pick, dice)
+            local spent, gold, unpriced = Bot.weaponUse(bagsBefore, M.weaponBags(api.growth(), team.deploy))
             local dead = {}
             for _, d in ipairs(rec.deaths or {}) do
                 if d.faction == "blue" then dead[#dead + 1] = d.charId end
@@ -904,7 +938,8 @@ function M.run(api)
             -- a try's own kills: a reloaded try's are in no other record (run trs10)
             cur.tries[n] = { outcome = rec.outcome, turns = rec.turns, deaths = dead,
                              trace = rec.trace, steered = rec.steered, kills = rec.kills,
-                             kills_enemy_phase = rec.kills_enemy_phase }
+                             kills_enemy_phase = rec.kills_enemy_phase,
+                             weapon_uses = spent, weapon_gold = gold, weapon_unpriced = unpriced }
             if rec.outcome == "won" and #dead == 0 then
                 -- the wall's weapons go back at the next prep screen; a reload below loads the
                 -- world map from before this prep, so `unarmed` stays as it was then

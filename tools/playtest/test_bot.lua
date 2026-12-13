@@ -15975,11 +15975,11 @@ end
 do
     local function w(id, uses, o)
         o = o or {}
-        -- a type of its own per id, a price of 10 a use and a Mt of 5, unless `o` says: the wall's
+        -- a type of its own per id, a price of 10 a use (`unpriced`: none, the game's costPerUse 0) and a Mt of 5, unless `o` says: the wall's
         -- gives are by who fights, and the cheap-weapon rule (ADR 0527) needs a same-type pair
         return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true,
                  type = o.type or ("t" .. id), maxUses = o.maxUses or 40, might = o.might or 5,
-                 costPerUse = o.cost or 10 }
+                 usePrice = (not o.unpriced) and (o.cost or 10) or nil }
     end
     local party = {
         { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },                     -- trainee
@@ -16032,6 +16032,7 @@ do
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
     check(#B.unarm(party, full, { 1 }), 1, "wall: no give past a full convoy")
+    check(select(2, B.unarm(party, full, { 1 })) ~= nil, true, "wall: a full convoy is said")
     -- ADR 0527: a fighter (a trainee, the armed escort) fights with the cheapest weapon of each type
     -- it holds, and the costly ones go to the convoy; rearm returns them at the story prep
     local SILVER, IRON = { type = "lance", cost = 60, maxUses = 30 }, { type = "lance", cost = 8, maxUses = 46 }
@@ -16058,6 +16059,23 @@ do
     local spent = { { charId = 1, level = 3, expLevel = 3,
                       items = { w(0x17, 30, SILVER), w(0x14, 3, IRON) } } }
     check(#B.unarm(spent, {}, { 1 }), 0, "cheap: a nearly broken Iron Lance keeps the Silver beside it")
+    -- a weapon the game gives no price (Siegmund: costPerUse 0) is the dearest, so an Iron Lance is
+    -- the cheap one and the unpriced lance goes
+    local LEGEND = { type = "lance", unpriced = true, maxUses = 30 }
+    local legend = B.unarm({ { charId = 1, level = 3, expLevel = 3,
+                               items = { w(0x2A, 30, LEGEND), w(0x14, 40, IRON) } } }, {}, { 1 })
+    check(#legend == 1 and legend[1].item == 0x2A, true, "cheap: an unpriced legendary weapon goes, the Iron Lance stays")
+    check(#B.unarm({ { charId = 1, level = 3, expLevel = 3, items = { w(0x2A, 30, LEGEND) } } }, {}, { 1 }),
+          0, "cheap: a lone legendary weapon is kept")
+    -- the strike read: a fighter whose cheap weapons kill fewer of the band than its whole bag keeps all
+    local reads = {}
+    local function oracle(loses) return function(id, away)
+        reads[#reads + 1] = #away
+        return #away > 0 and loses and 1 or 2 end end
+    check(#B.unarm({ { charId = 1, level = 3, expLevel = 3, items = { w(0x17, 30, SILVER), w(0x14, 40, IRON) } } },
+                   {}, { 1 }, oracle(true)), 0, "cheap: the Iron Lance kills less of the band: the Silver stays")
+    check(#B.unarm({ { charId = 1, level = 3, expLevel = 3, items = { w(0x17, 30, SILVER), w(0x14, 40, IRON) } } },
+                   {}, { 1 }, oracle(false)), 1, "cheap: it kills as much: the Silver goes")
     -- a weapon that cannot hurt (Mt 0) is no cheap one
     local blunt = { { charId = 1, level = 3, expLevel = 3,
                       items = { w(0x17, 30, SILVER), w(0x14, 40, { type = "lance", cost = 8, maxUses = 46, might = 0 }) } } }
@@ -16070,9 +16088,44 @@ do
     local sp = B.unarm(keeperOnly, pool, { 1 })
     check(#sp == 1 and sp[1].act == "take" and sp[1].item == 0x14, true,
           "cheap: the escort's spare is the Iron Lance, not the costly one")
+    -- ... even when the costly one has more uses than the cheap one
+    local pool2 = { w(0x17, 30, SILVER), w(0x14, 12, IRON) }
+    for _, it in ipairs(pool2) do it["for"] = { [2] = { usable = true } } end
+    local sp2 = B.unarm(keeperOnly, pool2, { 1 })
+    check(#sp2 == 1 and sp2[1].item == 0x14, true, "cheap: the cheap spare wins over a costly one with more uses")
+    -- a full convoy stops the wall and says so, never silently
+    local fullAt = {}
+    for i = 1, Board.CONVOY_ITEM_COUNT do fullAt[i] = w(0x01, 1) end
+    local _, fullNote = B.unarm(cheapParty, fullAt, { 1 })
+    check(fullNote ~= nil and fullNote:find("convoy is full", 1, true) ~= nil, true,
+          "cheap: a full convoy is said")
+    -- back after it with a full bag: the cheap weapon it was bought goes out, the costly one comes in
+    local fullBag = { w(0x14, 40, IRON), w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }),
+                      w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }) }
+    local swapActs, swapLeft = B.rearm(cheapActs, { { charId = 1, items = fullBag }, { charId = 2, items = {} } },
+                                       { w(0x17, 30, SILVER), w(0x17, 30, SILVER) })
+    said = {}
+    for _, a in ipairs(swapActs) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "give 1 0x14,take 1 0x17,take 2 0x17", "rearm: a full bag swaps its cheap weapon out")
+    check(#swapLeft, 0, "rearm: nothing left behind")
+    -- with nothing cheaper to swap it says what stays in the convoy
+    local stuck = { w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }),
+                    w(0x6C, 3, { kind = "heal" }), w(0x6C, 3, { kind = "heal" }) }
+    local stuckActs, stuckLeft = B.rearm(cheapActs, { { charId = 1, items = stuck }, { charId = 2, items = {} } },
+                                         { w(0x17, 30, SILVER), w(0x17, 30, SILVER) })
+    check(#stuckLeft == 1 and stuckLeft[1].unit == 1, true, "rearm: no room and nothing to swap is reported")
+    -- what a skirmish spent
+    local spentUse, spentGold, spentNone = B.weaponUse(
+        { [1] = { { id = 0x14, uses = 40, usePrice = 8 }, { id = 0x17, uses = 9, usePrice = 60 } },
+          [2] = { { id = 0x2A, uses = 5 } } },
+        { [1] = { { id = 0x14, uses = 33, usePrice = 8 }, { id = 0x17, uses = 9, usePrice = 60 } },
+          [2] = {} })
+    check(#spentUse, 2, "weaponUse: the Iron Lance and the broken legendary weapon lost uses")
+    check(spentGold, 56, "weaponUse: 7 uses at 8 gold")
+    check(spentNone, 5, "weaponUse: an unpriced weapon counts its uses, no gold")
     -- the shop: a fighter holding a type only costly is sold the cheapest weapon of it; the others are not
     local function stockOf(id, cost, price)
-        return { item = id, type = "lance", kind = "weapon", maxUses = 46, might = 7, costPerUse = cost,
+        return { item = id, type = "lance", kind = "weapon", maxUses = 46, might = 7, usePrice = cost,
                  price = { [1] = price, [2] = price } }
     end
     local stock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }

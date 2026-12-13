@@ -14,8 +14,9 @@ chapter needs. Silver, Killer, Brave and other costly weapons are for the story.
 
 1. **Who fights with what** (`prep.lua` `M.unarm`, `costlier`). The fighters are the fielded
    trainees and the one armed escort (`M.keeper`, `M.fighters`). For each weapon type a fighter
-   holds, it keeps the cheapest weapon by `costPerUse` (the ItemData price of one use; 0 for an
-   unbreakable weapon, `harness.lua` `itemFacts`) that can hurt, and puts the costlier weapons of
+   holds, it keeps the cheapest weapon by `usePrice` (the bot's one price of a use, `Sight.usePriceOf`,
+   read in `harness.lua` `itemFacts`; a weapon the game gives no price, costPerUse 0, is the dearest:
+   Siegmund, Vidofnir, Audhulma, Gleipnir) that can hurt, and puts the costlier weapons of
    that type in the convoy. A tie goes to the weapon with more uses. If the cheapest is not
    healthy (under `M.SPARE` of a full weapon, `healthy`) the next one is kept too, so a fighter
    is never left with a nearly broken weapon alone. A type held in one weapon only keeps it.
@@ -37,6 +38,21 @@ chapter needs. Silver, Killer, Brave and other costly weapons are for the story.
 5. **Back at the story prep** `M.rearm` already returns every put-away weapon by item and uses,
    whoever put it away, so the cheap-weapon gives return with the wall's. A weapon bought for a
    skirmish stays in its buyer's bag.
+
+6. **The strike read keeps a weapon a fighter needs to kill** (`M.unarm`'s `answered`,
+   `campaign.lua` `between`, `api.needs`' `only`). The skirmish's prep screen has the band on the
+   map, and the team pick already reads each unit's strike on a unit of each enemy class there
+   (the "enemy" demands: our strike kills it and no counter can kill ours). Before a fighter puts
+   costly weapons away, that read is taken with and without them; if the cheap bag answers fewer
+   enemy demands than the whole bag, the fighter keeps the whole bag. It reads one strike on one
+   unit of each class, not the band's whole fight, and not its trainees' share of the kills.
+7. **Nothing is left behind silently.** A full convoy stops the wall and `M.unarm` returns the
+   note; `M.rearm` with a full bag gives the cheaper weapon of the returning one's type to the
+   convoy first, and returns what it could not place (`left`), which `campaign.lua` logs.
+8. **The record counts the gold.** Each `SKIRMISH` try has `weapon_uses` (per fielded unit, item,
+   uses lost and gold at the use price: `Bot.weaponUse`, from the bags before and after the try,
+   `api.growth`'s `items`), `weapon_gold` and `weapon_unpriced` (uses of weapons the game prices at
+   nothing); the line carries the last try's.
 
 **Measured** (store `sim/vanilla/c25b145e3745`, laps `l828-g764-cs-s400{2,3,5,7}`, the final
 attempt of each story chapter; skirmish traces are not kept, only the `SKIRMISH` records). Uses
