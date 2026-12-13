@@ -2658,7 +2658,7 @@ do
                    phase = "enemy" } }
     end
     g.api.Planner = {
-        CAPS = { careful = 0.01 },
+        styleCap = dofile(here .. "planner.lua").styleCap,   -- careful: 0.01
         admits = dofile(here .. "planner.lua").admits,
         surprise = function() return "the plan is played out" end,
         plan = function(_, board)
@@ -2708,7 +2708,7 @@ do
         local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
                              enemy = function(g) g.over = true return {} end }
         g.api.Planner = {
-            CAPS = { careful = 0.01 },
+            styleCap = dofile(here .. "planner.lua").styleCap,   -- careful: 0.01
             admits = dofile(here .. "planner.lua").admits,
             surprise = function() return "the plan is played out" end,
             plan = function(_, board)
@@ -2738,7 +2738,7 @@ do
         local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
                              enemy = function(g) g.over = true return {} end }
         g.api.Planner = {
-            CAPS = { careful = 0.01 },
+            styleCap = dofile(here .. "planner.lua").styleCap,   -- careful: 0.01
             admits = dofile(here .. "planner.lua").admits,
             surprise = function() return "the plan is played out" end,
             plan = function(_, board)

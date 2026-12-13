@@ -9,9 +9,11 @@ issues: [764, 510]
 # A closer forces the lead only over the cap, a release keeps other dated takers, and forfeits rank within a cap over it
 
 **Decided (2026-12-12, #764).** This amends ADR 0519 and ADR 0384's over-cap order (as ADRs 0515
-and 0517 left it). No new weight: each rule reads the planner's own death cap (`Planner.CAPS`).
+and 0517 left it). No new weight: each rule reads the planner's own death cap (`Planner.capOf`,
+the one owner; the band's width is `Planner.styleCap`).
 
-1. **A closer forces the lead only when the take in its reach is over the cap** (`Bot.closerThreats`).
+1. **A closer forces the lead only when the take in its reach is over the cap**
+   (`Bot.closerThreats`).
    - Only where the closer strikes the taker at all (a strike that deals something). A closer
      that cannot hurt it forces no lead, even where other reds reaching the tile are over the cap:
      that is the cap's call on any turn, not the closing turn's.
@@ -22,8 +24,8 @@ and 0517 left it). No new weight: each rule reads the planner's own death cap (`
      target that way now (`sameUnit`).
    - The lead applies (`Goals.leads`) only when that chance is over the unit's cap
      (`Planner.capOf`, the one owner the planner's admission and the bot both ask), so the bot
-     calls refused exactly what the planner refuses. A strike that only wounds the taker leaves the closing-turn take in time, because the
-     planner would play it.
+     calls refused exactly what the planner refuses. A strike that only wounds the taker leaves
+     the closing-turn take in time, because the planner would play it.
    - ADR 0519 counted any damage (`takenWorst > 0`). On vanilla Ch9 s4003 (v331's careful retry, T3)
      a 5-damage, 48% strike zeroed Seth's (charId 2) take of (1,11).
    - There is no "share of HP" rule: no owner holds such a line, and the cap is what refuses a take.
@@ -35,7 +37,9 @@ and 0517 left it). No new weight: each rule reads the planner's own death cap (`
      - it would have none once it has walked to the release (`late` = its turns there, as jobs.lua
        chains a trip);
      - no other unit has a chance on that tile (that unit keeps it whatever this one does, as the
-       forfeit reads the tile over every taker).
+       forfeit reads the tile over every taker). A unit the stage job has already sent to a
+       release is read from that release, so of two strikers in time for one tile only one is
+       sent.
    - The release's own stake (a closer release's tile, `r.tile`) is exempt.
    - The planner would forfeit that tile on the plan that marches the unit to the release, so the
      stage job does not send it. On s4003 (v331 retries), the release on pirate 152 took Vanessa
@@ -101,7 +105,18 @@ plans' best:
 each other red whose reach covers the tile. These are memoised in the decision's and the sight
 cache's strike memo. On a fixture with 10 units, two such tiles, two takers each and one other red
 reaching both: 8 strike reads a decision against main's 6, and fake-sight CPU 3.43 / 3.46 ms
-against 3.41 / 3.32 ms (load 2.4, back to back).
+against 3.41 / 3.32 ms (load 2.4, back to back). The closer's read now runs `dieAt` only where the
+closer's own strike deals damage, so on that fixture (whose closers do not strike) it is 6, as
+main.
+
+Item 2's hold (`losesDated`) reads, per striker the stage job would send, its turns to the
+release (lazily: only once a dated tile it may take is in time for it), and per such tile
+`inTime` for each other unit that may take it (from its stage goal if it has one). Counted on the
+same fixture made harder, every one of the 10 units may take both dated tiles, per decision:
+31 strike reads and 183 march fields on main and here, and 31 `sight.turnsTo` calls on main
+against 32 here; the chance reads hit the decision's memo (`turnsFor`). With two takers a tile,
+6 strike reads, 15 `sight.turnsTo` and 158 march fields, unchanged from main. Fake-sight CPU
+4.21 / 4.25 ms on main, 4.26 / 4.32 ms here (load 2.6, back to back).
 
 **Replay, one game: a lead, not a verdict** (`dl3`, from `v330-cs-s4003/10.ss`, `--attempts 3`,
 diag log on): attempt 1 (style even) **won clean** on turn 17 with 0 deaths.

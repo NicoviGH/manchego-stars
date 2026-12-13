@@ -7717,9 +7717,10 @@ do
     check(row(nil), "closed", "looter-closed chest: a looter no act strikes still has a row, closed")
 end
 
--- A tile a known red closes is kept by a take that leads its closer, when that red would strike
--- the taker there (ADR 0519; vanilla Ch9 s4007, v330: the (1,11) village's taker was left two
--- moves out on its closer's turn, read in time, and every way left was over the cap). The
+-- A tile a known red closes is kept by a take that leads its closer, when a take in that red's
+-- reach would be over the taker's cap (ADR 0519, 0520; vanilla Ch9 s4007, v330: the (1,11)
+-- village's taker was left two moves out on its closer's turn, read in time, and every way left
+-- was over the cap). The
 -- village (0,9) closes after enemy phase 3, by X, far off. D (MOV 5) is 1.8 turns from it: it
 -- can take it on turn 2, a phase ahead of X. Striking Y from (1,1) leaves D 1.8 turns out,
 -- acted: in time only for a take on turn 3, the closing turn. Where X's strike would kill D on
@@ -7920,7 +7921,8 @@ do
                            opt.v2 and { x = 0, y = 4, kind = "visit" } or nil },
             canExplore = { [0x01] = { ["0,9"] = not opt.noTaker and "visit" or nil,
                                       ["0,4"] = opt.v2 == "both" and "visit" or nil },
-                           [0x02] = { ["0,4"] = opt.v2 and "visit" or nil } },
+                           [0x02] = { ["0,4"] = opt.v2 and "visit" or nil },
+                           [0x03] = { ["0,4"] = opt.v2 and "visit" or nil } },
             closings = { ["0,9"] = 3,
                          ["0,4"] = (opt.v2 == "dated" or opt.v2 == "both") and 2 or nil },
             closers = not opt.unnamed and { ["0,9"] = 0x81 } or nil,
@@ -7999,6 +8001,25 @@ do
           "closer release: a unit is sent when another is in time for its dated tile too")
     check(staged("dated"), "none",
           "closer release: never a unit off the dated tile it alone is in time for")
+    -- two strikers in time for (0,4), the only two that may take it, on one release that needs
+    -- both: the first is sent, and the second is then the tile's one taker (the first is read
+    -- from its stage goal at (9,0), out of time), so it stays
+    do
+        local S2 = blue(0x03, 2, 0, 1, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
+        local _, _, _, c = case({ v2 = "dated", extra = { S2 } })
+        local S = boardUnitOf(c, 0x02)
+        for _, id in ipairs({ 0x02, 0x03 }) do c.exploreGoal[id], c.jobs[id] = nil, nil end
+        c.releases = { { x = 9, y = 0, key = "close:test", need = 2, full = false,
+                         strikers = { { u = S, gap = 1 }, { u = S2, gap = 1 } }, talkers = {},
+                         stake = { tiles = {}, gone = {} }, owes = {} } }
+        B.sendStagers(c, {})
+        local function at(id)
+            local g = c.exploreGoal[id]
+            return g and g.stage and g.x .. "," .. g.y or "none"
+        end
+        check(at(0x02) .. " " .. at(0x03), "9,0 none",
+              "closer release: of two strikers in time for one dated tile, one stays to take it")
+    end
     -- the stage job's order: a release with a deadline before one without, list order kept
     local late = { key = "block:1" }
     local soon = { key = "close:2", closes = 3 }
@@ -10697,8 +10718,13 @@ do
     ranks = { idle, lord, over(0.008, 1, "A"), over(0.012, 0, "B") }
     check(ranks[Planner.rebase(ranks, nil, 0.01)].key, "B",
           "over the cap: an idle or game-over plan is no anchor for the band")
-    -- no cap (or none above 0): no band, no division by it
+    -- no cap (or none above 0): no band, no division by it; a band an earlier call set is
+    -- cleared, so a call without the cap never leaves a stale one
     ranks = { over(0.010, 1, "A"), over(0.93, 0, "C") }
+    Planner.rebase(ranks, nil, 0.01)
+    Planner.rebase(ranks, nil, nil)
+    check(tostring(ranks[2].over_band), "nil", "over the cap: a call with no cap clears the band")
+    Planner.rebase(ranks, nil, 0.01)
     Planner.rebase(ranks, nil, 0)
     check(tostring(ranks[1].over_band) .. tostring(ranks[2].over_band), "nilnil",
           "over the cap: a zero cap sets no band")

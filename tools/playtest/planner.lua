@@ -104,7 +104,12 @@
 -- chapter), progress (the turns it cuts from each unit's way to its goal, summed), behind
 -- (whole turns short of the most progress judged), green_die (allied greens' summed death
 -- chance), value (the judged score), game_over (the chance a unit whose death ends the game
--- dies), max_exceed, sum_exceed, max_die, sum_die, hp_left, wear (the wear's summed later
+-- dies), first_game_over / first_max_exceed / first_sum_exceed (those read on the next enemy
+-- phase alone, kept from admit()'s first call: what the over-cap order reads first), over_band
+-- (over the cap only, M.rebase's: the whole style caps its first_max_exceed is above the anchor,
+-- the least first excess of the allowed over-cap ranks that rank first on game over and idle;
+-- forfeits rank within a band, ADR 0520; nil where rebase had no cap),
+-- max_exceed, sum_exceed, max_die, sum_die, hp_left, wear (the wear's summed later
 -- deaths) and wear_unread (1 when the wear's budget skipped a plan with worn units: its
 -- `wear` is unknown), both recorded, neither ranked (ADR 0517), admitted1 / admitted2 (the
 -- verdict of each admission stage, `admitted` the decision's stage's), admit_stage (on the
@@ -497,29 +502,19 @@ end
 -- own (M.unitCap): the band is a span of death chance, read the same for every unit. Nil or
 -- non-positive cap: none (a band an earlier call set is cleared, so every call says the same).
 function M.rebase(ranks, ok, cap)
-    local top, least
+    local top, least, go, idle
     if cap and cap <= 0 then cap = nil end
-    local over = {}
     for i, r in ipairs(ranks) do
-        if (not ok or ok(i)) and (not top or r.progress > top) then top = r.progress end
-        if cap and (not ok or ok(i)) and not r.admitted and r.first_max_exceed then
-            over[#over + 1] = r
-        end
-    end
-    local go, idle
-    for _, r in ipairs(over) do
-        local g = r.first_game_over or 0
-        if not go or g < go - M.DUST then go = g end
-    end
-    for _, r in ipairs(over) do
-        if math.abs((r.first_game_over or 0) - go) <= M.DUST then
-            idle = math.min(idle or 1, r.idle or 0)
-        end
-    end
-    for _, r in ipairs(over) do
-        if math.abs((r.first_game_over or 0) - go) <= M.DUST and (r.idle or 0) == idle
-            and (not least or r.first_max_exceed < least) then
-            least = r.first_max_exceed
+        local allowed = not ok or ok(i)
+        if allowed and (not top or r.progress > top) then top = r.progress end
+        -- the anchor: the least (game over, idle, first excess) among the allowed over-cap
+        -- ranks, in M.outranks' own order of those keys (game over within float dust)
+        if cap and allowed and not r.admitted and r.first_max_exceed then
+            local g, i2, x = r.first_game_over or 0, r.idle or 0, r.first_max_exceed
+            if not least or g < go - M.DUST
+                or (math.abs(g - go) <= M.DUST and (i2 < idle or (i2 == idle and x < least))) then
+                go, idle, least = g, i2, x
+            end
         end
     end
     top = top or 0

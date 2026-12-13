@@ -4088,24 +4088,35 @@ M.releasesOf = releasesOf
 -- tiles (no sight.explorable), none lost.
 local function losesDated(ctx, u, r)
     if not ctx.sight.explorable then return false end
-    local turns = ctx.turnsTo(u, { x = r.x, y = r.y }, nil, true)
-    if not turns then return false end
-    local late = math.ceil(turns) + (u.acted and 1 or 0)
-    -- another unit with a chance on the tile keeps it whatever `u` does
+    -- where unit `o` is read from for a tile's chance: a unit this pass (or an earlier one)
+    -- staged at a release is read from that release, after the walk there (`late` its turns,
+    -- jobs.lua's chain read), as `u` is from `r`; nil when it cannot get there, false for a
+    -- unit with no stage goal (read where it stands)
+    local function staged(o, x, y)
+        local turns = ctx.turnsTo(o, { x = x, y = y }, nil, true)
+        if not turns then return nil end
+        return { x = x, y = y, late = math.ceil(turns) + (o.acted and 1 or 0) }
+    end
+    -- another unit with a chance on the tile keeps it whatever `u` does: from its own stage
+    -- goal if the stage job has sent it (two strikers in time for one tile are not both sent)
     local function another(t)
         for _, o in ipairs(ctx.blues) do
-            if o ~= u and Goals.takes(ctx.sight, ctx, t, o, ctx.blues)
-                and inTime(ctx, o, t) > 0 then
-                return true
+            if o ~= u and Goals.takes(ctx.sight, ctx, t, o, ctx.blues) then
+                local g = ctx.exploreGoal and ctx.exploreGoal[o.id]
+                local from = false
+                if g and g.stage then from = staged(o, g.x, g.y) end
+                if from ~= nil and inTime(ctx, o, t, from or nil) > 0 then return true end
             end
         end
         return false
     end
+    local at   -- `u` at the release, read at the first dated tile it is in time for
     for _, t in ipairs(openTiles(ctx)) do
         if t.closes and t.id ~= r.tile and Goals.takes(ctx.sight, ctx, t, u, ctx.blues)
-            and inTime(ctx, u, t) > 0
-            and inTime(ctx, u, t, { x = r.x, y = r.y, late = late }) <= 0 and not another(t) then
-            return true
+            and inTime(ctx, u, t) > 0 then
+            if at == nil then at = staged(u, r.x, r.y) or false end
+            if not at then return false end
+            if inTime(ctx, u, t, at) <= 0 and not another(t) then return true end
         end
     end
     return false
