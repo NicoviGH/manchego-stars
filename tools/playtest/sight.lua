@@ -554,6 +554,7 @@ M.SCRATCH_SIZE = 0x54        -- the forecast proc; EventInfo (0x1C) reuses the s
 -- struct Unit (include/bmunit.h): +00 pCharacterData, +0C state, +10/+11 xPos/yPos,
 -- +40 u16 ai_config. Its state bits are board.lua's (Board.US_*).
 local UNIT_STATE, UNIT_X, UNIT_Y, UNIT_HP, UNIT_AI_CONFIG = 0x0C, 0x10, 0x11, 0x13, 0x40
+local UNIT_POW, UNIT_DEF, UNIT_RES = 0x14, 0x17, 0x18   -- struct Unit (bmunit.h)
 M.UNIT_STATE, M.UNIT_X, M.UNIT_Y = UNIT_STATE, UNIT_X, UNIT_Y   -- the harness's probes'
 -- struct AiState (include/cp_common.h): +79 decideState, +7A dangerMapFilled, +7C unk7C (the
 -- staff AI's HP threshold), +7D combatWeightTableId; the weight table comes from ai_config
@@ -777,11 +778,6 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     function onward(k, t, now, mass)
         local h = t.harder
         if not h or not splits(h.p, mass) then return play(k + 1, now, mass) end
-        if probes >= M.HIT_PROBES then
-            unprobed = unprobed + 1
-            return play(k + 1, now, mass)
-        end
-        probes = probes + 1
         local function with(rec)
             local w = {}
             for i, x in ipairs(now) do w[i] = x end
@@ -790,11 +786,23 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
             return w
         end
         local u0 = unsplit
+        local mainOut = sandbox(function() return play(k + 1, now, mass) end)
+        -- the probe is worth its rest of the phase only when a red that could kill the unit at the
+        -- harder blow's HP (h.cands) did not already strike it in the likelier phase
+        if not M.unstruck(h.cands, mainOut, #now, t.target) then return mainOut end
+        if probes >= M.HIT_PROBES then
+            unprobed = unprobed + 1
+            return mainOut
+        end
+        probes = probes + 1
+        local mainUnsplit = unsplit - u0
+        unsplit = u0
         local altOut = sandbox(function() t.hurt(h.hp); return play(k + 1, with(h.alt), mass * h.p) end)
         local altUnsplit = unsplit - u0
-        unsplit = u0
-        local mainOut = sandbox(function() return play(k + 1, now, mass) end)
-        if not M.switchesToKill(altOut, mainOut, #now, t.target) then return mainOut end
+        if not M.switchesToKill(altOut, mainOut, #now, t.target) then
+            unsplit = u0 + mainUnsplit
+            return mainOut
+        end
         unsplit = u0 + altUnsplit
         local restOut = sandbox(function() return play(k + 1, with(h.rest), mass * (1 - h.p)) end)
         local out = {}
@@ -830,6 +838,21 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
         return { { p = 1, strikes = done } }
     end
     return play(1, done0 or {}, mass0 or 1), unsplit, unprobed, probes
+end
+
+-- Whether one of the reds `cands` has no strike on unit `target` in any outcome of `main` after the
+-- `n` strikes up to and with the unit's (the ones left to switch). Pure.
+function M.unstruck(cands, main, n, target)
+    for _, id in ipairs(cands or {}) do
+        local struck = false
+        for _, o in ipairs(main) do
+            for i = n + 1, #o.strikes do
+                if o.strikes[i].enemy == id and o.strikes[i].target == target then struck = true end
+            end
+        end
+        if not struck then return true end
+    end
+    return false
 end
 
 -- Whether a phase played on a harder blow (`alt`, phaseWays' outcomes after the `n` strikes up to
@@ -4031,6 +4054,20 @@ function M.phaseList(top, outcomes, unsplit, unprobed, probes)
     out.outcomes, out.unsplit, out.unprobed, out.probes = outcomes, unsplit, unprobed, probes
     return out
 end
+-- The most a red's weapons can take off a unit with `def` and `res`, from the game's own formula
+-- (ComputeBattleUnitAttack / Defense) less what a prefilter cannot read: terrain (which only
+-- lowers it), crits, and a class's effectiveness (which only raises it: a miss, never a false
+-- probe). `blows` are Board.itemBlow's of its bag, `pow` its Power; a triangle's +1 is counted.
+-- Pure.
+function M.blowBound(blows, pow, def, res)
+    local most = 0
+    for _, b in ipairs(blows) do
+        local blow = (b.might + 1) * (b.effective and 3 or 1) + pow - (b.magic and res or def)
+        if blow > most then most = blow end
+    end
+    return most
+end
+
 -- Whether the player's unit `o` (Board.read's) is asleep or berserked once the next player
 -- phase's start ticks it (Board.statusAfter, one start): the army's reply between the
 -- lookahead's phases leaves it where it stands, as the planner's own `held` (Board.statusHeld)
@@ -5723,7 +5760,32 @@ function M.new(outer)
         -- it adds to is the one the way's last strike (`done`'s) left, or the phase's base; the
         -- strike's own is kept beside it (`after`, weak: never on the strike, which is logged)
         local after = setmetatable({}, { __mode = "k" })
-        local function strike(e, id, target, side, done)
+        -- the reds after position `k` of `list` that reach the unit at `addr` (their MOV and
+        -- longest weapon: a superset of their danger zone, read with no search) and whose
+        -- weapons could take `hp` off it (M.blowBound): the ones that could switch to it
+        local power = {}
+        local function killers(e, addr, hp, list, k)
+            local out = {}
+            local tx, ty = mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y)
+            local def, res
+            for j = (k or #(list or {})) + 1, #(list or {}) do
+                local o = decides(list[j])
+                if o and o.id ~= e.id and o.faction ~= "blue"
+                    and math.abs(mem.u8(o.addr + UNIT_X) - tx) + math.abs(mem.u8(o.addr + UNIT_Y) - ty)
+                        <= movOf(o) + Board.itemsReach(o.items) then
+                    -- the struct's own stats: a bonus on Power it leaves out lowers the bound (a
+                    -- miss, never a false probe), one on Def or Res raises it
+                    def = def or mem.s8(addr + UNIT_DEF)
+                    res = res or mem.s8(addr + UNIT_RES)
+                    power[o.id] = power[o.id] or mem.s8(o.addr + UNIT_POW)
+                    local blows = {}
+                    for _, it in ipairs(o.items or {}) do blows[#blows + 1] = Board.itemBlow(itemOf(it)) end
+                    if M.blowBound(blows, power[o.id], def, res) >= hp then out[#out + 1] = o.id end
+                end
+            end
+            return out
+        end
+        local function strike(e, id, target, side, done, list, k)
             local addr = mem.u32(S.gUnitLookup + target * 4)
             local t = M.strikeAt(side, id, target, mem.u8(e.addr + UNIT_HP), mem.u8(addr + UNIT_HP),
                                  byId[target] and byId[target].level)
@@ -5747,6 +5809,12 @@ function M.new(outer)
             -- when the blow may kill, whole when not
             local living = split and split.alive or (not split and t or nil)
             local hit = living and M.hitSplit(living)
+            if hit then
+                -- only a red that acts later, reaches the unit and could kill it at that HP is
+                -- worth a probe (ADR 0526); none, no way
+                hit.cands = killers(e, addr, hit.hp, list, k)
+                if #hit.cands == 0 then hit = nil end
+            end
             if hit then living.harder = hit end
             if split then
                 t.dies, t.deadT, t.aliveT = split.dies, split.dead, split.alive
@@ -5821,7 +5889,7 @@ function M.new(outer)
                         return { lands = q }, done, land
                     end,
                     strike = function()
-                        local t, now = strike(e, id, target, side, done)
+                        local t, now = strike(e, id, target, side, done, list, k)
                         return t, now, function() remove(e, side.tile.x, side.tile.y) end
                     end,
                     none = function() idleMove(e) end,

@@ -3118,6 +3118,7 @@ do
                             takenDist = hitDist, counterDist = { [0] = 1 },
                             hurt = function(to) hp = to end }
                 t.harder = Sight.hitSplit(t)
+                if t.harder then t.harder.cands = { 2 } end
                 return t, Sight.chain(done, t), function() end
             end
             local victim = hp <= 18 and 11 or 12
@@ -3145,6 +3146,7 @@ do
                             takenDist = { [0] = 0.59, [2] = 0.41 }, counterDist = { [0] = 1 },
                             hurt = function(to) hp = to end }
                 t.harder = Sight.hitSplit(t)
+                if t.harder then t.harder.cands = { 2 } end
                 return t, Sight.chain(done, t), function() end
             end
             local t = { enemy = 2, target = 12, targetHp = 19, takenWorst = 18,
@@ -3159,6 +3161,20 @@ do
     out, unprobed = phase({ [0] = 0.59, [6] = 0.41 })
     Sight.HIT_PROBES = saved
     check(#out .. "/" .. unprobed, "1/1", "hit ways: with no probe left the likeliest HP stands, counted")
+    -- the prefilter: no red that could kill it (no cands) is no probe; one already on the unit in
+    -- the likelier phase is none either
+    check(Sight.unstruck({}, { { strikes = {} } }, 1, 11), false, "hit ways: no red to switch, no probe")
+    check(Sight.unstruck({ 2 }, { { strikes = { {}, { enemy = 2, target = 11 } } } }, 1, 11), false,
+          "hit ways: a red already on the unit is no switch")
+    check(Sight.unstruck({ 2 }, { { strikes = { {}, { enemy = 2, target = 12 } } } }, 1, 11), true,
+          "hit ways: a red on another unit may switch")
+    -- the Purge case: 14 might + 12 power at 3 def is far over 18; a 5-might blow at 12 power is 15
+    check(Sight.blowBound({ { might = 14, effective = false, magic = true } }, 12, 5, 3), 24,
+          "blowBound: might + 1 + power less the Res a magic blow meets")
+    check(Sight.blowBound({ { might = 5, effective = false, magic = false } }, 12, 8, 3), 10,
+          "blowBound: less the Def a physical one meets")
+    check(Sight.blowBound({ { might = 5, effective = true, magic = false } }, 12, 8, 3), 22,
+          "blowBound: an effective weapon is tripled")
     -- a hit that is the likeliest one is already played: no way of its own
     out = phase({ [0] = 0.3, [6] = 0.7 })
     check(#out, 1, "hit ways: the likelier hit is the board's own, no split")

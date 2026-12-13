@@ -23,6 +23,16 @@ choice follows an earlier roll.
 **How.**
 - Only a blow harder than the likeliest one, short of a kill, is a candidate. A harder blow
   that kills is `deathSplit`'s; a softer one cannot bring a kill in range.
+- A strike is a candidate only if a red that acts later (its place in the phase's list) reaches
+  the unit (its MOV and longest weapon, `Board.itemsReach`: a superset of its danger zone, read
+  with no search) and its weapons could take the harder blow's HP off it (`sight.blowBound`: ItemData's
+  might and `pEffectiveness`, the unit's Power, the target's Def or Res from the structs; terrain
+  only lowers it, a class's effectiveness and a crit are not counted). The likeliest phase is played
+  first, and the probe runs only if one such red did not already strike the unit in it
+  (`sight.unstruck`). "Does not kill at the likeliest HP" is not read: an upper bound cannot say it,
+  and a red already killing there has struck the unit in the likeliest phase or chose another.
+  kb2 (no prefilter) read 49 and 77 probes a decision and 27% and 6% of the phases past the budget; with it
+  (kb4, same seed) 11 and 15 and 4% and 2%.
 - A probe plays the rest of the phase on that blow (the AI decides as the game's AI, no guess).
   The blow is kept as a way only when a later strike on the same unit is new and its worst
   blow takes the HP the unit has there. Else the likeliest phase stands, unchanged.

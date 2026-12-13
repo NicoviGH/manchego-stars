@@ -174,6 +174,18 @@ function Board.itemsReach(itemRange, items)
     return far
 end
 
+-- A weapon item's blow as ItemData holds it: { might (+0x15), effective (a pEffectiveness list,
+-- +0x10: the blow is tripled on a unit it names), magic (IA_MAGIC / IA_MAGICDAMAGE: the target's
+-- Res stands against it, else its Def) }, or nil for no weapon. ComputeBattleUnitAttack and
+-- ComputeBattleUnitDefense read the same fields.
+function Board.itemBlow(mem, SYM, item)
+    local attributes = Board.itemData(mem, SYM, item)
+    if not attributes or (attributes & IA_WEAPON) == 0 then return nil end
+    local data = SYM.gItemData + (item & 0xFF) * Board.ITEMDATA_STRIDE
+    return { might = mem.u8(data + 0x15), effective = mem.u32(data + 0x10) ~= 0,
+             magic = (attributes & ((1 << 1) | (1 << 6))) ~= 0 }
+end
+
 -- An item's ItemData attributes (+0x08, IA_*) and encodedRange (+0x19, min << 4 | max), as
 -- bmitem.c GetItemAttributes and GetItemEncodedRange read them; nil for no item. The one owner
 -- of both reads: itemRange and staffRange are made of it.
@@ -795,6 +807,7 @@ function Board.bind(mem, SYM)
         findIn = function(base, count, charId) return Board.findIn(mem, SYM, base, count, charId) end,
         find = function(faction, charId) return Board.find(mem, SYM, faction, charId) end,
         itemRange = function(item) return Board.itemRange(mem, SYM, item) end,
+        itemBlow = function(item) return Board.itemBlow(mem, SYM, item) end,
         itemsReach = function(items)
             return Board.itemsReach(function(item) return Board.itemRange(mem, SYM, item) end, items)
         end,
