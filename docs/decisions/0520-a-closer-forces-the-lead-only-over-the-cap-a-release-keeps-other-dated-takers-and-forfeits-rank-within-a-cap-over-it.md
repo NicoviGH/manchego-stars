@@ -63,8 +63,9 @@ the one owner; the band's width is `Planner.styleCap`).
      (1,11) still beats the 0.93 one that keeps it. ADR 0517's laps tie fallback turns to deaths,
      so the band is the cap's width and no wider.
 
-**Not changed.** The forfeit read still counts a taker whose job the jobs would not assign (net
-below 0). That was refuted as this chapter's cause, and it is not owned by the code changed here.
+**Not changed here; amended by ADR 0521 (2026-12-13).** The forfeit read counted a taker whose job
+the jobs would not assign (net below 0). That was refuted as this chapter's cause, and it is not
+owned by the code changed here. ADR 0521 holds such a taker out of a dated goal's chance.
 
 **Item 4 (why Seth was not marched within 2.0 turns of (1,11) on T2)**, read on `dl3` with a
 probe (throwaway, not shipped) that wrote each turn's best tile of Seth's move set next to the

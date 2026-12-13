@@ -52,7 +52,8 @@
 -- A goal closed before the phase the taker really arrives on (closes < ceil(t) + late, at
 -- least phase 1) is 0 for it, and so is a take on a tile's closing turn that its closer would
 -- strike (M.leads, ADR 0519). Over the takers, the expected best as each lives (alive), the
--- best first.
+-- best first. A dated village or chest of M.list leaves out a taker the jobs refuse (`goal.refused`) while the
+-- plan keeps it where it stands (ADR 0521).
 --
 -- Goals.ledger(goals, sight, style, ctx, chances) -> { row }, the completion ledger (FR-014):
 -- at the decision, every goal of Goals.list's still to get (the objective's ways there are the
@@ -621,8 +622,21 @@ function M.list(board, sight, style, ctx)
                                 classId = u.classId, key = l.key, x = l.at.x, y = l.at.y },
                                 style.memory, ctx) }
     end
+    -- A dated village or chest reads in time only through the takers the jobs would play
+    -- (ctx.jobRefuses, Bot's: its price of the pair is no job), so the planner's chance, worth and forfeit never
+    -- see a taker the assignment would not send (ADR 0521). `refused` is read by M.chance only.
+    local function refuse(g)
+        if g.closes == nil or not ctx.jobRefuses then return end
+        for _, u in ipairs(g.takerUnits) do
+            if ctx.jobRefuses(u, g) then
+                g.refused = g.refused or {}
+                g.refused[u.id] = true
+            end
+        end
+    end
     for _, g in ipairs(M.openTiles(sight, style, ctx, r.closings, r.closers, held)) do
         g.takerUnits = takers(function(u) return M.takes(sight, ctx, g, u, blues) end)
+        refuse(g)
         goals[#goals + 1] = g
     end
     for _, g in ipairs(recruitGoals(r.byId, r.closings, r.paths, costOf(sight), style, ctx)) do
@@ -882,7 +896,10 @@ function M.chance(goal, pos, gamma, turnsTo)
         -- chance, read per way of the phase (planner.lua, #711: a thief's steal of its last
         -- opener), where p.alive x (1 - robbed) would count a way that kills the holder twice
         local alive = p and (goal.kind == "chest" and p.opens or p.alive or 1)
-        if p and alive > 0 then
+        -- a taker the jobs refuse (M.list's `refused`) counts only once the plan has moved it:
+        -- a plan that walks it there is read; one that leaves it where it stands is not
+        local idle = goal.refused and goal.refused[u.id] and p and p.x == u.x and p.y == u.y
+        if p and alive > 0 and not idle then
             -- p.late: the turns a chain of jobs already spends before this one (jobs.lua), so
             -- its deadline and GAMMA count from now, not from the chain's last tile
             local late = (p.late or 0) + (p.acted and 1 or 0)

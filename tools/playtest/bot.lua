@@ -3472,9 +3472,25 @@ end
 
 -- Whether sending `u` to open tile `t` is a job: it gets there in time, and the trip is worth
 -- the death on its way (sendWorth's net of routeLoss). `from` as sendWorth's.
+-- The one test of a village or chest job (worthSending's, and jobRefuses' on its recorded price).
+local function tileJob(c, net) return c > 0 and net >= 0 end
+
 local function worthSending(ctx, u, t, from)
     local v, c = sendWorth(ctx, u, t, from)
-    return c > 0 and v >= 0
+    return tileJob(c, v)
+end
+
+-- Whether the jobs refuse `u` the dated village or chest `g` of Goals.list: this decision's price
+-- of that (unit, goal) pair (ctx.jobPrices, written by exploring before the planner lists the
+-- goals, so no cycle) is no job (tileJob). Goals.list hands it to the planner's goal read
+-- (Goals.chance), which then leaves that taker out while the plan keeps it where it stands (ADR
+-- 0521). A unit that has acted, or one the jobs never priced, is not refused: they judged nothing.
+-- A recruit's goal is not gated: its Talk job is priced at meetings, and a pending recruit's goal
+-- (recruit:arrival) is read by the planner before any talker has a job (ADR 0521).
+local function jobRefuses(ctx, u, g)
+    if u.acted or g.kind == RECRUIT then return false end
+    local p = ctx.jobPrices[jobKey(u.id, g.id, g.tile.x, g.tile.y)]
+    return p ~= nil and not tileJob(p.chance, p.net)
 end
 
 -- Whether the goal tile `t` is barred for unit `id` (the goals units are blocked from).
@@ -5069,6 +5085,7 @@ function M.candidates(board, sight, style, opts)
     -- reads: the plan's forfeit reads the board's own
     if not (opts and opts.only) then closerThreats(ctx) end
     ctx.releases = not (opts and opts.only) and M.urgentFirst(releasesOf(ctx)) or {}
+    ctx.jobRefuses = function(u, g) return jobRefuses(ctx, u, g) end
     -- each unit's way to the objective, for the goals (goals.lua)
     ctx.objectiveTile = function(u) return objectiveTile(ctx, u, sight.objective) end
     -- A unit sent where it has had no step nearer since an earlier turn is sent again,

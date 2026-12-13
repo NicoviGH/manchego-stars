@@ -999,5 +999,30 @@ do
     check(find(Goals.list(board, sight, {}, { turn = 4 }), "chest:3,12"), nil, "hidden: none, no goal")
 end
 
+-- TestJobRefusedTakerIsNotInTime (ADR 0521): a dated village whose only in-time taker the jobs
+-- refuse (ctx.jobRefuses) reads 0 while it stands; a taker the jobs play still counts; a plan
+-- that moves the refused one reads it again; an undated goal is not gated.
+do
+    local tile = { x = 4, y = 0, kind = "visit" }
+    local sight = fakeSight({ open = { tile }, closings = { ["4,0"] = 3 } })
+    local board = { units = { blue(1, 0, 0), blue(2, 0, 1) }, turn = 1 }
+    local function read(refused)
+        local ctx = { jobRefuses = function(u) return refused[u.id] == true end }
+        return find(Goals.list(board, sight, {}, ctx), "visit:4,0")
+    end
+    local pos = { [1] = { x = 0, y = 0, acted = false, alive = 1 },
+                  [2] = { x = 0, y = 1, acted = false, alive = 1 } }
+    local g = read({ [1] = true, [2] = true })
+    check(Goals.chance(g, pos, G, sight.turnsTo), 0, "refused: no job taker, not in time")
+    g = read({ [1] = true })
+    check(Goals.chance(g, pos, G, sight.turnsTo) > 0, true, "refused: a taker the jobs play still counts")
+    g = read({ [1] = true, [2] = true })
+    pos[1] = { x = 3, y = 0, acted = false, alive = 1 }
+    check(Goals.chance(g, pos, G, sight.turnsTo) > 0, true, "refused: a plan that walks it there counts")
+    local open = fakeSight({ open = { tile } })
+    g = find(Goals.list(board, open, {}, { jobRefuses = function() return true end }), "visit:4,0")
+    check(g.refused, nil, "refused: an undated goal is not gated")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

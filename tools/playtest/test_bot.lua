@@ -12053,6 +12053,37 @@ do
     check(lossOf({}), 0, "door: a safe way through the door costs nothing")
 end
 
+-- test_a_job_the_assignment_refuses_is_refused_to_the_goal_read (ADR 0521): the door's chest, now
+-- closing after enemy phase 4. A's way there is killed on for sure (net below 0: no job), so the
+-- decision's ctx.jobRefuses holds A out of the dated chest goal the planner reads; on a safe way
+-- (net 0, a job) it does not, and an acted unit the jobs never judged is not refused either.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false, mov = 3 })
+    local E = red(0x81, 3, 2, { minRange = 1, maxRange = 1 })
+    local function ctxOf(danger)
+        local _, ctx = B.candidates(boardOf(A, E), sightOf({
+            reach = { [0x01] = tiles({ 0, 0 }), [0x81] = tiles({ 3, 1 }) },
+            field = fieldsOf {
+                ["7,0"] = { ["6,0"] = 1, ["7,0"] = 0 },
+                ["5,0"] = { ["0,0"] = 5, ["1,0"] = 4, ["2,0"] = 3, ["3,0"] = 2, ["4,0"] = 1,
+                            ["5,0"] = 0, ["6,0"] = 1, ["7,0"] = 2 },
+            },
+            doors = { { x = 5, y = 0 } }, obstacles = {}, openers = { [0x01] = true },
+            explorable = { { x = 7, y = 0, kind = "chest" } },
+            canExplore = { [0x01] = { ["7,0"] = "chest" } },
+            closings = { ["7,0"] = 4 },
+            danger = danger,
+            fc = { [0x01] = { [0x81] = { ["3,0"] = fc { takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
+        }), style("careful"))
+        return ctx
+    end
+    local goal = { id = "chest:7,0", kind = "chest", tile = { x = 7, y = 0 }, closes = 4 }
+    check(ctxOf({ ["3,0"] = 1 }).jobRefuses(A, goal), true, "refused: a way killed on is no job")
+    check(ctxOf({}).jobRefuses(A, goal), false, "refused: a safe way is a job")
+    check(ctxOf({ ["3,0"] = 1 }).jobRefuses({ id = 0x01, acted = true }, goal), false,
+          "refused: an acted unit is not judged")
+end
+
 -- test_a_claimed_recruit_is_sent_its_claimed_talker: the style claims T for C (`by`), and A is
 -- the nearer unit able to Talk to it. Only C is sent; A is left to its own goal.
 do
