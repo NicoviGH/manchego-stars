@@ -3318,7 +3318,7 @@ local function holderIds(ctx)
 end
 
 -- The survival of one leg: `u` down `field` from (x, y), a turn of MOV a stop, each stop read at
--- the enemy phase u stands there in (ADR 0522); 1 when (x, y) is off the field. Each leg starts a
+-- the enemy phase u stands there in (ADR 0523); 1 when (x, y) is off the field. Each leg starts a
 -- fresh turn: the march stops at a door to open it.
 -- `now`: the leg's first stop ends this player phase, so the coming enemy phase strikes it, and
 -- that phase is the board as it stands: every red that reaches the stop strikes u there
@@ -3326,11 +3326,13 @@ end
 -- in a later enemy phase, when a red that moves stands elsewhere (toward the army, fighting it,
 -- or dead): only the reds that hold their tile (holderIds) are where they are now, so only their
 -- strikes are read there. The rest of that phase is the decision's on that turn, which prices
--- the way again from the board it then has. Was: every stop against the reds where they stand
--- now, so a Talk 6 turns away read as a certain death through tiles reds held on turn 1 and had
+-- the way again from the board it then has. A holder that strikes u on a stop has left its tile
+-- for it (its AI moves it only to strike a unit in its reach), so it stands elsewhere at every
+-- later stop and is read there no more (`drawn`, the way's own, kept across its legs). Was: every
+-- stop against the reds where they stand now, so a Talk 6 turns away read as a certain death through tiles reds held on turn 1 and had
 -- left long before the talker came (vanilla Ch9 s4003, `tj3` a3: recruit 18's Talk netted -658
 -- on turn 1 and was a job only once its talker stood beside her on turn 10).
-local function legLive(ctx, u, field, x, y, now)
+local function legLive(ctx, u, field, x, y, now, drawn)
     if not (field and field[y] and field[y][x]) then return 1 end
     local odds, mov, live = oddsOf(ctx.sight), ctx.sight.mov(u), 1
     local held = not now and holderIds(ctx) or nil
@@ -3349,10 +3351,15 @@ local function legLive(ctx, u, field, x, y, now)
         end
         if not moved then break end
         local dists = {}
+        local struck = {}
         for _, e in ipairs(exposure(ctx, u, x, y)) do
-            if e.f and e.f.takenDist and (not held or held[e.by.id]) then dists[#dists + 1] = e.f.takenDist end
+            if e.f and e.f.takenDist and (not held or held[e.by.id]) and not drawn[e.by.id] then
+                dists[#dists + 1] = e.f.takenDist
+                struck[#struck + 1] = e.by.id
+            end
         end
         if #dists > 0 then live = live * (1 - odds(dists, u.hp)) end
+        for _, id in ipairs(struck) do drawn[id] = true end
         -- every stop after this one is a later enemy phase's
         held = holderIds(ctx)
     end
@@ -3386,7 +3393,7 @@ end
 -- The chance `u` dies on its march to `tile` (#766: a job is worth its goal for the least
 -- expected loss, #764): the tiles its march stops on, a turn of MOV each down its own field to
 -- the tile (sight.march), from `from` (a chain's last tile) or where it stands, each read at the
--- enemy phase u stands there in (legLive, ADR 0522), u at its HP now; the stops together. Only a
+-- enemy phase u stands there in (legLive, ADR 0523), u at its HP now; the stops together. Only a
 -- way that starts this player phase (`now`: u has not acted, and no earlier job comes first)
 -- has a stop in the coming enemy phase; an acted unit's march, or a chain's next job, starts on a
 -- later turn. An estimate: our army does not cover u. Vanilla Ch14 (`s766a`): a talker sent
@@ -3404,9 +3411,9 @@ local function routeLoss(ctx, u, tile, from)
     local key = u.id .. ">" .. tileKey(tile.x, tile.y) .. "@" .. tileKey(from.x, from.y)
         .. (now and "" or "!")
     if ctx.routeLosses[key] then return ctx.routeLosses[key] end
-    local live = 1
+    local live, drawn = 1, {}
     for i, leg in ipairs(wayLegs(ctx, u, tile, from)) do
-        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y, now and i == 1)
+        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y, now and i == 1, drawn)
     end
     ctx.routeLosses[key] = 1 - live
     return 1 - live

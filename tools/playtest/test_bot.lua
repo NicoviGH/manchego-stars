@@ -12149,7 +12149,7 @@ do
           "loss: a way that costs the death it is worth is no job")
 end
 
--- test_a_way_is_read_at_the_phase_it_is_stood_on (ADR 0522, #764: a Talk more than a turn away
+-- test_a_way_is_read_at_the_phase_it_is_stood_on (ADR 0523, #764: a Talk more than a turn away
 -- read as a certain death). T stands at (11,0); A (MOV 5, at (0,0)) is sent to him: its march
 -- stops on (5,0) this turn and on (10,0), beside him, on the next. E kills A on (10,0).
 -- The coming enemy phase strikes A on (5,0), out of E's reach, so the Talk is a job at no loss: A
@@ -12192,6 +12192,20 @@ do
     local near = job("5,0")
     check(near.loss > 0 and near.net <= 0, true, "phase: a killer on this turn's stop costs the death")
     check(talkGoals(boardOf(A, T, E), o("5,0"))[0x01], nil, "phase: and the Talk is no job")
+    -- A holder that reaches both stops strikes A on (5,0) first (a scratch), so it has left its
+    -- tile by the second phase: its blow from there on (10,0) is not read (vanilla Ch9 s4003,
+    -- `twp` T1: the AttackInRangeAI reds at (13,2) and (11,3) reached the first stop and were read
+    -- again on the next).
+    local drawnOut = o("10,0", true)
+    drawnOut.reach[0x81] = tiles({ 5, 1 }, { 10, 1 })
+    drawnOut.danger["5,0"] = 1
+    drawnOut.fc[0x01][0x81]["5,0"] = fc { takenHit = 100, takenDmg = 1, takenHits = 1 }
+    local _, plan = Planner.plan(B, boardOf(A, T, E), sightOf(drawnOut), style("careful"))
+    local drawnJob = {}
+    for _, j in ipairs(plan and plan.jobs or {}) do
+        if j.id == 0x01 and j.goal == 0x30 then drawnJob = j end
+    end
+    check(drawnJob.loss, 0, "phase: a holder drawn out on the first stop is not read on the next")
 end
 
 -- A dated recruit is refused the talker whose Talk is no job (ADR 0521), planned end to end: the
@@ -12286,7 +12300,7 @@ end
 -- (2,18) chest, behind the (4,18) door, kept Eirika's job at loss 0 for 30 turns past a Draco
 -- Zombie that kills her in one blow (`c688m`). With E's strike on (7,0) instead, past the door,
 -- the second leg (from (6,0), where the chest's field is joined) is what pays it, in a later
--- enemy phase (ADR 0522): only when E holds its tile (sight.holders) is it there then; a red
+-- enemy phase (ADR 0523): only when E holds its tile (sight.holders) is it there then; a red
 -- that moves is read there by that turn's own decision. Out of E's reach, the way costs nothing
 -- (the walk-alone leg is test_a_job_is_priced_by_the_danger_on_its_way's).
 do

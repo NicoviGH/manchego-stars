@@ -59,7 +59,7 @@ enemies where they stand now, many turns before the unit gets there. On turn 9 i
 on turn 10, once adjacent, to 0: net +1000, a job. Franz (charId 4) then talked on turn 10 by the
 planner's own Talk act. So the Talk was a job only once the unit was beside Amelia. That reads the
 far Talk job as undervalued (a multi-turn way priced by present enemy reach, bot.lua:3378); it is
-not fixed here. ADR 0522 fixes it: each stop is read at the enemy phase it is stood on.
+not fixed here. ADR 0523 fixes it: each stop is read at the enemy phase it is stood on.
 
 **The five tests (ADR 0396).** The quantity is the jobs' own net. Nothing is barred: a refused unit
 can still be moved by a plan. No unit, tile or chapter is named; it holds on any objective and style.

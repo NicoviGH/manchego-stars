@@ -49,6 +49,6 @@ way passes a Draco Zombie that kills her in one blow. The other chest's rows did
   read, holds her at (12,18). The second cause on #688 (`goalQuiet` counts only event-free
   phases, so the chest stalls only on turn 21) is unchanged.
 
-**Amended by ADR 0522 (2026-12-13).** The death on a job's way reads each stop at the enemy phase
+**Amended by ADR 0523 (2026-12-13).** The death on a job's way reads each stop at the enemy phase
 it is stood on: the coming phase against every red as the board stands, a later one against the
 reds that hold their tile only.

@@ -1,5 +1,5 @@
 ---
-id: 522
+id: 523
 title: "A job's way is read at the enemy phase each stop is stood on"
 date: "2026-12-13"
 section: "Combat System"
@@ -39,6 +39,9 @@ happened to end up beside the recruit.
    phase when it comes.
 4. Every leg past a door or wall starts a later turn (ADR 0480), so it reads the holders alone.
    So does an acted unit's march (it starts next turn) and a chain's next job.
+5. **A holder that strikes the unit on a stop is read there and no more** (`drawn`, kept across
+   the way's legs). Its AI moved it off its tile to strike, so on every later stop it stands
+   elsewhere.
 
 **Why not the whole route at today's board, and why not the first stop alone.** No read of where a
 moving red stands four phases on exists short of playing every red forward. The forecast
@@ -69,6 +72,8 @@ judges that step, and the job's net turns at that decision.
   On main: loss 1000, no job, not sent (3 checks fail). With the killer a holder, the loss is read;
   with holders not read (`holderIds` empty) that check fails. A way whose end-of-turn stop is in
   the killer's reach still costs the death, and the Talk is no job (passes on main as well).
+- The same test, drawn out: a holder that scratches A on (5,0) and kills it on (10,0) reads loss 0.
+  The code before rule 5 reads 1000.
 - `test_bot.lua` `test_a_job_behind_a_door_is_priced_on_its_way_there`: the leg past the door is
   priced where a holder strikes (fails with `holderIds` empty), and not where a red that moves
   does (on main: 25000 gold, a sure death).
@@ -92,10 +97,8 @@ loss of a sure death (attempt 1: 300, attempt 2: 60, attempt 3: 1000):
 
 (0: charId 1 had no meeting before she leaves.)
 
-- On turns 1 to 4 the loss is still near a sure death in every attempt. **Lead, untested:** the
-  talkers start at (21,1) and (20,4), and the first stop west on the way to (2,21) falls by the
-  reds at (13,2), (11,3) and (9,2), so the end of this turn's march is in a killer's reach and
-  is priced as before. Which stop (the first, or a holder's later one) carries it was not read.
+- On turns 1 to 4 the loss was still near a sure death in every attempt. The `tw1` code had
+  rules 1 to 4 only; rule 5 came from the read below.
 - The Talk became a job sooner: attempt 3 on turn 5 (net +654, charId 4, chosen; `tj3` a3:
   turn 10); attempt 2 on turn 5 (charId 1, chosen to turn 7, then charId 4).
 
@@ -108,3 +111,31 @@ loss of a sure death (attempt 1: 300, attempt 2: 60, attempt 3: 1000):
 None clean. `tj3`, the same start on main's pricing: Amelia joined only in attempt 3 (turn 10),
 and the deaths were the same two `rng_tail` reads (attempt 1 turn 4, attempt 2 turn 5). The
 change moved when the Talk is a job; one game does not say it moved the outcome.
+
+**What carried the turn 1 to 4 loss** (a throwaway probe, not shipped, that logged each stop of
+recruit 18's Talk way for charIds 1 and 4, with the reds read there; attempt 1 replayed as `twp`):
+- The first stop is safe: charId 4's (15,2) and charId 1's (16,4) read survival 1.000. The reds
+  at (13,2) and (11,3) (ids 135, 136) reach it, but together they cannot kill.
+- **The whole loss was later stops' holders.** The reds the probe read as holders (135, 136, 138,
+  139, 144, 147) are `AttackInRangeAI` units on this map (decomp `events_udefs.c`,
+  `UnitDef_088B7CFC`, the Ch9 enemies with the Warrior on (21,21)). Those it read as moving (141
+  and 142, Mercenaries; 152, a Pirate) have `DefaultAI` or a pirate's script. So `sight.holders`
+  reads them rightly.
+  - charId 4, T1: (10,4) survival 0.076, from 135, 136, 138, 139 and 147 together; (4,10) then
+    0.007 with 144. Total 0.993.
+- **A flaw: 135 and 136 were read twice.** They strike the talker on the first stop, which draws
+  them off their tiles, and they were read again from those tiles on the second. Rule 5 fixes it.
+  - With rule 5 (`twq`, same attempt), the (10,4) stop reads 138, 139 and 147 only (survival
+    0.374), then 144 at (4,10) (0.194).
+- **The rest is real under this model.** A lone talker on that way ends turn 2 in the reach of
+  three guards that hold until a unit comes into reach (147 and 139 did strike the army from
+  (13,2) and (13,4) on turn 2). Whether the army kills them first is the job's standing estimate
+  ("our army does not cover u"), not a misread.
+
+`twq` (rule 5, attempt 1): recruit 18's Talk net on T1 to T5 (charId 1 / charId 4) is -103 / -112,
+-96 / -2, **+44** / -131, -158 / -18, +152 / **+210**, against `tw1` a1's -204 / -168 to -151 / -67.
+The Talk is first chosen on turn 3 (charId 1), against `tw1` a1 turn 7. The game was won in 19
+turns, not clean:
+- one death, charId 6 on turn 4 (`rng_tail`, 1.6%), as in `tw1`;
+- both villages taken, (11,15) by charId 6 on turn 3 and (1,11) by charId 2 on turn 4;
+- Amelia missed: she left the map on board turn 12.

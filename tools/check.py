@@ -92,7 +92,7 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
-    # retired by ADR 0522 (#764): a job's way reads each stop at the enemy phase it is stood on
+    # retired by ADR 0523 (#764): a job's way reads each stop at the enemy phase it is stood on
     # (the coming phase: every red; a later one: the reds that hold their tile), not every stop
     # against the reds where they stand now. The exact retired line of routeLoss's comment, and
     # legLive's, as on main at a9775797
