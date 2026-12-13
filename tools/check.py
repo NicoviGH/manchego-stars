@@ -97,7 +97,7 @@ DEAD_CONCEPTS = [
     # against the reds where they stand now. The exact retired line of routeLoss's comment, and
     # legLive's, as on main at a9775797
     r'\bthe enemies stand\s+(?:--\s+)?where they stand now\b',
-    r"\beach stop's strikes as routeLoss reads them\b",
+    r"\beach stop's\s+(?:--\s+)?strikes as routeLoss reads them\b",
     # retired by ADR 0521 (#764): a dated goal's chance (and so its forfeit) leaves out a taker the
     # jobs refuse (Goals.list's `refused`); ADR 0520's "still counts" no longer holds
     r'\bforfeit read still counts a taker whose job\b',

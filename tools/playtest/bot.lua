@@ -909,9 +909,11 @@ local function attack(ctx, u, e, x, y, slot)
     return remembered(ctx.attacks, attackKey(ctx, u, e, x, y, slot),
         function() return ctx.sight.attack(u, e, x, y, slot) end)
 end
-local function strike(ctx, u, e, x, y, slot)
-    local ask = function() return ctx.sight.strike(u, e, x, y, slot) end
-    local k = strikeKey(ctx, u, e, x, y, slot)
+-- `from` (optional, { x, y }): `e` stood there first (sight.strike's own `from`), as a way's
+-- holder that struck a stop before reads from where that strike left it (legLive).
+local function strike(ctx, u, e, x, y, slot, from)
+    local ask = function() return ctx.sight.strike(u, e, x, y, slot, from) end
+    local k = strikeKey(ctx, u, e, x, y, slot) .. (from and ("<" .. tileKey(from.x, from.y)) or "")
     -- PT_STRIKECHECK=1 only (sight.strikeCheck is the run's log, nil otherwise): a memo hit
     -- also runs the strike on this board, as the whole-board key did, and a read that differs
     -- is logged and replaced by the fresh one, so it is logged once
@@ -1256,11 +1258,16 @@ end
 -- is what its target's counter leaves), summed over what strikes it there (the strikes' own
 -- takenDist; an overcount where two strikes share one death, which only orders). `spared`: a
 -- target the attack kills for sure, whose strike never comes (worstCase's own treatment).
-local function dieAt(ctx, u, x, y, slot, hp, spared)
+-- `pick` (optional): the strike to read for each exposure entry, nil to leave it out (a job's
+-- way reads only some reds on a later stop, legLive); default its own.
+local function strikeDie(ctx, f, hp) return (oddsOf(ctx.sight)({ f.takenDist }, hp)) end
+local function dieAt(ctx, u, x, y, slot, hp, spared, pick)
     local die = 0
     for _, s in ipairs(exposure(ctx, u, x, y, slot)) do
-        if not sameUnit(s.by, spared) and s.f and s.f.takenDist then
-            die = die + (oddsOf(ctx.sight)({ s.f.takenDist }, hp or u.hp))
+        local f = s.f
+        if pick then f = pick(s) end
+        if not sameUnit(s.by, spared) and f and f.takenDist then
+            die = die + strikeDie(ctx, f, hp or u.hp)
         end
     end
     return die
@@ -3317,26 +3324,71 @@ local function holderIds(ctx)
     return set
 end
 
+-- The death chance on one stop of a way (legLive): `u` on (x, y) in the enemy phase the way stands
+-- it there in, `way` the way's own read so far (routeLoss). `last`: the stop the way ends on.
+-- - The coming enemy phase (way.now, its first stop) is the board as it stands, read as the
+--   planner admits a plan: every red that reaches the stop (dieAt, the planner's own exposure
+--   read) against the unit's cap (capFor, Planner.admits: what closerThreats reads). A first stop
+--   over the cap is one the planner refuses, so the way is refused (way.refused) and the job is
+--   none (#764's `twq` T9: the talker at 5 HP read its Talk tile as a death the planner's plan
+--   never chose, turn after turn).
+-- - A later phase reads only the reds that hold their tile (holderIds): a red that moves stands
+--   elsewhere then (toward the army, fighting it, or dead), and the decision on that turn prices
+--   the way again from the board it then has. A holder that struck u on an earlier stop has left
+--   its tile for it (its AI moves it only to strike a unit in its reach): it is read from the tile
+--   it struck from (way.drawn, sight.strike's `from`).
+-- - The recruit a Talk way ends beside (way.target) joins on the Talk, so she is not read on its
+--   last stop.
+-- Was: every stop against the reds where they stand now, combined, so a Talk 6 turns away read
+-- as a certain death through tiles reds held on turn 1 and had left long before the talker came
+-- (vanilla Ch9 s4003, `tj3` a3: recruit 18's Talk netted -658 on turn 1 and was a job only once
+-- its talker stood beside her on turn 10).
+local function stopDie(ctx, u, x, y, way, last)
+    local spared = last and way.target or nil
+    local die, hit = 0, {}
+    local function note(e, f)
+        if f and f.takenDist and f.takenTile then
+            hit[e.id] = { e = e, x = f.takenTile.x, y = f.takenTile.y }
+        end
+    end
+    if way.now then
+        die = dieAt(ctx, u, x, y, nil, nil, spared)
+        if not planner().admits(die, capFor(ctx, u.charId)) then way.refused = true end
+        for _, s in ipairs(exposure(ctx, u, x, y)) do
+            if not sameUnit(s.by, spared) then note(s.by, s.f) end
+        end
+    else
+        local held = holderIds(ctx)
+        die = dieAt(ctx, u, x, y, nil, nil, spared, function(s)
+            if held[s.by.id] and not way.drawn[s.by.id] then
+                note(s.by, s.f)
+                return s.f
+            end
+        end)
+        for id, d in pairs(way.drawn) do
+            if not sameUnit(d.e, spared) then
+                local f = strike(ctx, u, d.e, x, y, nil, d)
+                if f and f.takenDist then die = die + strikeDie(ctx, f, u.hp) end
+                note(d.e, f)
+            end
+        end
+    end
+    for id, d in pairs(hit) do
+        if holderIds(ctx)[id] then way.drawn[id] = d end
+    end
+    way.now = false
+    return math.min(die, 1)
+end
+
 -- The survival of one leg: `u` down `field` from (x, y), a turn of MOV a stop, each stop read at
--- the enemy phase u stands there in (ADR 0523); 1 when (x, y) is off the field. Each leg starts a
--- fresh turn: the march stops at a door to open it.
--- `now`: the leg's first stop ends this player phase, so the coming enemy phase strikes it, and
--- that phase is the board as it stands: every red that reaches the stop strikes u there
--- (exposure, the game's own forecast, the strikes worstCase reads). Every later stop is stood on
--- in a later enemy phase, when a red that moves stands elsewhere (toward the army, fighting it,
--- or dead): only the reds that hold their tile (holderIds) are where they are now, so only their
--- strikes are read there. The rest of that phase is the decision's on that turn, which prices
--- the way again from the board it then has. A holder that strikes u on a stop has left its tile
--- for it (its AI moves it only to strike a unit in its reach), so it stands elsewhere at every
--- later stop and is read there no more (`drawn`, the way's own, kept across its legs). Was: every
--- stop against the reds where they stand now, so a Talk 6 turns away read as a certain death through tiles reds held on turn 1 and had
--- left long before the talker came (vanilla Ch9 s4003, `tj3` a3: recruit 18's Talk netted -658
--- on turn 1 and was a job only once its talker stood beside her on turn 10).
-local function legLive(ctx, u, field, x, y, now, drawn)
+-- the enemy phase u stands there in (stopDie, ADR 0523); 1 when (x, y) is off the field. Each
+-- leg starts a fresh turn: the march stops at a door to open it. `final`: the way's last leg,
+-- which ends beside its target when it has one (a Talk), else on the tile.
+local function legLive(ctx, u, field, x, y, way, final)
     if not (field and field[y] and field[y][x]) then return 1 end
-    local odds, mov, live = oddsOf(ctx.sight), ctx.sight.mov(u), 1
-    local held = not now and holderIds(ctx) or nil
-    while field[y][x] > 0 do
+    local mov, live = ctx.sight.mov(u), 1
+    local stopAt = final and way.target and 1 or 0
+    while field[y][x] > stopAt do
         -- one turn: down the field while each step's cost fits in what is left of MOV
         local left, moved = mov, false
         while true do
@@ -3344,25 +3396,18 @@ local function legLive(ctx, u, field, x, y, now, drawn)
             for _, side in ipairs(SIDES) do
                 local nx, ny = x + side[1], y + side[2]
                 local n = field[ny] and field[ny][nx]
-                if n and n < cur and cur - n <= left and (not bn or n < bn) then bx, by, bn = nx, ny, n end
+                if n and n < cur and n >= stopAt and cur - n <= left and (not bn or n < bn) then
+                    bx, by, bn = nx, ny, n
+                end
             end
             if not bn then break end
             left, x, y, moved = left - (cur - bn), bx, by, true
         end
         if not moved then break end
-        local dists = {}
-        local struck = {}
-        for _, e in ipairs(exposure(ctx, u, x, y)) do
-            if e.f and e.f.takenDist and (not held or held[e.by.id]) and not drawn[e.by.id] then
-                dists[#dists + 1] = e.f.takenDist
-                struck[#struck + 1] = e.by.id
-            end
-        end
-        if #dists > 0 then live = live * (1 - odds(dists, u.hp)) end
-        for _, id in ipairs(struck) do drawn[id] = true end
-        -- every stop after this one is a later enemy phase's
-        held = holderIds(ctx)
+        live = live * (1 - stopDie(ctx, u, x, y, way, final and field[y][x] <= stopAt))
     end
+    -- a way that starts this phase with no step (u already there) stands nothing new this phase
+    way.now = false
     return live
 end
 
@@ -3405,24 +3450,29 @@ end
 -- door was safe from anywhere (vanilla Ch21 s4009, `c688m`: Eirika's job to the (2,18) chest,
 -- behind the (4,18) door, read loss 0 for 30 turns past a Draco Zombie that kills her in one
 -- blow).
-local function routeLoss(ctx, u, tile, from)
+local function routeLoss(ctx, u, tile, from, target)
     from = from or u
     local now = not startsLate(u, from) and (from.late or 0) == 0
     local key = u.id .. ">" .. tileKey(tile.x, tile.y) .. "@" .. tileKey(from.x, from.y)
-        .. (now and "" or "!")
-    if ctx.routeLosses[key] then return ctx.routeLosses[key] end
-    local live, drawn = 1, {}
-    for i, leg in ipairs(wayLegs(ctx, u, tile, from)) do
-        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y, now and i == 1, drawn)
+        .. (now and "" or "!") .. (target and ("+" .. target.id) or "")
+    local memo = ctx.routeLosses[key]
+    if memo then return memo.die, memo.refused end
+    local way = { now = now, drawn = {}, target = target, refused = false }
+    local live, legs = 1, wayLegs(ctx, u, tile, from)
+    for i, leg in ipairs(legs) do
+        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y, way, i == #legs)
     end
-    ctx.routeLosses[key] = 1 - live
-    return 1 - live
+    ctx.routeLosses[key] = { die = 1 - live, refused = way.refused }
+    return 1 - live, way.refused
 end
+M.routeLoss = routeLoss   -- for the tests: a way's read on a board's own context
 
 -- A job's expected loss in the style's points: the death on its way (routeLoss) x W.death, the
--- weight a death already carries (#764: no new weight).
-local function lossOf(ctx, u, tile, from)
-    return routeLoss(ctx, u, tile, from) * weightsFor(ctx.style.aggression).death
+-- weight a death already carries (#764: no new weight), and whether the planner refuses the way's
+-- first stop (routeLoss's second answer: the job is then none).
+local function lossOf(ctx, u, tile, from, target)
+    local die, refused = routeLoss(ctx, u, tile, from, target)
+    return die * weightsFor(ctx.style.aggression).death, refused
 end
 
 -- Write one job's price to the decision's record (ctx.jobPrices, the plan's `jobs` in the
@@ -3460,18 +3510,22 @@ local function talkWorth(ctx, u, t, g)
         notePrice(ctx, u, t, RECRUIT, "points", v, 0, 0, 0)
         return 0
     end
+    -- a way whose first stop the planner refuses (lossOf's second answer) is never walked: its
+    -- chance is 0, so it is no job
     if not g then
-        local loss = lossOf(ctx, u, t)
-        notePrice(ctx, u, t, RECRUIT, "points", v, 1, loss, v - loss)
-        return math.max(v - loss, 0)
+        local loss, refused = lossOf(ctx, u, t, nil, t)
+        local c = refused and 0 or 1
+        notePrice(ctx, u, t, RECRUIT, "points", v, c, loss, v * c - loss)
+        return math.max(v * c - loss, 0)
     end
     local pos = { x = u.x, y = u.y, acted = u.acted, alive = 1 }
     local best
     for _, m in ipairs(Goals.meetings(g, u, pos, Goals.GAMMA, ctx.turnsTo)) do
-        local loss = lossOf(ctx, u, m.tile)
-        local net = v * m.c - loss
+        local loss, refused = lossOf(ctx, u, m.tile, nil, t)
+        local c = refused and 0 or m.c
+        local net = v * c - loss
         if not best or net > best.net then
-            best = { net = net, turns = m.turns, at = m.tile, c = m.c, loss = loss }
+            best = { net = net, turns = m.turns, at = m.tile, c = c, loss = loss }
         end
     end
     if not best then
@@ -3499,8 +3553,12 @@ end
 -- late }) starts the trip where an earlier job ends, `late` turns from now; nil: where u stands.
 local function sendWorth(ctx, u, t, from)
     local c, turns = inTime(ctx, u, t, from)
-    -- its gold x the chance, less the loss on the way in gold (the style's points / W.gold)
-    local loss = c > 0 and lossOf(ctx, u, t, from) / weightsFor(ctx.style.aggression).gold or 0
+    -- its gold x the chance, less the loss on the way in gold (the style's points / W.gold); a
+    -- way whose first stop the planner refuses is never walked, so its chance is 0
+    local loss, refused = 0, false
+    if c > 0 then loss, refused = lossOf(ctx, u, t, from) end
+    loss = loss / weightsFor(ctx.style.aggression).gold
+    if refused then c = 0 end
     notePrice(ctx, u, t, t.kind or "tile", "gold", t.gold, c, loss, t.gold * c - loss, turns, nil, from)
     return t.gold * c - loss, c, turns
 end

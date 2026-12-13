@@ -26,12 +26,16 @@ happened to end up beside the recruit.
   Amelia and Cormag (14) in s4003 Ch13. The pricing dates from #766 and #773 (2026-11-25), so
   older laps had it too.
 
-**The rule** (`legLive`, `routeLoss`, `holderIds` in `bot.lua`).
+**The rule** (`stopDie`, `legLive`, `routeLoss`, `holderIds` in `bot.lua`; rules 2, 5 and 6 as
+amended by the PR #837 review, below).
 1. Each stop is read at the enemy phase the unit stands on it in.
 2. **The coming enemy phase is the board as it stands.** A way that starts this player phase (the
    unit has not acted, and no earlier job of its chain comes first) ends this turn's march on its
-   first stop. Every red that reaches that stop strikes it there (`exposure`, the game's own
-   forecast), as before.
+   first stop. That stop is read as the planner admits a plan: every red that reaches it strikes
+   (`dieAt`, the planner's own exposure read, a strike's death chances summed), against the unit's
+   cap (`capFor`, `Planner.admits`: what `closerThreats` reads). **A first stop over the cap is a
+   step the planner refuses, so the way is refused** (`routeLoss`'s second answer): the job's
+   chance is 0 and it is no job. Under the cap, the way costs that read.
 3. **A later phase reads only the reds that hold their tile** (`sight.holders`: their own AI moves
    them only to strike a unit in their reach, `M.scriptStaysPut`). Such a red reaches the same
    tiles at every phase while it lives. A red that moves stands elsewhere by then. The decision on
@@ -39,9 +43,11 @@ happened to end up beside the recruit.
    phase when it comes.
 4. Every leg past a door or wall starts a later turn (ADR 0480), so it reads the holders alone.
    So does an acted unit's march (it starts next turn) and a chain's next job.
-5. **A holder that strikes the unit on a stop is read there and no more** (`drawn`, kept across
-   the way's legs). Its AI moved it off its tile to strike, so on every later stop it stands
-   elsewhere.
+5. **A holder that strikes the unit on a stop is read from the tile it struck from** on every later
+   stop (`drawn`, kept across the way's legs; `sight.strike`'s `from`, at the strike's own
+   `takenTile`). Its AI moved it off its tile to strike, and it stays where the strike left it.
+6. **A Talk's way ends beside its recruit**, where the talker stands to Talk, not on the
+   recruit's own tile. The recruit is not read on that last stop: she joins on the Talk.
 
 **Why not the whole route at today's board, and why not the first stop alone.** No read of where a
 moving red stands four phases on exists short of playing every red forward. The forecast
@@ -52,15 +58,30 @@ when it has moved, fought the army, or died. The first stop alone would let a wa
 holder keeps, and through a door past a guard that never leaves its tile (ADR 0480's Draco
 Zombie, if it holds). The holders are the reds the game itself says will still be there.
 
-**Known limit.** A red that moves but stays near (an archer on a ledge it has no reason to leave)
-is read only once the unit's end-of-turn stop enters its reach. The planner's death cap still
-judges that step, and the job's net turns at that decision.
+**Known limits.**
+- **A red that moves is unread on every stop after the first.** That includes a DefaultAI unit
+  heading for the army that will cross the way. So a job can send a unit on a trip that a mover
+  then cuts, and the trip is wasted or the unit strands short of it.
+  - Not read by its reach after k phases (k x MOV plus its range from where it stands). That reach
+    covers nearly every stop of a long way, which is the read this record retires: on `tj3` it made
+    every far Talk a sure death.
+  - Where it is caught: each turn's decision reads the mover where it then stands, on the way's
+    first stop, against the planner's cap (rule 2). A cut way is refused, or priced, on the turn
+    it becomes the coming phase.
+  - The cost is a wasted trip, not a death walked into: the cap is the planner's own. A read of a
+    mover's later tiles would need the game's AI played forward for every red, which the forecast
+    does not do for its cost (above).
+- A holder drawn out is read from the tile of its first strike on the way. A second strike on a
+  later stop moves it again (`drawn` is updated), but a strike on another unit between is not
+  seen.
 
 **The five tests (ADR 0396).**
 1. The quantity is the death on the way, each stop struck by the reds the game's own AI places
    there in that phase (the board's for the coming phase, the holders' after).
-2. It is a price, not a bar. A job with a dangerous later stop is not refused; its loss is read when
-   the stop's phase is the coming one.
+2. It is a price, plus the planner's own admission on the first stop. A job with a dangerous later
+   stop is not refused; its loss is read when the stop's phase is the coming one. A first stop
+   over the cap is refused only because the planner never plays that step: the refusal is the
+   cap's, read from its one owner (`Planner.admits`, `Planner.capOf`), not a second ban.
 3. It holds on every objective and style, for Talks, villages and chests alike, since all are
    priced by `routeLoss`.
 4. One owner: `routeLoss`. `holderIds` reads `sight.holders`, the one test of a red that holds.
@@ -72,15 +93,33 @@ judges that step, and the job's net turns at that decision.
   On main: loss 1000, no job, not sent (3 checks fail). With the killer a holder, the loss is read;
   with holders not read (`holderIds` empty) that check fails. A way whose end-of-turn stop is in
   the killer's reach still costs the death, and the Talk is no job (passes on main as well).
-- The same test, drawn out: a holder that scratches A on (5,0) and kills it on (10,0) reads loss 0.
-  The code before rule 5 reads 1000.
+- The same test, drawn out: a holder scratches A on (5,0) from (5,1).
+  - From (5,1) it cannot reach (10,0): loss 0. Read from its own tile instead, this fails.
+  - From (5,1) it kills there: loss above 0. Dropped as `04725537` did, this fails.
+- The same test, first stop: a strike of 20 displayed hit on (5,0) is over careful's cap, so the
+  Talk is no job (chance 0). With the refusal removed, this fails. At 5 hit it is under the cap,
+  and the way costs `dieAt`'s read x W.death.
+- The same test, beside:
+  - A holder reaching only the recruit's own tile is not on the way. With the way walked onto
+    the tile, this fails.
+  - A red recruit that would strike the talker on the Talk's stop is not read there. Unspared,
+    this fails.
+  - A red that is no Talk's target is still read.
+- The same test, later turns (rule 4, `B.routeLoss` on the board's context): a killer that moves
+  is read on the way that starts now, but not on an acted unit's march or a chain's next job
+  (`late` 1). With `now` forced true, both fail.
 - `test_bot.lua` `test_a_job_behind_a_door_is_priced_on_its_way_there`: the leg past the door is
   priced where a holder strikes (fails with `holderIds` empty), and not where a red that moves
   does (on main: 25000 gold, a sure death).
 
-**Cost.** One set of holder ids a decision (`sight.holders`, already read once a board). The stops
-read the same `exposure` lists as before, filtered. No search, strike read or phase is added, so
-it is not timed (ADR 0430).
+**Cost.**
+- One set of holder ids a decision (`sight.holders`, already read once a board). The stops read the
+  same `exposure` lists as before, filtered.
+- Rule 5 adds strike reads: one per drawn holder per later stop, memoised per (unit, red, stop,
+  from), so only on ways where a holder strikes a stop.
+- Timing is a lead, not a measurement. `twr` (rules 1 to 6) took 1,442 s wall at load 60 to 77,
+  `tw1` (rules 1 to 4) 1,698 s at load 22 to 35. The two laps play different games and were not
+  run back to back.
 
 **Replay, one game: a lead, not a verdict** (`tw1`, from `v330-cs-s4003/10.ss`, `--attempts 3`,
 `--scout`):
@@ -139,3 +178,53 @@ turns, not clean:
 - one death, charId 6 on turn 4 (`rng_tail`, 1.6%), as in `tw1`;
 - both villages taken, (11,15) by charId 6 on turn 3 and (1,11) by charId 2 on turn 4;
 - Amelia missed: she left the map on board turn 12.
+
+## PR #837 review (2026-12-13): the first stop is the planner's read, a drawn holder stays read
+
+**What the review found.**
+- **D3: the job and the planner read the first stop apart.** On `twq` T9 the way read about 99%
+  death for the talker (charId 4, 5 HP at (1,16)), and the planner's Talk plans were not admitted
+  (max_die 0.0805). Two causes showed in the probe:
+  - The way walked onto Amelia's own tile (2,21), not beside it.
+  - It read Amelia herself (id 142) among the strikers.
+  - The plans' 0.0805 was not charId 4's death. Plans with no Talk carried it too, so it was
+    another unit's.
+- **T10's loss 0 was right for the talker.** The (2,18) plan's 0.496 was another unit's death:
+  plan #19, with the talker at (2,12), carries the same 0.496286. The planner had already admitted
+  a plan at stage 1.
+- Rules 2 (the planner's own read and cap on the first stop) and 6 (beside the recruit, she not
+  read) fix the two causes.
+- **D1:** a drawn holder was dropped. In `twq` T8, reds 147 and 135 struck by the way and stayed
+  beside it. Rule 5 now reads it from where it struck.
+
+**Replay `twr`** (from `v330-cs-s4003/10.ss`, `--attempts 3`, `--scout`; one game, a lead):
+
+Recruit 18's Talk net, charId 1 / charId 4 (* = the job chosen):
+
+| turn | a1 | a2 | a3 |
+|---|---|---|---|
+| T1 | -121 / -14 | -23 / -2 | -382 / -27 |
+| T2 | -121 / -76 | -23 / -20 | -382 / -232 |
+| T3 | -96 / -127 | -22 / -9 | -266 / -983 |
+| T4 | 121 / 180* | -19 / -60 | -335 / -220 |
+| T5 | 133 / 222* | 26 / 36* | 390 / 600* |
+| T6 | 133 / 258* | -60 / 42* | 458 / 643* |
+| T7 | 0 / -260 | 0 / 49* | 0 / 784* |
+| T8 | 0 / 267* | 0 / 42* | 0 / 850* |
+| T9 | 0 / 300* | 0 / 50* | 0 / -293 |
+| T10 | (she died) | 0 / 59* | 0 / 850* |
+
+| attempt | result | deaths (cause) | Amelia | villages |
+|---|---|---|---|---|
+| a1 | won, 18 turns | charId 6, T4, `rng_tail` (1.4%) | missed: killed before the Talk | (11,15) charId 6 T3; (1,11) charId 2 T4 |
+| a2 | won, 14 turns | charId 12, T4, `over_cap` (68%) | **joined T11** (charId 4) | (1,11) charId 2 T5; (11,15) charId 6 T5 |
+| a3 | **won clean**, 16 turns | none | **joined T11** (charId 4) | (1,11) charId 2 T5; (11,15) charId 34 T5 |
+
+**No job is chosen that the planner never admits.** In a2 and a3 the Talk job was chosen from
+T5. The talker marched, and on T11 an admitted Talk plan was played. A Talk plan was judged and not
+admitted on only one turn before that: a2 T10. In a1 the job was chosen from T4. A Talk plan was
+judged and not admitted on T7 and T9, and Amelia was killed before T10. That is two turns, not a
+loop. Who killed her and why the plan was over the cap is untested.
+
+The a2 death (charId 12, 68% read, `over_cap`) is a stage-2 pick, not a job's walk. Its cause is
+untested. `tw1` a2 lost charId 19 at 8.9% instead.

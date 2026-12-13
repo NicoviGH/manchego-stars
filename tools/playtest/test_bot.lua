@@ -12192,20 +12192,85 @@ do
     local near = job("5,0")
     check(near.loss > 0 and near.net <= 0, true, "phase: a killer on this turn's stop costs the death")
     check(talkGoals(boardOf(A, T, E), o("5,0"))[0x01], nil, "phase: and the Talk is no job")
-    -- A holder that reaches both stops strikes A on (5,0) first (a scratch), so it has left its
-    -- tile by the second phase: its blow from there on (10,0) is not read (vanilla Ch9 s4003,
-    -- `twp` T1: the AttackInRangeAI reds at (13,2) and (11,3) reached the first stop and were read
-    -- again on the next).
-    local drawnOut = o("10,0", true)
-    drawnOut.reach[0x81] = tiles({ 5, 1 }, { 10, 1 })
-    drawnOut.danger["5,0"] = 1
-    drawnOut.fc[0x01][0x81]["5,0"] = fc { takenHit = 100, takenDmg = 1, takenHits = 1 }
-    local _, plan = Planner.plan(B, boardOf(A, T, E), sightOf(drawnOut), style("careful"))
-    local drawnJob = {}
-    for _, j in ipairs(plan and plan.jobs or {}) do
-        if j.id == 0x01 and j.goal == 0x30 then drawnJob = j end
+    -- A holder that reaches both stops strikes A on (5,0) first (a scratch, from (5,1)), so it has
+    -- left its tile by the second phase: on (10,0) it is read from (5,1), where it struck from
+    -- (sight.strike's `from`), not from its own tile. From there it cannot reach (10,0): no loss;
+    -- where it can, the loss is read (vanilla Ch9 s4003, `twq` T8: reds 147 and 135 struck by the
+    -- way and stayed beside it).
+    local function drawnLoss(reachesOn)
+        local d = o("10,0", true)
+        d.reach[0x81] = tiles({ 5, 1 }, { 10, 1 })
+        d.danger["5,0"] = 1
+        d.fc[0x01][0x81]["5,0"] = fc { takenHit = 100, takenDmg = 1, takenHits = 1,
+                                       takenTile = { x = 5, y = 1 } }
+        d.fogStrike = function(u, e, x, y, fx, fy)
+            if fx == 5 and fy == 1 and x == 10 and y == 0 and reachesOn then
+                return strikePlayed(fc { takenHit = 100, takenDmg = 99, takenHits = 1,
+                                         takenTile = { x = 10, y = 1 } }, u.hp)
+            end
+            return strikePlayed(QUIET, u.hp)
+        end
+        local _, plan = Planner.plan(B, boardOf(A, T, E), sightOf(d), style("careful"))
+        for _, j in ipairs(plan and plan.jobs or {}) do
+            if j.id == 0x01 and j.goal == 0x30 then return j.loss end
+        end
     end
-    check(drawnJob.loss, 0, "phase: a holder drawn out on the first stop is not read on the next")
+    -- The first stop is read as the planner admits a plan (dieAt against Planner.capOf, as
+    -- closerThreats reads it): E's strike there at 20 displayed hit (the game's two-number roll)
+    -- is over careful's cap, so the planner never plays the step and the Talk is no job (chance
+    -- 0); at 5 it is under it, and the way costs that read of a death (`twq` T9: a way the planner
+    -- refused read as a job's loss, or the reverse).
+    local cap = Planner.capOf(style("careful"), A.charId)
+    local W = Planner.WEIGHTS.careful
+    local function blow(hit) return fc { takenHit = hit, takenDmg = 99, takenHits = 1 } end
+    local function dieOf(hit) return (Sight.odds({ strikePlayed(blow(hit), A.hp).takenDist }, A.hp)) end
+    local function firstStop(hit)
+        local d = o("5,0")
+        d.fc[0x01][0x81]["5,0"] = blow(hit)
+        local _, plan = Planner.plan(B, boardOf(A, T, E), sightOf(d), style("careful"))
+        for _, j in ipairs(plan and plan.jobs or {}) do
+            if j.id == 0x01 and j.goal == 0x30 then return j end
+        end
+        return {}
+    end
+    check(dieOf(20) > cap and dieOf(5) > 0 and dieOf(5) <= cap, true,
+          "first stop: careful's cap lies between the two reads")
+    local over, under = firstStop(20), firstStop(5)
+    check(over.chance == 0 and over.net <= 0, true, "first stop: over the planner's cap, no job")
+    check(math.abs((under.loss or 0) - dieOf(5) * W.death) < 1e-6 and under.net > 0, true,
+          "first stop: under it, the way costs the planner's read")
+    -- A Talk's way ends beside the recruit, where the talker stands: a holder that reaches only
+    -- his own tile (11,0) is not on the way (`twq` T9 read the Talk at Amelia's own tile).
+    check(job("11,0", true).loss, 0, "beside: the way ends beside the recruit, not on his tile")
+    -- The recruit a Talk way ends beside joins on the Talk: a red recruit (Amelia, `twq` T9) is not
+    -- read striking the talker on that last stop.
+    do
+        local R = red(0x30, 11, 0, { minRange = 1, maxRange = 1 })
+        local d = { reach = { [0x01] = tiles({ 0, 0 }), [0x30] = tiles({ 11, 0 }) },
+                    talk = { [0x01] = { [0x30] = true } }, danger = { ["10,0"] = 1 },
+                    holders = { { id = 0x30, x = 11, y = 0 } },
+                    fc = { [0x01] = { [0x30] = { ["10,0"] = fc { takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
+                    field = o("10,0").field }
+        local _, ctx = B.candidates(boardOf(A, R), sightOf(d), style("careful"))
+        check(B.routeLoss(ctx, A, { x = 11, y = 0 }, nil, R), 0, "beside: the recruit is not read on the Talk's stop")
+        check(B.routeLoss(ctx, A, { x = 11, y = 0 }) > 0, true, "beside: a red that is no Talk's target is")
+    end
+    -- Rule 4: a way that starts on a later turn has no stop in the coming enemy phase. A unit that
+    -- has acted marches next turn, and a chain's next job starts where the one before it ends
+    -- (`late` turns on): the killer E, a red that moves, is not read on (5,0) for either.
+    do
+        local _, ctx = B.candidates(boardOf(A, T, E), sightOf(o("5,0")), style("careful"))
+        local to = { x = 11, y = 0 }
+        check(B.routeLoss(ctx, A, to, nil, T) > 0, true, "later: the way starting now reads E")
+        local acted = {}
+        for k, v in pairs(A) do acted[k] = v end
+        acted.acted = true
+        check(B.routeLoss(ctx, acted, to, nil, T), 0, "later: an acted unit's march starts next turn")
+        check(B.routeLoss(ctx, A, to, { x = 0, y = 0, late = 1 }, T), 0,
+              "later: a chain's next job starts on a later turn")
+    end
+    check(drawnLoss(false), 0, "phase: a holder drawn out is read from where it struck: out of reach")
+    check((drawnLoss(true) or 0) > 0, true, "phase: and in reach from there, it is read")
 end
 
 -- A dated recruit is refused the talker whose Talk is no job (ADR 0521), planned end to end: the
