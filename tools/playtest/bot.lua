@@ -3441,7 +3441,10 @@ local function talkWorth(ctx, u, t, g)
 end
 
 local function sendWorth(ctx, u, t, from)
-    local goal = { tile = { x = t.x, y = t.y }, closes = t.closes, takerUnits = { u } }
+    -- the tile's own window (Goals.leads, ADR 0519): a taker its closer would strike there on
+    -- the closing turn is in time only a turn ahead of it, as the planner's forfeit reads it
+    local goal = { id = t.id, tile = { x = t.x, y = t.y }, closes = t.closes, takerUnits = { u },
+                   closer = t.closer, leads = t.leads }
     local p = from and { x = from.x, y = from.y, late = from.late, alive = 1 }
         or { x = u.x, y = u.y, acted = u.acted, alive = 1 }
     local c, turns = Goals.chance(goal, { [u.id] = p }, Goals.GAMMA, ctx.turnsTo)
@@ -3659,6 +3662,16 @@ function M.arrivalsOf(ctx, memory, out)
     end
 end
 
+-- The unit of id `id` on the board this decision reads (ctx.board), or nil: one map a decision,
+-- built when first asked (blockersOf, closersOf and closerThreats all read reds by id).
+local function boardUnit(ctx, id)
+    if not ctx.unitById then
+        ctx.unitById = {}
+        for _, o in ipairs(ctx.board and ctx.board.units or {}) do ctx.unitById[o.id] = o end
+    end
+    return ctx.unitById[id]
+end
+
 -- The holders that bar an open tile's way, as releases (#767): a red that leaves its tile only to
 -- strike a unit in its reach (sight.holders) and stands in a one-tile way to a village or chest a unit may use
 -- (sight.canExplore), so that unit's walk there is longer while it stands than once it falls
@@ -3681,9 +3694,8 @@ function M.blockersOf(ctx, out)
     if not (s.holders and s.canExplore and s.explorable) then return end
     local reds = s.holders()
     if #reds == 0 then return end
-    local all, takers, byId = {}, {}, {}
+    local all, takers = {}, {}
     for _, r in ipairs(reds) do all[r.id] = true end
-    for _, o in ipairs(ctx.board and ctx.board.units or {}) do byId[o.id] = o end
     local function walk(cleared) return turnsOn(ctx, nil, nil, cleared) end
     local barredWalk, freeWalk = walk(nil), walk(all)
     for _, t in ipairs(openTiles(ctx)) do
@@ -3706,7 +3718,7 @@ function M.blockersOf(ctx, out)
             local alone = aloneWalk(p.u, p.t)
             if alone and alone > p.free + Goals.DUST then bars = p.t; break end
         end
-        local e = byId[r.id]
+        local e = boardUnit(ctx, r.id)
         if bars and not Goals.isRecruit(ctx, r.id) and not (e and e.isBoss) then
             out[#out + 1] = M.redRelease(ctx, r, "block:" .. r.id)
         end
@@ -3728,29 +3740,94 @@ function M.lootersOf(ctx, out)
 end
 
 -- A known closer as a release (ADR 0519): each red the forecast plays, or a retry remembers,
--- taking a village or chest still open (Goals.openTiles' `closer`) is a release in the looter's
--- shape, before it takes the tile: one striker needed, so the stage job (sendStagers) sends the
--- nearest free striker after it (never a lord). Its kill is the planner's: a plan that kills it
--- reads the tile with no closing date (chanceOf, ADR 0483), and a sure kill forfeits nothing
--- (ADR 0504); this only brings the striker within reach of it on its way (vanilla Ch9 s4007,
--- v330: the pirate that loots (1,11) in enemy phase 5 walked past the army's west flank on
--- turns 3 and 4, and no plan struck it). Placed as a looter is (Goals.seenAt: in sight its tile,
--- a remembered one on its remembered walk, else where it was last seen); one the player cannot
--- place (Board.placeOf: in fog, never seen) is none. Never a recruit nor a boss (blockersOf's
--- reasons), and one red one release: a looter's own release already sends to it.
+-- taking a village or chest still open that some blue unit able to act could take
+-- (Goals.takes: a chest none may open, a village none may visit, sends no one) is a release
+-- in the looter's shape, before it takes the tile: one striker needed, so the stage job
+-- (sendStagers) sends the nearest free striker after it (never a lord). Its kill is the
+-- planner's: a plan that kills it reads the tile with no closing date (chanceOf, ADR 0483), and
+-- a sure kill forfeits nothing (ADR 0504); this only brings the striker within reach of it on
+-- its way (vanilla Ch9 s4007, v330: the pirate that loots (1,11) in enemy phase 5 walked past
+-- the army's west flank on turns 3 and 4, and no plan struck it). `closes` is its tile's: the
+-- stage job serves the release that closes first first (urgentFirst). Placed as a looter is
+-- (Goals.seenAt: in sight its tile, a remembered one on its remembered walk, else where it was
+-- last seen); one the player cannot place (Board.placeOf: in fog, never seen) is none. No bound
+-- on its distance, as a looter's has none: the nearest free striker is the one sent, and each
+-- strike is the cap's to judge. Never a recruit nor a boss (blockersOf's reasons), and one red
+-- one release: a red a looter's or a blocker's release already sends to is not sent to again.
 function M.closersOf(ctx, out)
     if not ctx.sight.explorable then return end
-    local sent, byId = {}, {}
+    local sent = {}
     for _, r in ipairs(out) do sent[r.key] = true end
-    for _, u in ipairs(ctx.board and ctx.board.units or {}) do byId[u.id] = u end
+    -- a taker among the units that can act: the game's menu check is never asked of one that
+    -- has acted (exploring's ownOpener: its cached answer outlived the turn on ch02)
+    local function taken(t)
+        for _, u in ipairs(ctx.actors) do
+            if Goals.takes(ctx.sight, ctx, t, u, ctx.blues) then return true end
+        end
+        return false
+    end
     for _, t in ipairs(openTiles(ctx)) do
-        local e = t.closer and byId[t.closer]
+        local e = t.closer and boardUnit(ctx, t.closer)
         local key = e and "close:" .. e.id
         if e and not e.dead and e.faction == "red" and not e.isBoss
-            and not Goals.isRecruit(ctx, e.id) and not sent["loot:" .. e.id] and not sent[key]
-            and Board.placeOf(e, ctx.sight) then
+            and not Goals.isRecruit(ctx, e.id) and not sent["loot:" .. e.id]
+            and not sent["block:" .. e.id] and not sent[key] and Board.placeOf(e, ctx.sight)
+            and taken(t) then
             sent[key] = true
-            out[#out + 1] = M.redRelease(ctx, Goals.seenAt(e, t, ctx), key)
+            local r = M.redRelease(ctx, Goals.seenAt(e, t.tile, ctx), key)
+            r.closes = t.closes
+            out[#out + 1] = r
+        end
+    end
+end
+
+-- `releases` with the ones that close first first (a release's `closes`, the enemy phase its
+-- stake is lost after; none: last), the list's order kept otherwise: the stage job (sendStagers)
+-- gives each release its strikers in this order, so a release with a deadline is not left the
+-- strikers others took by list order (vanilla Ch9 s4007, dl1 turn 3: the units in reach of the
+-- (1,11) village's closer had gone to the blockers' releases listed before it). Jobs.assign
+-- orders a chain's jobs the same way (urgency).
+function M.urgentFirst(releases)
+    local order = {}
+    for i, r in ipairs(releases) do order[r] = i end
+    table.sort(releases, function(a, b)
+        local ca, cb = a.closes or math.huge, b.closes or math.huge
+        if ca ~= cb then return ca < cb end
+        return order[a] < order[b]
+    end)
+    return releases
+end
+
+-- Whether a tile's known closer would strike each of our units taking it on its closing turn
+-- (Goals.leads, ADR 0519), read once a decision on this board into ctx.leadOf[goal id > unit
+-- id]: the game's own strike read (sight.strike, its AI with only that unit to target), the
+-- closer stood beside the tile on the side nearest where the player places it (its move ends on
+-- the tile that phase, so it stands within a move of it), the unit on the tile at its HP now. A
+-- strike that deals nothing (takenWorst 0: a thief, a weapon that cannot hurt it) is none.
+-- Only for a tile that closes after a later phase (closes >= 2: the take now is never late).
+-- Not read on a re-listing past a change (opts.only): the planner reads the board's own ctx,
+-- and a strike read there would open a sandbox inside the change's.
+local function closerThreats(ctx)
+    ctx.leadOf = {}
+    ctx.closerThreat = function(u, g) return g.id ~= nil and ctx.leadOf[g.id .. ">" .. u.id] == true end
+    if not (ctx.sight.strike and ctx.sight.explorable) then return end
+    local w, h = ctx.map and ctx.map.w, ctx.map and ctx.map.h
+    for _, t in ipairs(openTiles(ctx)) do
+        local e = t.closer and t.closes and t.closes >= 2 and boardUnit(ctx, t.closer)
+        if e and not e.dead and Board.placeOf(e, ctx.sight) then
+            local at = Goals.seenAt(e, t.tile, ctx)
+            local from
+            for _, side in ipairs(SIDES) do
+                local x, y = t.x + side[1], t.y + side[2]
+                if x >= 0 and y >= 0 and (not w or x < w) and (not h or y < h)
+                    and (not from or manhattan(x, y, at.x, at.y) < manhattan(from.x, from.y, at.x, at.y)) then
+                    from = { x = x, y = y }
+                end
+            end
+            for _, u in ipairs(from and ctx.blues or {}) do
+                local f = ctx.sight.strike(u, e, t.x, t.y, nil, from)
+                ctx.leadOf[t.id .. ">" .. u.id] = f ~= nil and (f.takenWorst or 0) > 0
+            end
         end
     end
 end
@@ -4898,7 +4975,8 @@ function M.candidates(board, sight, style, opts)
     -- the doors memory says bring reds, still shut, and whether their strikers stand ready
     -- (#766); not in the planner's re-listing past a change (opts.only), whose ctx it never
     -- reads: the plan's forfeit reads the board's own
-    ctx.releases = not (opts and opts.only) and releasesOf(ctx) or {}
+    if not (opts and opts.only) then closerThreats(ctx) end
+    ctx.releases = not (opts and opts.only) and M.urgentFirst(releasesOf(ctx)) or {}
     -- each unit's way to the objective, for the goals (goals.lua)
     ctx.objectiveTile = function(u) return objectiveTile(ctx, u, sight.objective) end
     -- A unit sent where it has had no step nearer since an earlier turn is sent again,

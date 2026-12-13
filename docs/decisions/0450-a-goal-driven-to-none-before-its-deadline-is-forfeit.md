@@ -73,3 +73,7 @@ won on turn 14, 0 deaths, the village (11,15) razed in enemy phase 3 (the Fighte
 `fix714e`; main (`fix714m`) played 0.81 to 0.00 there. So #722's candidate already kept the chance
 on turn 2; this rule changes no decision on this game. On turn 3 the village is already closed in
 the ledger and every plan forfeits it. The rule is proven by the two tests, not by this replay.
+
+**Amended by ADR 0519 (2026-12-12): the window ends a turn earlier on a tile with a known closer.**
+On a village or chest that a known red closes, the deadline is read as Goals.leads reads it. A take on
+the closing turn counts only when that red would not strike the taker on the tile there.

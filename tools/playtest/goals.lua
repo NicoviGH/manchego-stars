@@ -50,7 +50,8 @@
 -- step beyond reach counts. Within reach it is 1 for a unit that has not acted and gamma for
 -- one that has, standing on the goal too: taking it now is worth a turn over waiting there.
 -- A goal closed before the phase the taker really arrives on (closes < ceil(t) + late, at
--- least phase 1) is 0 for it. Over the takers, the expected best as each lives (alive), the
+-- least phase 1) is 0 for it, and so is a take on a tile's closing turn that its closer would
+-- strike (M.leads, ADR 0519). Over the takers, the expected best as each lives (alive), the
 -- best first.
 --
 -- Goals.ledger(goals, sight, style, ctx, chances) -> { row }, the completion ledger (FR-014):
@@ -90,11 +91,11 @@
 -- with any goal it needs. So does a plan that leaves a DATED goal (g.closes set) out of reach by
 -- its deadline: `reach[id]` is the goal's chance read from reaching it alone (Goals.chance on
 -- the board before the plan, `before`, and the board it leaves, `after`: no survival or win
--- weight, which are the cap's and the win's own counts; a tile a known red closes read by the
--- phase before its closing, the take leading its closer: M.led, ADR 0519), and the goal counts when `before` was
--- at least `gone` (the planner's M.GONE) and `after` is none. That 0.5 floor is a deliberate
--- exception to "any chance at all is the whole goal": this reading comes from the chance model,
--- not the game's rules, so a goal that was never likelier than not is not marked lost by it
+-- weight, which are the cap's and the win's own counts; a tile a known red closes, by the
+-- window M.leads reads, ADR 0519), and the goal counts when `before` was at least `gone`
+-- (the planner's M.GONE) and `after` is none. That 0.5 floor is a deliberate exception to
+-- "any chance at all is the whole goal": this reading comes from the chance model, not the
+-- game's rules, so a goal that was never likelier than not is not marked lost by it
 -- (#714, ADR 0450). `reach` and `gone` come together. A unit whose death ends the game closes
 -- nothing here: its risk is
 -- admission's, within the style's cap, and counted again as a forfeit the plan whose lord is
@@ -410,9 +411,10 @@ function M.spareKeys(sight, ctx, u, lock, tile, units)
 end
 
 -- The villages and chests still open, each with its worth in gold and when it closes:
--- { { id, kind, x, y, tile, gold, closes, closer } }: `closer` the unit id of the looter that
--- closes it (M.closings' third answer, nil when none is known). Goals.list's, and
--- Bot.candidates' exploring ranks who is sent where by it.
+-- { { id, kind, x, y, tile, gold, closes, closer, leads } }: `closer` the unit id of the looter
+-- that closes it (M.closings' third answer, nil when none is known); `leads` with a closer,
+-- ctx.closerThreat (Bot's: whether the closer strikes a taker on the tile, M.leads).
+-- Goals.list's, and Bot.candidates' exploring ranks who is sent where by it.
 function M.openTiles(sight, style, ctx, closings, closers, held)
     local cost = sight.itemCost or function() return 0 end
     local explored = ctx.explored or {}
@@ -428,7 +430,8 @@ function M.openTiles(sight, style, ctx, closings, closers, held)
             out[#out + 1] = { id = t.kind .. ":" .. k, kind = t.kind, x = t.x, y = t.y,
                               tile = { x = t.x, y = t.y }, house = t.house,
                               gold = t.house and house or worth, closes = closings[k],
-                              closer = closings[k] and closers[k] or nil }
+                              closer = closings[k] and closers[k] or nil,
+                              leads = closings[k] and closers[k] and ctx.closerThreat or nil }
         end
     end
     -- a tile closed that no player has seen gone (ctx.hidden, botrun's exploreLog.hidden) is
@@ -440,6 +443,7 @@ function M.openTiles(sight, style, ctx, closings, closers, held)
             out[#out + 1] = { id = t.kind .. ":" .. k, kind = t.kind, x = t.x, y = t.y,
                               tile = { x = t.x, y = t.y }, gold = worth, closes = closings[k],
                               closer = closings[k] and closers[k] or nil,
+                              leads = closings[k] and closers[k] and ctx.closerThreat or nil,
                               hidden = true, users = t.users }
         end
     end
@@ -568,6 +572,25 @@ function M.recruits(board, sight, style, ctx)
     return out
 end
 
+-- Whether unit `u` is a taker of open tile `g` (M.openTiles'), with `blues` our units on the
+-- field: Goals.list's takers, and Bot's closersOf asks it of its actors. The one owner of who
+-- may take a village or chest.
+function M.takes(sight, ctx, g, u, blues)
+    -- a hidden-closed tile is no use to the game now: its takers are those that could
+    if g.hidden then return g.users ~= nil and g.users[u.id] == true end
+    if sight.canExplore and sight.canExplore(u, g.tile.x, g.tile.y, g.kind) then
+        return true
+    end
+    -- a chest whose key an enemy drops (sight.keySources): its turns run by way of
+    -- that enemy (Bot's turnsTo), so its chance says whether that way is worth it
+    local lock = g.kind == "chest" and sight.locked and sight.locked(u, g.tile.x, g.tile.y)
+    if not lock then return false end
+    if sight.keySources ~= nil and #sight.keySources(u, lock) > 0 then return true end
+    -- or whose key a teammate spares (M.spareKey): the game's Trade hands it over
+    -- (Bot's trades, #688; vanilla Ch21's Chest Key on Eirika, who held back, R4 #768)
+    return #M.spareKeys(sight, ctx, u, lock, g.tile, blues) > 0
+end
+
 function M.list(board, sight, style, ctx)
     local goals, blues = {}, {}
     local r = boardRead(board, sight, style, ctx)
@@ -599,21 +622,7 @@ function M.list(board, sight, style, ctx)
                                 style.memory, ctx) }
     end
     for _, g in ipairs(M.openTiles(sight, style, ctx, r.closings, r.closers, held)) do
-        g.takerUnits = takers(function(u)
-            -- a hidden-closed tile is no use to the game now: its takers are those that could
-            if g.hidden then return g.users ~= nil and g.users[u.id] == true end
-            if sight.canExplore and sight.canExplore(u, g.tile.x, g.tile.y, g.kind) then
-                return true
-            end
-            -- a chest whose key an enemy drops (sight.keySources): its turns run by way of
-            -- that enemy (Bot's turnsTo), so its chance says whether that way is worth it
-            local lock = g.kind == "chest" and sight.locked and sight.locked(u, g.tile.x, g.tile.y)
-            if not lock then return false end
-            if sight.keySources ~= nil and #sight.keySources(u, lock) > 0 then return true end
-            -- or whose key a teammate spares (M.spareKey): the game's Trade hands it over
-            -- (Bot's trades, #688; vanilla Ch21's Chest Key on Eirika, who held back, R4 #768)
-            return #M.spareKeys(sight, ctx, u, lock, g.tile, blues) > 0
-        end)
+        g.takerUnits = takers(function(u) return M.takes(sight, ctx, g, u, blues) end)
         goals[#goals + 1] = g
     end
     for _, g in ipairs(recruitGoals(r.byId, r.closings, r.paths, costOf(sight), style, ctx)) do
@@ -684,25 +693,6 @@ function M.ledger(goals, sight, style, ctx, chances)
         end
     end
     return rows
-end
-
--- Goal `g` as the forfeit reads its window (ADR 0519): a tile a known red closes (g.closer, a
--- looter the forecast plays or a retry remembers) is kept by a take that leads its closer. In its
--- closing phase the closer's move ends on the tile, so a take in the player phase before it is a
--- take inside that red's reach, and whether it is played is that turn's cap's call, not this
--- decision's. So the window a decision can count on ends a phase before the closing: the goal
--- read with `closes` one less. The phase it closes after (`closes` 1) keeps its own reading (the
--- take now is the only one left, M.forfeited's `closes <= 1`), as does a goal with no known
--- closer (a recruit's removal, a scripted one: no red takes the tile). One copy per goal.
-function M.led(g)
-    if not (g.closer and g.closes and g.closes >= 2) then return g end
-    if not g.led then
-        local c = {}
-        for k, v in pairs(g) do c[k] = v end
-        c.closes = g.closes - 1
-        g.led = c
-    end
-    return g.led
 end
 
 -- Whether goal `g` is one an unstaged release the plan makes loses (closes.released: the
@@ -825,6 +815,22 @@ local function meet(goal, u, p, late, turnsTo, beside)
     return mt, mtile, mf
 end
 
+-- Whether taker `u`, arriving at dated tile `goal` in player phase `f`, is too late for it by
+-- its closer (ADR 0519): a tile a known red closes (goal.closer, goal.leads set: M.openTiles)
+-- is had in time only by a take that leads that red when the red would strike the taker on it.
+-- In its closing phase the closer's move ends on the tile, so a take in the player phase just
+-- before (`f` equal to `closes`) is made inside its reach, and whether it is played is that
+-- turn's cap's call, not this decision's. goal.leads(u, goal) says whether the closer strikes
+-- `u` on the tile at all (Bot's closerThreat: the game's own strike read, a thief with no
+-- weapon or a blow that deals nothing is none), so a take beside a closer that cannot hurt the
+-- taker is in time to the last phase. The phase it closes after (`closes` 1) is the take now,
+-- the only one left: never too late here. One owner of the window: every chance read of a tile
+-- goal (the planner's worth and forfeit, the jobs) reads it through `arrive`.
+function M.leads(goal, u, f)
+    return goal.leads ~= nil and goal.closer ~= nil and goal.closes ~= nil and goal.closes >= 2
+        and f == goal.closes and goal.leads(u, goal) == true
+end
+
 -- When taker `u` (at `p`, M.chance's position, `late` turns spent first) gets to `goal`: its
 -- turns (turnsTo's), the tile it gets the goal on and the player phase from now (1: this one),
 -- or nil when it cannot before the goal closes. A recruit the game moves is met on his way
@@ -835,7 +841,7 @@ local function arrive(goal, u, p, late, turnsTo)
     if goal.path and #goal.path > 0 then return meet(goal, u, p, late, turnsTo, beside) end
     local t = turnsTo(u, goal.tile, p, beside)
     local f = t and trip(t, late)
-    if not f or goal.closes and goal.closes < f then return nil end
+    if not f or goal.closes and goal.closes < f or M.leads(goal, u, f) then return nil end
     return t, goal.tile, f
 end
 

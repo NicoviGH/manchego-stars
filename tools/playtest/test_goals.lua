@@ -432,8 +432,10 @@ do
                                                lost = { [0x90] = 0.01 } })),
           "recruit:144", "forfeits: a recruit killed in any branch with p > 0 is lost")
 
-    -- #714, ADR 0450: a plan that leaves a DATED goal out of reach by its deadline, from a chance
-    -- of at least `gone` before it, counts it (visit:14,9 as a dated goal, a looter after phase 3)
+    -- #714, ADR 0450: a plan that leaves a DATED goal out of its window (no taker by its deadline;
+    -- on a tile a known red closes, before the closing turn where that red would strike the
+    -- taker: Goals.leads, ADR 0519), from a chance of at least `gone` before it, counts it
+    -- (visit:14,9 as a dated goal, a looter after phase 3)
     local took = { ["visit:4,0"] = true }
     local dated, undated = {}, {}
     for k, g in ipairs(goals) do
@@ -454,14 +456,25 @@ do
     check(not pcall(Goals.forfeited, ledger, dated, { win = 0, reach = reachOf(0.6, 0) }), true,
           "forfeits: reach without gone is an error, not a silent no-op")
 
-    -- ADR 0519: the window a forfeit reads for a tile a known red closes ends a phase earlier;
-    -- the closing phase itself, and a goal with no known closer, keep their own reading
-    local tile = { id = "visit:1,1", closes = 3, closer = 0x81 }
-    check(Goals.led(tile).closes, 2, "led: a known closer's tile is read a phase before its closing")
-    check(Goals.led(tile) == Goals.led(tile), true, "led: one copy per goal")
-    check(tile.closes, 3, "led: the goal itself keeps the game's closing")
-    check(Goals.led({ closes = 1, closer = 0x81 }).closes, 1, "led: the closing phase keeps its reading")
-    check(Goals.led({ closes = 3 }).closes, 3, "led: no known closer, the game's closing")
+    -- ADR 0519: a take on a tile's closing turn is too late when its known closer would strike
+    -- the taker there; the take now (closes 1), a closer that would not, or no closer, is in time
+    local strikes = function(u) return u.id == 1 end
+    local tile = { tile = { x = 1, y = 1 }, closes = 3, closer = 0x81, leads = strikes }
+    check(Goals.leads(tile, { id = 1 }, 3), true, "leads: the closing-turn take its closer strikes")
+    check(Goals.leads(tile, { id = 1 }, 2), false, "leads: a take a turn ahead is in time")
+    check(Goals.leads(tile, { id = 2 }, 3), false, "leads: a taker the closer does not strike")
+    check(Goals.leads({ closes = 1, closer = 0x81, leads = strikes }, { id = 1 }, 1), false,
+          "leads: the take now, the last one, is never late")
+    check(Goals.leads({ closes = 3, leads = strikes }, { id = 1 }, 3), false,
+          "leads: no known closer, the game's closing")
+    local function chanceOn(g, u)
+        g.takerUnits = { u }
+        return (Goals.chance(g, { [u.id] = { x = u.x, y = u.y, acted = false, alive = 1 } }, G,
+                             fakeSight().turnsTo))
+    end
+    -- unit 1, 12 tiles (3 turns) out: it arrives on phase 3, the closing turn
+    check(chanceOn(tile, blue(1, 1, 13)), 0, "leads: Goals.chance reads the window")
+    check(chanceOn(tile, blue(2, 1, 13)), G ^ 2, "leads: a taker the closer would not strike keeps it")
 
     -- a sight with no read of who may use a tile, or when it closes
     local blind = fakeSight({ open = open })

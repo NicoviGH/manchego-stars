@@ -7717,28 +7717,33 @@ do
     check(row(nil), "closed", "looter-closed chest: a looter no act strikes still has a row, closed")
 end
 
--- A tile a known red closes is kept by a take that leads its closer (ADR 0519; vanilla Ch9
--- s4007, v330: the (1,11) village's taker was left two moves out on its closer's turn, read in
--- time, and every way left was over the cap). The village (0,9) closes after enemy phase 3, by
--- X, far off. D (MOV 5) is 1.8 turns from it: it can take it on turn 2, a phase ahead of X.
--- Striking Y from (1,1) leaves D 1.8 turns out, acted: in time only for a take on turn 3, the
--- closing turn, inside X's reach. That plan loses the lead, so it forfeits the village; a march
--- to (0,4), a turn out, keeps it; a plan that kills X for sure keeps it whatever D does (ADR
--- 0504). Without the lead the strike read no forfeit: the old rule waited until no take at all
--- was left.
+-- A tile a known red closes is kept by a take that leads its closer, when that red would strike
+-- the taker there (ADR 0519; vanilla Ch9 s4007, v330: the (1,11) village's taker was left two
+-- moves out on its closer's turn, read in time, and every way left was over the cap). The
+-- village (0,9) closes after enemy phase 3, by X, far off. D (MOV 5) is 1.8 turns from it: it
+-- can take it on turn 2, a phase ahead of X. Striking Y from (1,1) leaves D 1.8 turns out,
+-- acted: in time only for a take on turn 3, the closing turn. Where X's strike would hurt D on
+-- the village, that plan loses the lead and forfeits the village; a march to (0,4), a turn out,
+-- keeps it; a plan that kills X for sure keeps it whatever D does (ADR 0504). Where X cannot
+-- hurt D there (a weak closer: its strike deals nothing), the closing-turn take is in time and
+-- the strike forfeits nothing. Without the lead the strike read no forfeit either way: the old
+-- rule waited until no take at all was left.
 do
     -- the march's field to the village: Manhattan over the open map
     local toVillage = {}
     for x = 0, 14 do
         for y = 0, 9 do toVillage[x .. "," .. y] = x + 9 - y end
     end
-    local function considered(killX)
+    local function considered(killX, weak)
         local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
         local X = red(0x81, killX and 1 or 14, 0, { hp = 20, minRange = false })
         local Y = red(0x82, 2, 1, { hp = 20, minRange = false })
-        local fcs = { [0x82] = { ["1,1"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } } }
+        local fcs = { [0x82] = { ["1,1"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } },
+                      [0x81] = {} }
+        -- X's own strike on D standing on the village (sight.strike: its phase)
+        if not weak then fcs[0x81]["0,9"] = fc { takenHit = 80, takenDmg = 6, takenHits = 1 } end
         if killX then
-            fcs[0x81] = { ["0,0"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } }
+            fcs[0x81]["0,0"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true }
         end
         local o = {
             reach = { [0x01] = tiles({ 0, 0 }, { 1, 1 }, { 0, 1 }, { 0, 2 }, { 0, 3 }, { 0, 4 }) },
@@ -7754,8 +7759,7 @@ do
         Planner.FINAL = final
         local out = {}
         for _, c in ipairs(plan and plan.considered or {}) do
-            local k = table.concat(c.acts or {}, " ")
-            out[k] = c.rank.forfeits
+            out[table.concat(c.acts or {}, " ")] = c.rank.forfeits
         end
         return out
     end
@@ -7771,21 +7775,29 @@ do
     check(forfeitsOf(plans, "wait@0,4"), 0, "led window: the march that keeps the lead forfeits nothing")
     plans = considered(true)
     check(forfeitsOf(plans, "attack@0,0"), 0, "led window: a sure kill of the closer keeps the tile (ADR 0504)")
+    plans = considered(false, true)
+    check(forfeitsOf(plans, "attack@1,1"), 0,
+          "led window: a closer that cannot hurt the taker leaves the closing-turn take in time")
 end
 
 -- A known closer is a release in the looter's shape (ADR 0519): the stage job sends the
 -- nearest free striker after it before it takes its tile, as it does a looter's. T takes the
 -- village (0,9), which X closes after enemy phase 3; S, who may not visit, is free and is sent
--- to X, met beside its tile. Not for a boss, nor with no closer named, nor a lord.
-do
-    local function manhattan(tile)
-        local f = {}
-        for y = 0, 9 do
-            f[y] = {}
-            for x = 0, 14 do f[y][x] = math.abs(x - tile.x) + math.abs(y - tile.y) end
-        end
-        return f
+-- to X, met beside its tile. Not for a boss, nor with no closer named, nor a lord; none when no
+-- blue unit could take the tile; one red one release (a blocker's release already sends to
+-- it). The release closes when its tile does, so the stage job serves it before a blocker's
+-- listed ahead of it (urgentFirst; vanilla Ch9 s4007 dl1 turn 3: the units in reach of the
+-- pirate had gone to the blockers).
+-- the march field to `tile` over boardOf's open 15x10 map: Manhattan
+local function manhattanField(tile)
+    local f = {}
+    for y = 0, 9 do
+        f[y] = {}
+        for x = 0, 14 do f[y][x] = math.abs(x - tile.x) + math.abs(y - tile.y) end
     end
+    return f
+end
+do
     local function case(opt)
         opt = opt or {}
         local S = blue(0x02, 1, 0, 0, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
@@ -7796,9 +7808,10 @@ do
                           gameOver = opt.lord and { 0x02 } or nil },
             reach = { [0x01] = tiles({ 0, 5 }), [0x02] = tiles({ 0, 0 }) },
             explorable = { { x = 0, y = 9, kind = "visit" } },
-            canExplore = { [0x01] = { ["0,9"] = "visit" } },
+            canExplore = { [0x01] = { ["0,9"] = not opt.noTaker and "visit" or nil } },
             closings = { ["0,9"] = 3 }, closers = not opt.unnamed and { ["0,9"] = 0x81 } or nil,
-            field = function(tile) return manhattan(tile) end,
+            holders = opt.holders,
+            field = function(tile) return manhattanField(tile) end,
         }
         local board = boardOf(S, T, X)
         local _, ctx = B.candidates(board, sightOf(o), gifted("careful", 5000))
@@ -7806,17 +7819,62 @@ do
         for _, r in ipairs(ctx.releases or {}) do
             if r.key == "close:" .. 0x81 then rel = r end
         end
-        return rel, ctx.exploreGoal[0x02], ctx.exploreGoal[0x01]
+        return rel, ctx.exploreGoal[0x02], ctx.exploreGoal[0x01], ctx
     end
     local r, gS, gT = case()
-    check(r and r.need .. " " .. r.x .. "," .. r.y, "1 9,0", "closer release: one striker, at the closer's tile")
+    check(r and r.need .. " " .. r.x .. "," .. r.y .. " " .. tostring(r.closes), "1 9,0 3",
+          "closer release: one striker, at the closer's tile, closing with its tile")
     check(gT and gT.x .. "," .. gT.y, "0,9", "closer release: T keeps the village job")
     check(gS and gS.stage and gS.kind .. " " .. gS.x .. "," .. gS.y, Goals.STAGE .. " 9,0",
           "closer release: S is sent after the closer, met beside it")
     check(case({ unnamed = true }) == nil, true, "closer release: no closer named, none")
     check(case({ boss = true }) == nil, true, "closer release: never a boss")
+    check(case({ noTaker = true }) == nil, true, "closer release: none for a tile no blue unit takes")
     r, gS = case({ lord = true })
     check(r ~= nil and not (gS and gS.stage), true, "closer release: a lord is never sent")
+    -- one red, one release: B.closersOf on a list that already sends a blocker's striker to X
+    local _, _, _, ctx = case()
+    local out = { B.redRelease(ctx, { x = 9, y = 0 }, "block:" .. 0x81) }
+    B.closersOf(ctx, out)
+    check(#out, 1, "closer release: a red a blocker's release sends to is not sent to again")
+    -- the stage job's order: a release with a deadline before one without, list order kept
+    local late = { key = "block:1" }
+    local soon = { key = "close:2", closes = 3 }
+    local door = { key = "door" }
+    local sorted = B.urgentFirst({ late, door, soon })
+    check(sorted[1].key .. " " .. sorted[2].key .. " " .. sorted[3].key, "close:2 block:1 door",
+          "closer release: the release that closes first is served first")
+end
+
+-- The jobs read the same window as the forfeit (ADR 0519): a taker the closer would strike on
+-- the tile on its closing turn is not in time for it. V1 (0,9) closes after phase 3 by X; V2
+-- (2,0) has no deadline. A reaches V1 on phase 2 and V2 on phase 1; S reaches each on phase 3.
+-- By the game's deadline alone the best pairing is A to V2 and S to V1 (S's closing-turn take);
+-- with X striking S there, S has no V1 job, and A is sent to V1 a turn ahead of X.
+do
+    local A = blue(0x01, 0, 0, 0, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
+    local S = blue(0x02, 1, 10, 6, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
+    local X = red(0x81, 14, 0, { hp = 20, minRange = false })
+    local function goals(strikes)
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 10, 6 }) },
+            explorable = { { x = 0, y = 9, kind = "visit" }, { x = 2, y = 0, kind = "visit" } },
+            canExplore = { [0x01] = { ["0,9"] = "visit", ["2,0"] = "visit" },
+                           [0x02] = { ["0,9"] = "visit", ["2,0"] = "visit" } },
+            closings = { ["0,9"] = 3 }, closers = { ["0,9"] = 0x81 },
+            field = function(tile) return manhattanField(tile) end,
+            fc = strikes and { [0x02] = { [0x81] = { ["0,9"] = fc { takenHit = 80, takenDmg = 6,
+                                                                       takenHits = 1 } } } } or nil,
+        }
+        local _, ctx = B.candidates(boardOf(A, S, X), sightOf(o), gifted("careful", 5000))
+        local function at(id)
+            local g = ctx.exploreGoal[id]
+            return g and g.x .. "," .. g.y or "none"
+        end
+        return at(0x01) .. " " .. at(0x02)
+    end
+    check(goals(false), "2,0 0,9", "led jobs: a closer that cannot hurt S leaves S its closing-turn take")
+    check(goals(true), "0,9 2,0", "led jobs: S, struck there on the closing turn, gives V1 to A")
 end
 
 -- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
