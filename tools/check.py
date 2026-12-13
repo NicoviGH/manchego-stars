@@ -92,6 +92,12 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0522 (#764): a job's way reads each stop at the enemy phase it is stood on
+    # (the coming phase: every red; a later one: the reds that hold their tile), not every stop
+    # against the reds where they stand now. The exact retired line of routeLoss's comment, and
+    # legLive's, as on main at a9775797
+    r'\bthe enemies stand\s+(?:--\s+)?where they stand now\b',
+    r"\beach stop's strikes as routeLoss reads them\b",
     # retired by ADR 0521 (#764): a dated goal's chance (and so its forfeit) leaves out a taker the
     # jobs refuse (Goals.list's `refused`); ADR 0520's "still counts" no longer holds
     r'\bforfeit read still counts a taker whose job\b',

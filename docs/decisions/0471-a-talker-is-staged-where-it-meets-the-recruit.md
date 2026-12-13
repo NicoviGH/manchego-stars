@@ -117,3 +117,7 @@ strike is read on the real board, where she is still red and has no blue unit, s
 talker's other Talks over her: on vanilla Ch10 s4005 a2, turn 10, the plan that Talked her under
 the cap was the mend's swap to a Talk with Canto to (4,21); with those tries dropped the Talk was
 never made and the start missed its clean clear.
+
+**Amended by ADR 0522 (2026-12-13).** The death on a job's way reads each stop at the enemy phase
+it is stood on: the coming phase against every red as the board stands, a later one against the
+reds that hold their tile only.

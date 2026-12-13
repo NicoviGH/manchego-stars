@@ -12149,6 +12149,51 @@ do
           "loss: a way that costs the death it is worth is no job")
 end
 
+-- test_a_way_is_read_at_the_phase_it_is_stood_on (ADR 0522, #764: a Talk more than a turn away
+-- read as a certain death). T stands at (11,0); A (MOV 5, at (0,0)) is sent to him: its march
+-- stops on (5,0) this turn and on (10,0), beside him, on the next. E kills A on (10,0).
+-- The coming enemy phase strikes A on (5,0), out of E's reach, so the Talk is a job at no loss: A
+-- stands on (10,0) only in the second enemy phase, and E, a red that moves, is not where it stands
+-- now by then. A red that holds its tile (sight.holders) still is, and the way costs the death.
+-- A way whose end-of-turn stop (5,0) is in a killer's reach costs the death it is worth: no job.
+-- Was: every stop read against the reds where they stand now (vanilla Ch9 s4003, `tj3` a3:
+-- recruit 18's Talk netted -658 on turn 1 and was a job only once its talker stood beside her).
+do
+    local T = blue(0x30, 5, 11, 0, { faction = "green" })
+    local E = red(0x81, 10, 2, { minRange = 1, maxRange = 1 })
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local function o(at, holds)
+        local x = tonumber(at:match("^(%d+)"))
+        return { reach = { [0x01] = tiles({ 0, 0 }), [0x81] = tiles({ x, 1 }) },
+                 talk = { [0x01] = { [0x30] = true } }, danger = { [at] = 1 },
+                 holders = holds and { { id = 0x81, x = 10, y = 2 } } or nil,
+                 fc = { [0x01] = { [0x81] = { [at] = fc { takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
+                 field = function(goal)
+                     local f = {}
+                     for y = 0, 9 do
+                         f[y] = {}
+                         for x = 0, 14 do f[y][x] = math.abs(x - goal.x) + math.abs(y - goal.y) end
+                     end
+                     return f
+                 end }
+    end
+    local function job(at, holds)
+        local _, plan = Planner.plan(B, boardOf(A, T, E), sightOf(o(at, holds)), style("careful"))
+        for _, j in ipairs(plan and plan.jobs or {}) do
+            if j.id == 0x01 and j.goal == 0x30 then return j end
+        end
+        return {}
+    end
+    local far = job("10,0")
+    check(far.loss, 0, "phase: a killer on the second turn's stop, a red that moves, is no loss now")
+    check(far.net > 0, true, "phase: the Talk two turns away is a job")
+    check(talkGoals(boardOf(A, T, E), o("10,0"))[0x01], "11,0", "phase: A is sent")
+    check(job("10,0", true).loss > 0, true, "phase: a red that holds its tile is there on the second turn")
+    local near = job("5,0")
+    check(near.loss > 0 and near.net <= 0, true, "phase: a killer on this turn's stop costs the death")
+    check(talkGoals(boardOf(A, T, E), o("5,0"))[0x01], nil, "phase: and the Talk is no job")
+end
+
 -- A dated recruit is refused the talker whose Talk is no job (ADR 0521), planned end to end: the
 -- same board as the danger test above, T leaving after enemy phase 4. A alone is killed on its
 -- way (no job), so the recruit's read before is 0; C alone, on a safe way, reads in time.
@@ -12240,13 +12285,16 @@ end
 -- the job's loss is that death. Read as no loss (no field, no danger), vanilla Ch21 s4009's
 -- (2,18) chest, behind the (4,18) door, kept Eirika's job at loss 0 for 30 turns past a Draco
 -- Zombie that kills her in one blow (`c688m`). With E's strike on (7,0) instead, past the door,
--- the second leg (from (6,0), where the chest's field is joined) is what pays it. Out of E's
--- reach, the way costs nothing (the walk-alone leg is test_a_job_is_priced_by_the_danger_on_its_way's).
+-- the second leg (from (6,0), where the chest's field is joined) is what pays it, in a later
+-- enemy phase (ADR 0522): only when E holds its tile (sight.holders) is it there then; a red
+-- that moves is read there by that turn's own decision. Out of E's reach, the way costs nothing
+-- (the walk-alone leg is test_a_job_is_priced_by_the_danger_on_its_way's).
 do
     local A = blue(0x01, 0, 0, 0, { minRange = false, mov = 3 })
     local E = red(0x81, 3, 2, { minRange = 1, maxRange = 1 })
-    local function o(danger, at)
+    local function o(danger, at, holds)
         return {
+            holders = holds and { { id = 0x81, x = 3, y = 2 } } or nil,
             reach = { [0x01] = tiles({ 0, 0 }), [0x81] = at and tiles({ 7, 1 }) or tiles({ 3, 1 }) },
             field = fieldsOf {
                 ["7,0"] = { ["6,0"] = 1, ["7,0"] = 0 },
@@ -12260,14 +12308,17 @@ do
             fc = { [0x01] = { [0x81] = { [at or "3,0"] = fc { takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
         }
     end
-    local function lossOf(danger, at)
-        local _, plan = Planner.plan(B, boardOf(A, E), sightOf(o(danger, at)), style("careful"))
+    local function lossOf(danger, at, holds)
+        local _, plan = Planner.plan(B, boardOf(A, E), sightOf(o(danger, at, holds)), style("careful"))
         for _, j in ipairs(plan and plan.jobs or {}) do
             if j.id == 0x01 and j.goal == "chest:7,0" then return j.loss end
         end
     end
     check(lossOf({ ["3,0"] = 1 }) > 0, true, "door: the way through the door is priced by its danger")
-    check(lossOf({ ["7,0"] = 1 }, "7,0") > 0, true, "door: the leg past the door is priced from its join tile")
+    check(lossOf({ ["7,0"] = 1 }, "7,0", true) > 0, true,
+          "door: the leg past the door is priced from its join tile, where a holder strikes")
+    check(lossOf({ ["7,0"] = 1 }, "7,0"), 0,
+          "door: a red that moves is not read on the leg past the door, a later phase")
     check(lossOf({}), 0, "door: a safe way through the door costs nothing")
 end
 

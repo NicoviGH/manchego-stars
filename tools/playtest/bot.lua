@@ -3305,16 +3305,35 @@ end
 -- vanilla Ch1's two held Seth and Eirika for nine turns.
 local function openTiles(ctx) return Goals.openTiles(ctx.sight, ctx.style, ctx) end
 
--- What sending `u` to open tile `t` is worth: its gold x the chance `u` gets there (Goals.chance:
--- its own turns, none once a looter closes it first), that chance, and the turn it gets there on.
--- A unit cut off from it goes through the breach (turnsFor). `from` (jobs.lua's chain: { x, y,
--- late }) starts the trip where an earlier job ends, `late` turns from now; nil: where u stands.
--- The survival of one leg: `u` down `field` from (x, y), a turn of MOV a stop, each stop's
--- strikes as routeLoss reads them; 1 when (x, y) is off the field. Each leg starts a fresh
--- turn: the march stops at a door to open it.
-local function legLive(ctx, u, field, x, y)
+-- The reds that hold their tile (sight.holders: their own AI moves them only to strike a unit in
+-- their reach), as a set of ids, read once a decision. Such a red reaches the same tiles at every
+-- enemy phase while it lives, so it is the one threat a later phase of a way is read against
+-- (legLive). None where the sight reads none.
+local function holderIds(ctx)
+    if ctx.holderIds then return ctx.holderIds end
+    local set = {}
+    for _, r in ipairs(ctx.sight.holders and ctx.sight.holders() or {}) do set[r.id] = true end
+    ctx.holderIds = set
+    return set
+end
+
+-- The survival of one leg: `u` down `field` from (x, y), a turn of MOV a stop, each stop read at
+-- the enemy phase u stands there in (ADR 0522); 1 when (x, y) is off the field. Each leg starts a
+-- fresh turn: the march stops at a door to open it.
+-- `now`: the leg's first stop ends this player phase, so the coming enemy phase strikes it, and
+-- that phase is the board as it stands: every red that reaches the stop strikes u there
+-- (exposure, the game's own forecast, the strikes worstCase reads). Every later stop is stood on
+-- in a later enemy phase, when a red that moves stands elsewhere (toward the army, fighting it,
+-- or dead): only the reds that hold their tile (holderIds) are where they are now, so only their
+-- strikes are read there. The rest of that phase is the decision's on that turn, which prices
+-- the way again from the board it then has. Was: every stop against the reds where they stand
+-- now, so a Talk 6 turns away read as a certain death through tiles reds held on turn 1 and had
+-- left long before the talker came (vanilla Ch9 s4003, `tj3` a3: recruit 18's Talk netted -658
+-- on turn 1 and was a job only once its talker stood beside her on turn 10).
+local function legLive(ctx, u, field, x, y, now)
     if not (field and field[y] and field[y][x]) then return 1 end
     local odds, mov, live = oddsOf(ctx.sight), ctx.sight.mov(u), 1
+    local held = not now and holderIds(ctx) or nil
     while field[y][x] > 0 do
         -- one turn: down the field while each step's cost fits in what is left of MOV
         local left, moved = mov, false
@@ -3331,9 +3350,11 @@ local function legLive(ctx, u, field, x, y)
         if not moved then break end
         local dists = {}
         for _, e in ipairs(exposure(ctx, u, x, y)) do
-            if e.f and e.f.takenDist then dists[#dists + 1] = e.f.takenDist end
+            if e.f and e.f.takenDist and (not held or held[e.by.id]) then dists[#dists + 1] = e.f.takenDist end
         end
         if #dists > 0 then live = live * (1 - odds(dists, u.hp)) end
+        -- every stop after this one is a later enemy phase's
+        held = holderIds(ctx)
     end
     return live
 end
@@ -3364,25 +3385,28 @@ end
 
 -- The chance `u` dies on its march to `tile` (#766: a job is worth its goal for the least
 -- expected loss, #764): the tiles its march stops on, a turn of MOV each down its own field to
--- the tile (sight.march), from `from` (a chain's last tile) or where it stands. Each stop is
--- read as worstCase reads a tile: every enemy that reaches it strikes u there (exposure: the
--- game's own forecast), u at its HP now; the stops together. An estimate: the enemies stand
--- where they stand now, and our army does not cover u. Vanilla Ch14 (`s766a`): a talker sent
+-- the tile (sight.march), from `from` (a chain's last tile) or where it stands, each read at the
+-- enemy phase u stands there in (legLive, ADR 0522), u at its HP now; the stops together. Only a
+-- way that starts this player phase (`now`: u has not acted, and no earlier job comes first)
+-- has a stop in the coming enemy phase; an acted unit's march, or a chain's next job, starts on a
+-- later turn. An estimate: our army does not cover u. Vanilla Ch14 (`s766a`): a talker sent
 -- west for Rennac and a thief sent to a chest behind a door both walked into the corridor the
 -- enemy held, and the death cap turned the one back and wore the other down to its death.
 -- Where the way turnsFor counts goes through doors or walls (viaObstacle: u is cut off, or that
--- way is the shorter), the march is read leg by leg along it (wayLegs). Was: a goal with no
--- field to u read as no loss, so a chest behind a shut door was safe from anywhere (vanilla
--- Ch21 s4009, `c688m`: Eirika's job to the (2,18) chest, behind the (4,18) door, read loss 0
--- for 30 turns past a Draco Zombie that kills her in one blow).
+-- way is the shorter), the march is read leg by leg along it (wayLegs), each leg after the first
+-- in a later phase. Was: a goal with no field to u read as no loss, so a chest behind a shut
+-- door was safe from anywhere (vanilla Ch21 s4009, `c688m`: Eirika's job to the (2,18) chest,
+-- behind the (4,18) door, read loss 0 for 30 turns past a Draco Zombie that kills her in one
+-- blow).
 local function routeLoss(ctx, u, tile, from)
     from = from or u
+    local now = not startsLate(u, from) and (from.late or 0) == 0
     local key = u.id .. ">" .. tileKey(tile.x, tile.y) .. "@" .. tileKey(from.x, from.y)
-        .. (startsLate(u, from) and "!" or "")
+        .. (now and "" or "!")
     if ctx.routeLosses[key] then return ctx.routeLosses[key] end
     local live = 1
-    for _, leg in ipairs(wayLegs(ctx, u, tile, from)) do
-        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y)
+    for i, leg in ipairs(wayLegs(ctx, u, tile, from)) do
+        live = live * legLive(ctx, u, fieldFor(ctx, leg.goal, u), leg.x, leg.y, now and i == 1)
     end
     ctx.routeLosses[key] = 1 - live
     return 1 - live
@@ -3462,6 +3486,10 @@ local function inTime(ctx, u, t, from)
     return Goals.chance(goal, { [u.id] = p }, Goals.GAMMA, ctx.turnsTo)
 end
 
+-- What sending `u` to open tile `t` is worth: its gold x the chance `u` gets there (Goals.chance:
+-- its own turns, none once a looter closes it first), that chance, and the turn it gets there on.
+-- A unit cut off from it goes through the breach (turnsFor). `from` (jobs.lua's chain: { x, y,
+-- late }) starts the trip where an earlier job ends, `late` turns from now; nil: where u stands.
 local function sendWorth(ctx, u, t, from)
     local c, turns = inTime(ctx, u, t, from)
     -- its gold x the chance, less the loss on the way in gold (the style's points / W.gold)
