@@ -29,20 +29,22 @@ kills (`sight.trapStrike`): the tick reaches every unit on the unit map, which `
 fills for every faction but a hidden unit (bmmap.c:535, a rescued unit's too); dead and undeployed
 units stand on none. The sandbox's tick, the playout judge and the planner's blow all read it.
 - the planner's `struckIn` appends the hit's blows (`sight.trapBlows`: its damage, always landing,
-  then poison's 1 to 3, bmtarget.c `MakePoisonDamageTargetList`, no floor) after the phase's, so a
+  then, where the hit poisons, the tile's terrain heal and poison's 1 to 3: the player's phase start heals before it poisons, bm.c:84-87, bmtarget.c `MakePoisonDamageTargetList`, no floor) after the phase's, so a
   unit left on a due tile at its damage in HP or less reads `die` 1, a gas hit leaving 3 HP or less
   reads poison's chance, and a unit that lives reads the damage as HP taken (`hp_left`, the wear's
   `low`, and the wear gate: a unit only a trap chips is worn);
-- an act's standing exposure (`exposureRisk`) holds the same blows on its end tile, so the beam and
-  the screen price the trap as the judge does (vanilla Ch18 T19: both fire-free acts were offered,
+- an act's standing exposure (`exposureRisk`) holds the same blows on its end tile, and a Drop's
+  set-down unit's on its drop tile (`setDown`), so the beam and the screen price the trap as the judge does (vanilla Ch18 T19: both fire-free acts were offered,
   yet no plan combining them was ever judged, the beam being blind to the tile);
 - the wear's chain puts the trap where the game has it: the phase's blows, the tick, the turn's
   heal, the next phase's blows;
 - `nextPhase` plays the tick between the greens' heal and the player's (`betweenReds`), on every
   faction: a red killed by it is off the board when the army replies, as in the game;
-- the playout judge reads a unit dead whose HP the tile's damage reaches, after the phase.
+- the playout judge's phase is cut before the greens' phase, so `sight.tickDead` runs the same
+  `betweenReds` (the greens' heal, then the tick) over the units' ids and reads who is left on 0.
 
-Not read: the poison tick in the sandbox and the playout (the planner's `die` has it); the tick
+A green's poison is read too, though the game ticks it at the greens' next phase (a conservative
+read). Not read: the poison tick in the sandbox and the playout (the planner's `die` has it); the tick
 after the lookahead's second red phase (past its horizon); map-change traps (type 6) deal no damage.
 
 **Tests.** `test_bot` (due tile avoided against the tie-break; die 1 / chip / not due; gas poison at

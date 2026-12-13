@@ -5294,6 +5294,13 @@ do
     check(#Sight.trapBlows(hit), 1, "trapBlows: a fire hit is one blow")
     check(#Sight.trapBlows(map["4,1"]), 2, "trapBlows: a poisoning hit adds the poison's")
     check(#Sight.trapBlows(nil), 0, "trapBlows: none off a trap")
+    -- the terrain heal sits between the damage and the poison (bm.c:84-87), only where it poisons
+    local withHeal = Sight.trapBlows(map["4,1"], 5, 30)
+    check(#withHeal == 3 and withHeal[2].heal == 5 and withHeal[2].maxhp == 30 and withHeal[3][1] ~= nil, true,
+          "trapBlows: damage, the tile's heal, then the poison")
+    check(#Sight.trapBlows(hit, 5, 30), 1, "trapBlows: no heal slot where nothing poisons")
+    check(Sight.factionOfId(0x05) .. Sight.factionOfId(0x45) .. Sight.factionOfId(0x85), "bluegreenred",
+          "factionOfId: the game's id ranges")
 end
 
 -- The traps' tick and the heals around it (nextPhase's betweenReds): the greens' heal, the tick on
@@ -5347,6 +5354,14 @@ do
     local g = unit(99, "green", 10)
     tick(g)
     check(hp(g) .. " " .. #removed, "20 0", "betweenReds: a green on a heal tile that is a due fire tile is healed first")
+    -- the playout judge's read (tickDead): the same order, from unit ids. Blue id 5 at address 99
+    -- (10 HP, dies), green id 0x45 at 199 (max HP 200, heal 40: 10 + 40 - 10 lives), a hidden blue
+    -- id 6 at 299 is spared. Faction comes from the id, the address from addrOf
+    local addrs = { [5] = 99, [0x45] = 199, [6] = 299 }
+    unit(99, "blue", 10); unit(199, "green", 10); unit(299, "blue", 10, Board.US_HIDDEN)
+    local dead = sight.tickDead({ 5, 0x45, 6 }, function(id) return addrs[id] end)
+    check((dead[5] and "5" or "") .. (dead[0x45] and "g" or "") .. (dead[6] and "h" or ""), "5",
+          "tickDead: the blue dies, the green is healed first, the hidden one is spared")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

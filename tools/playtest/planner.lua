@@ -1814,13 +1814,40 @@ function M.plan(Bot, board, sight, style, opts)
         return v
     end
 
+    -- The damaging traps due at the end of this turn (sight.trapAt: fire, gas and arrow, which the
+    -- game fires after the reds' and greens' phases): the hit a unit left on (x, y) takes, nil
+    -- off them; and its blows (sight.trapBlows) as distributions, with the terrain heal that
+    -- comes between the trap and its poison at the player's phase start (bm.c:84-87), read
+    -- only where it matters. One owner for the beam's acts, the judged phase and the wear.
+    local function trapAt(x, y) return sight.trapAt and sight.trapAt(x, y) or nil end
+    local function trapDists(u, x, y)
+        local hit = trapAt(x, y)
+        if not hit then return nil end
+        local heal
+        if hit.poison and sight.terrainHeal and u then
+            local c = copy(u)
+            c.x, c.y = x, y
+            heal = sight.terrainHeal(c)
+        end
+        return sight.trapBlows(hit, heal, u and u.maxhp)
+    end
+    -- `list` with `blows` appended: as they are, or each as a strike on unit `id`
+    local function withTrap(list, blows, id)
+        for _, b in ipairs(blows or {}) do
+            list[#list + 1] = id and { target = id, takenDist = b } or b
+        end
+        return list
+    end
+
     -- what a Drop's unit set down (Bot's dropExposure) risks there, at its own HP, as the judged
     -- phase pays it: a green only where its death spoils the clear (M.greenPaid). -> its chance
     -- to die, the HP it is likely to lose, and its loss (W.win, W.death); 0s for any other act
     local function setDown(a, gone)
         local t = a.dropExposure and byId[a.targetId]
         if not t or (t.faction == "green" and not M.greenPaid(start, t, gated)) then return 0, 0, 0 end
-        local die, taken = exposureRisk({ exposure = a.dropExposure }, a.dropHp, gone, odds)
+        local die, taken = exposureRisk({ exposure = a.dropExposure,
+                                          trapBlows = trapDists(t, a.dropAt.x, a.dropAt.y) },
+                                        a.dropHp, gone, odds)
         return die, taken, loss(W, start, t.charId)
     end
 
@@ -1850,7 +1877,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function annotate(a, u)
         a.unitHp, a.unitMaxHp = u.hp, u.maxhp or u.hp
         local e = a.move and endTile(a)
-        a.trapBlows = e and sight.trapAt and sight.trapBlows(sight.trapAt(e.x, e.y)) or nil
+        a.trapBlows = e and trapDists(u, e.x, e.y) or nil
         a.targetUnit = a.targetId and byId[a.targetId]
     end
     -- a strike's spare (#642) annotated as the menus annotate every offered act, with its
@@ -2803,7 +2830,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function lower(a, b) return b == nil and a or Goals.lowest(a, b) end
     local function notrap(u)
         local c = copy(u)
-        c.trap = nil
+        c.trapBlows = nil
         return c
     end
     local function struckIn(strikes, units)
@@ -2811,13 +2838,10 @@ function M.plan(Bot, board, sight, style, opts)
         for _, u in ipairs(units) do
             local phase = onUnit[u.id] or {}
             local struck = #phase
-            -- the traps due this turn (sight.trapAt, `u.trap`) fire after the phase: blows that
-            -- always land (sight.trapBlows). A unit they leave on 0 reads as a death, and one that
+            -- the traps due this turn (`u.trapBlows`, sight.trapBlows) fire after the phase: blows
+            -- that always land, then the poison's. A unit they leave on 0 reads as a death, and one that
             -- lives reads them as damage taken (so the wear's `low` and the HP the plan keeps)
-            if u.trap then
-                phase = { table.unpack(phase) }
-                for _, b in ipairs(sight.trapBlows(u.trap)) do phase[#phase + 1] = b end
-            end
+            if u.trapBlows then phase = withTrap({ table.unpack(phase) }, u.trapBlows) end
             local d, t = odds(phase, u.hp)
             local sh = u.maxhp and (u.maxhp - u.hp) + t
             local low = leastLeft and #phase > 0 and leastLeft(phase, u.hp) or nil
@@ -3144,12 +3168,6 @@ function M.plan(Bot, board, sight, style, opts)
         local felled, struckBy, fell, winStruck = {}, {}, 0, {}
         local countered = {}   -- per red enemy, the chance our counters kill it in the phase
         local learnt = 0   -- the experience our counters are expected to earn in the phase
-        -- The hit the board's damaging traps deal at the end of this turn to a unit left on
-        -- (x, y) (sight.trapAt: fire, gas and arrow traps, which the game fires after the reds'
-        -- and greens' phases): the phase's last blows on it, nil off them
-        local function trapAt(x, y) return sight.trapAt and sight.trapAt(x, y) or nil end
-        -- the units the phase may strike: the player's as the plan leaves them (its counter
-        -- chained), then the greens where they stand; kept for the lookahead's second phase
         local hit = {}
         for _, p in ipairs(planned) do
             local id = p.unit.id
@@ -3157,19 +3175,19 @@ function M.plan(Bot, board, sight, style, opts)
             hit[#hit + 1] = { id = id, charId = p.unit.charId, hp = p.hp,
                               maxhp = p.unit.maxhp or p.hp, back = fought and fought.back,
                               fought = p.unit.hp, heal = st.healed[id] or 0,
-                              trap = trapAt(p.x, p.y) }
+                              trapBlows = trapDists(p.unit, p.x, p.y) }
         end
         for _, g in ipairs(greens) do
             local c = (st.carry or {})[g.id]
             local gx, gy = g.x, g.y
             if c and c.x then gx, gy = c.x, c.y end
-            hit[#hit + 1] = { id = g.id, charId = g.charId, hp = g.hp, trap = trapAt(gx, gy) }
+            hit[#hit + 1] = { id = g.id, charId = g.charId, hp = g.hp, trapBlows = trapDists(g, gx, gy) }
         end
         for _, r in ipairs(recruited) do
-            hit[#hit + 1] = { id = r.id, charId = r.charId, hp = r.hp, trap = trapAt(r.x, r.y) }
+            hit[#hit + 1] = { id = r.id, charId = r.charId, hp = r.hp, trapBlows = trapDists(r, r.x, r.y) }
         end
         for _, ph in ipairs(phantoms) do
-            hit[#hit + 1] = { id = ph.id, charId = ph.charId, hp = ph.hp, trap = trapAt(ph.x, ph.y) }
+            hit[#hit + 1] = { id = ph.id, charId = ph.charId, hp = ph.hp, trapBlows = trapDists(ph, ph.x, ph.y) }
         end
         st.phase.hit = hit
         -- per way: a counter it plays struck on the HP it left (no chain: the counter is
@@ -3856,9 +3874,7 @@ function M.plan(Bot, board, sight, style, opts)
                     -- the game's order: the phase's blows, the trap tick (after the greens), the
                     -- turn's heal, then the next phase's blows: struckIn is given the unit with no
                     -- trap (notrap), which it would put after the last
-                    for _, b in ipairs(u.trap and sight.trapBlows(u.trap) or {}) do
-                        all[#all + 1] = { target = u.id, takenDist = b }
-                    end
+                    withTrap(all, u.trapBlows, u.id)
                     local function healed(turn)
                         if (heals[turn] or 0) > 0 then
                             all[#all + 1] = { target = u.id,

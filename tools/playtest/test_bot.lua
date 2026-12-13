@@ -1087,6 +1087,10 @@ do
     check(gas4.protected[1].die, 0, "gas: left on 4 HP, poison cannot kill")
     local _, gasLow = lordAt(4, tiles({ 0, 0 }), { ["0,0"] = 3 })
     check(six(gasLow.protected[1].die), six(1), "gas: left on 1 HP, poison kills")
+    -- the player's phase start heals the tile before the poison ticks (bm.c:84-87): a terrain heal
+    -- of 5 lifts the 3 HP the gas left to 8, which the poison's 3 cannot kill
+    local _, healed = lordAt(6, tiles({ 0, 0 }), { ["0,0"] = 3 }, { heal = { [0x01] = 5 } })
+    check(healed.protected[1].die, 0, "gas: the terrain heal comes before the poison")
     -- a hit of 6 or more does not poison: 7 HP on a fire tile of 6 is left on 1, alive
     local _, six6 = lordAt(7, tiles({ 0, 0 }), { ["0,0"] = 6 })
     check(six6.protected[1].die, 0, "fire tile: a hit of 6 or more leaves no poison")
@@ -1160,9 +1164,9 @@ end
 do
     local seen
     Planner.secondRead({ hp = { [1] = 20 }, outcomes = { { p = 1, strikes = {} } } },
-                       { { id = 1, charId = 1, hp = 5, trap = { dmg = 10 } } },
+                       { { id = 1, charId = 1, hp = 5, trapBlows = { { [10] = 1 } } } },
                        function(_, units) seen = units; return { [1] = { d = 0, t = 0 } }, 1 end)
-    check(seen and seen[1].trap, nil, "secondRead: its units carry no trap")
+    check(seen and seen[1].trapBlows, nil, "secondRead: its units carry no trap")
     check(seen and seen[1].hp, 20, "secondRead: and the HP is the sandbox's")
 end
 
@@ -12772,6 +12776,34 @@ do
           "drop: the key reads back")
 end
 
+-- A Drop onto a due fire tile (the same board, G at 5 HP set down on (4,0), a trap of 10): the beam's
+-- risk of the set-down unit (setDown) holds the trap's blows as an act's own exposure does, so
+-- the plan that drops her there is cut from the beam, where the trap-free board judges it first.
+do
+    local function dropsOnto(trap)
+        local A = blue(0x01, 0, 0, 0, { minRange = false, carrying = 0x30 })
+        local E = blue(0x02, 1, 5, 0, { minRange = false })
+        local G = blue(0x30, 5, 0, 0, { faction = "green", hp = 5, onField = false, carriedBy = 0x01 })
+        local X = red(0x81, 14, 9, { minRange = false })
+        local o = {
+            objective = { kind = "rout" },
+            reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }, { 2, 0 }, { 3, 0 }), [0x02] = tiles({ 5, 0 }) },
+            talk = { [0x02] = { [0x30] = true } },
+            dropOn = { ["4,0"] = true, ["1,0"] = true, ["0,1"] = true },
+            enemyPhase = function() return {} end, trap = trap,
+        }
+        local _, plan = Planner.plan(B, boardOf(A, E, G, X), sightOf(o), style("bold"))
+        local n = 0
+        for _, c in ipairs(plan and plan.considered or {}) do
+            for _, a in ipairs(c.acts) do
+                if a == "1>drop@3,0>48/4,0" then n = n + 1 end
+            end
+        end
+        return n
+    end
+    check(dropsOnto(nil) > 0, true, "drop trap: with no trap the set-down at (4,0) is judged")
+    check(dropsOnto({ ["4,0"] = 10 }), 0, "drop trap: a set-down onto a due fire tile is priced out of the beam")
+end
 
 -- test_a_canto_unit_moves_on_after_its_rescue (vanilla Ch2's Vanessa, #510): A, a Canto unit,
 -- may Rescue G from (2,0), beside it. X kills G where it stands unless G is carried, and kills A

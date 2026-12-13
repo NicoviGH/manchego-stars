@@ -434,7 +434,7 @@ end
 -- or nil when the tick does not reach it: the one rule for the trap's kill, for the sandbox's
 -- tick, the playout judge and the planner's blow alike. The tick's targets are the units on
 -- gBmMapUnit (GenerateTrapDamageTargets), which RefreshUnitsOnBmMap fills for every faction
--- but a hidden unit (bmmap.c:535, :555, :578: US_HIDDEN, a rescued unit's too); a dead or
+-- but a hidden unit (bmmap.c:535, :557, :592: US_HIDDEN, a rescued unit's too); a dead or
 -- undeployed unit stands on no tile either (Board.terrainHealSkips). 0 is a death. Pure.
 function M.trapStrike(Board, state, hp, hit)
     if not hit or hp <= 0 or (state & Board.US_HIDDEN) ~= 0 or Board.terrainHealSkips({ state = state }) then
@@ -444,15 +444,26 @@ function M.trapStrike(Board, state, hp, hit)
 end
 
 -- A hit's blows as the planner's distributions ({ [damage] = probability }, in the order the
--- game deals them): the trap's own damage, always landing; then the poison a hit of under 6
--- leaves, which ticks at the player's phase start (bmtarget.c MakePoisonDamageTargetList:
--- NextRN_N(3) + 1, so 1 to 3, no floor: a unit left on 3 HP or less may die of it). Pure.
-function M.trapBlows(hit)
+-- game deals them): the trap's own damage, always landing; then, for a hit of under 6 that
+-- leaves the unit poisoned, the player's phase start (bm.c:84-87: status decay, the terrain heal,
+-- the poison): the tile's heal `heal` (held to `maxhp`), then the poison's 1 to 3
+-- (bmtarget.c MakePoisonDamageTargetList: NextRN_N(3) + 1, no floor: a unit left on 3 HP or
+-- less may die of it). Pure.
+function M.trapBlows(hit, heal, maxhp)
     if not hit then return {} end
     local out = { { [hit.dmg] = 1 } }
-    if hit.poison then out[2] = { [1] = 1 / 3, [2] = 1 / 3, [3] = 1 / 3 } end
+    if hit.poison then
+        if (heal or 0) > 0 then out[#out + 1] = { heal = heal, maxhp = maxhp } end
+        out[#out + 1] = { [1] = 1 / 3, [2] = 1 / 3, [3] = 1 / 3 }
+    end
     return out
 end
+
+-- The unit ids (blue below 0x40, green below 0x80, red from it: the game's id ranges) -> faction.
+function M.factionOfId(id)
+    return id < 0x40 and "blue" or id < 0x80 and "green" or "red"
+end
+
 -- bmunit.h: US_IN_BALLISTA, and ballistaIndex at 0x1C (its trap's index in sTrapPool; the
 -- halfword's other byte is movBonus) and pMapSpriteHandle at 0x3C, what M.keepRide keeps
 M.US_IN_BALLISTA, M.UNIT_BALLISTA, M.UNIT_SPRITE = 1 << 11, 0x1C, 0x3C
@@ -6497,6 +6508,25 @@ function M.new(outer)
 
     -- betweenReds on its own, the units as { faction, addr } by id; `remove(o, x, y)` as the phase's
     function s.betweenReds(byId, remove) sandbox(function(call) betweenReds(call, byId, remove) end) end
+
+    -- Which of the units `ids` the game's own order between the reds' phase and the player's leaves
+    -- on 0 HP (betweenReds, the one owner of that order: a green's heal, the traps' tick), read
+    -- where the units stand now; `addrOf(id)` is a unit's address. The playout judge's read, whose
+    -- phase is cut before it. -> { [id] = true }
+    function s.tickDead(ids, addrOf)
+        local byId = {}
+        for _, id in ipairs(ids) do
+            byId[id] = { id = id, addr = addrOf(id), faction = M.factionOfId(id) }
+        end
+        return sandbox(function(call)
+            betweenReds(call, byId, function() end)
+            local dead = {}
+            for id, o in pairs(byId) do
+                if mem.u8(o.addr + UNIT_HP) == 0 then dead[id] = true end
+            end
+            return dead
+        end)
+    end
 
     function s.terrainHeal(u)
         if Board.terrainHealSkips(u) then return 0 end

@@ -1925,17 +1925,22 @@ function INSPECT.playout(sight, plan, seed, ids)
     else
         out = { dead = {}, gameover = res.ended == "gameover", won = res.ended == "won",
                 frames = emu:currentFrame() - from }
+        local addrOf = function(id) return ru32(SYM.gUnitLookup + id * 4) end
+        local alive = {}
         for _, id in ipairs(ids) do
-            local addr = ru32(SYM.gUnitLookup + id * 4)
+            local addr = addrOf(id)
             if addr == 0 or ru32(addr) == 0 or ru8(addr + 0x13) == 0
                     or (ru32(addr + 0x0C) & BOARD.US_DEAD) ~= 0 then
                 out.dead[id] = true
-            elseif sight.trapStrike(ru32(addr + 0x0C), ru8(addr + 0x13), ru8(addr + 0x10),
-                                    ru8(addr + 0x11)) == 0 then
-                -- the phase is cut where the faction leaves red; the game fires the damaging traps
-                -- after the greens' phase that follows (bm.c BmMain_UpdateTraps): sight's one rule
-                out.dead[id] = true
+            else
+                alive[#alive + 1] = id
             end
+        end
+        -- the phase is cut where the faction leaves red; the game's order after it (the greens'
+        -- heal, the damaging traps, bm.c BmMain_UpdateTraps) is sight's one betweenReds
+        -- (a game over or a win ends the game before it)
+        if not res.ended then
+            for id in pairs(sight.tickDead(alive, addrOf)) do out.dead[id] = true end
         end
     end
     local ran = from and emu:currentFrame() - from or 0
