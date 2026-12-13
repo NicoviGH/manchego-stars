@@ -1483,7 +1483,10 @@ function M.plan(Bot, board, sight, style, opts)
     -- the chance of each dated, feasible ledger goal (the only rows `forfeited` reads this for) on
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
-    -- p.opens = nil), so a 0 here is the goal out of reach by its deadline (ADR 0450)
+    -- p.opens = nil), so a 0 here is the goal out of its window: no taker there by its deadline
+    -- (ADR 0450), nor, on a tile a known red closes, before the closing turn when that red would
+    -- strike it there (Goals.leads, ADR 0519: the plan that spends the last turn of that lead is
+    -- the one that loses it, not the later one left only a take inside the closer's reach)
     -- -> { [goal id] = { before, after } }, `before` the decision's. Empty (no read at all) when the
     -- ledger has no such row.
     local dated = {}
