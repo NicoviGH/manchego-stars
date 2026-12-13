@@ -80,7 +80,9 @@ its rule names no unit, chapter or turn.
   phase after triggers the lookahead, the hold where it lands reads the death, and the unit steps
   away; one out of reach triggers nothing; 3 failures on the old planner) and `test_sight.lua`
   (`arrivalsDue`'s phase timing, the fold's phase, `arrivalTile`, and where both phases stand them;
-  the old sight has no `arrivalsDue`).
+  the old sight has no `arrivalsDue`). The guard read: an odd-turn guard loads on turn 7 and not
+  6, a hard-mode load only in hard mode, and `walksAgain` (2 failures and an error on the sight
+  before it).
 - **Timing.** Not timed (load average 23 to 70 on a shared machine). Counted instead: the build is
   one sandbox an attempt; the stand-ins add AI decisions only on the turns a wave is due; the
   lookahead's new calls stay inside its existing budget. On the replay below the arrival trigger
