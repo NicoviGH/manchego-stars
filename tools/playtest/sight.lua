@@ -112,8 +112,8 @@
 --                            `u`), counterDist (what `u`'s counter takes off `e`). All 0 (slot/
 --                            tile nil, takenDist nothing) when the AI does not strike `u` there.
 --                            `from` ({ x, y }, optional): `e` is first stood there, in the
---                            sandbox only -- the strike an enemy seen before would make from
---                            the fog's edge (Bot.fogRead, #510 PR A).
+--                            sandbox only -- the strike an unseen red would make from a tile
+--                            it may stand on (Bot.fogRead, ADR 0529).
 --   batch(fn)                fn's reads in one save/load: one decision's worth of questions
 --                            cost one state round trip, not one each.
 --   fullInfo(fn)             batch(), the fog off (M.fullInfo): fn(board), the board read with
@@ -5077,7 +5077,8 @@ function M.new(outer)
         if remembered then s.refresh() end
     end
     -- The turn each slot's present unit arrived on (botrun's stamp, ADR 0449): slot -> { charId,
-    -- classId, turn }; `list` = { { id, charId, classId, turn } }. A slot another unit holds now
+    -- classId, turn, x, y }; `list` = { { id, charId, classId, turn, x, y } }, the tile told
+    -- for a start unit (turn 0) only. A slot another unit holds now
     -- has no arrival under this unit's name. The answers read before are without a changed
     -- arrival, so they are dropped (once per list), but only when one changes: the start's units
     -- (turn 0) are keyed by slot and change nothing.
@@ -5089,7 +5090,11 @@ function M.new(outer)
             local before = was and was.charId == e.charId and was.classId == e.classId
                 and was.turn > 0 and was.turn or nil
             if (e.turn > 0 and e.turn or nil) ~= before then changed = true end
-            arrivals[e.id] = { charId = e.charId, classId = e.classId, turn = e.turn }
+            -- a start unit keeps the tile the chapter placed it on (s.garrison); a re-told
+            -- one (a promotion) keeps the tile it was first told with
+            local x, y = e.x, e.y
+            if x == nil and was and was.charId == e.charId then x, y = was.x, was.y end
+            arrivals[e.id] = { charId = e.charId, classId = e.classId, turn = e.turn, x = x, y = y }
         end
         -- a ghost is matched by its arrival too (M.ghostOf)
         if changed and (remembered or next(lastSeen)) then s.refresh() end
@@ -5099,6 +5104,22 @@ function M.new(outer)
         return a and a.charId == u.charId and a.classId == u.classId and a.turn or nil
     end
     function s.knows(u) return M.knows(Board, remembered, u, s.arrivalOf(u)) end
+    -- The reds the chapter placed before the attempt's first player phase (botrun's turn-0
+    -- stamps, each with the tile it stood on then: the chapter's own unit placements, #764 ADR
+    -- 0529), still in their slot under the same character: { { id, charId, classId, x, y (the
+    -- placement tile, never where it stands now), mov (its MOV), reach (Board.itemsReach) } }. The fog
+    -- read prices the ones no one has seen (Bot.fogRead).
+    function s.garrison()
+        local out = {}
+        for _, u in ipairs(units()) do
+            local a = arrivals[u.id]
+            if u.faction == "red" and a and a.turn == 0 and a.x and a.charId == u.charId then
+                out[#out + 1] = { id = u.id, charId = u.charId, classId = u.classId, x = a.x,
+                                  y = a.y, mov = movOf(u), reach = Board.itemsReach(u.items) }
+            end
+        end
+        return out
+    end
     function s.keyOf(u) return M.keyOf(Board, u, s.arrivalOf(u)) end
     function s.sighted(list)
         for _, u in ipairs(list) do

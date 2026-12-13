@@ -1051,11 +1051,13 @@ do
             return {}
         end,
     }
-    local told = {}
+    local told, tiles = {}, {}
     local make = g.api.sight
     g.api.sight = function()
         local s = make()
-        s.arrived = function(list) for _, e in ipairs(list) do told[e.id] = e.turn end end
+        s.arrived = function(list)
+            for _, e in ipairs(list) do told[e.id], tiles[e.id] = e.turn, e.x and (e.x .. "," .. e.y) end
+        end
         return s
     end
     Botrun.run(g.api)
@@ -1065,10 +1067,12 @@ do
     check(byChar[0x82].arrival, r.arrivals_seen[1].boardTurn, "an arrival in sight is kept with its turn")
     check(told[0x82], r.arrivals_seen[1].boardTurn, "the sight is told the arrival's turn")
     check(told[0x83], told[0x82], "a fogged arrival is told its turn too")
+    check(tiles[0x82], nil, "an arrival is told no placement tile")
     for _, u in ipairs(rout()) do
         if u.faction == "red" then
             check(byChar[u.charId].arrival, nil, "a red on the field at the start has no arrival")
             check(told[u.id], 0, "and the sight is told turn 0")
+            check(tiles[u.id], u.x .. "," .. u.y, "and the tile the chapter placed it on (ADR 0529)")
         end
     end
 end

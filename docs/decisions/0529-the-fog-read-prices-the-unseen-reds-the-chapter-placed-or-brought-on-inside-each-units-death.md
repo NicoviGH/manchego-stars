@@ -1,0 +1,109 @@
+---
+id: 529
+title: "The fog read prices the unseen reds the chapter placed or brought on, inside each unit's death"
+date: "2026-12-13"
+section: "Combat System"
+issues: [764, 510]
+---
+
+# The fog read prices the unseen reds the chapter placed or brought on, inside each unit's death
+
+**Decided (2026-12-13, #764).** A fix of the threat model and of where its reading counts. It
+amends ADR 0400 §3 (the fog read is a tie-break) and ADR 0456 (its sum), and retires the
+strike of the strongest kit seen so far, stood at the nearest unseen tile within six tiles.
+**It changes how every plan on a fog chapter is scored:** the fog read now enters admission.
+
+**The model error.** A death survey of the vanilla trace store (`c25b145e3745`) found 49 player
+deaths (19 events) on plans that read 0% death, the killer each time a red in fog. In all 49
+the victim had no fog read at all. Two are from Dec 12 (lap `l828`, vanilla chapter index 61),
+on main's fog read:
+- **s4005 attempt 1, turn 2.** A Pegasus Knight (charId 0x22) on (0,9) died to a bow
+  Bonewalker (slot 164) that stood since turn 1 on (0,16), never seen. The fog is the
+  chapter's vision 3, a thief's 8 (`GetUnitFogViewRange`; this fits every red's fogged flag
+  in both traces, 0 mismatches). The thief on (0,7) saw every tile within 6 of (0,9), so the
+  read found no unseen tile in its six-tile reach and read 0. The Bonewalker's reach was 7
+  (MOV 5, bow 2).
+- **s4007 attempt 1, turn 8.** A mage (charId 0x0C) on (0,15) took three strikes: a Revenant
+  the judged phase played (7), then a Bonewalker (slot 163) and a Mogall (slot 156) that
+  had stood in fog since the chapter began, never seen (6 and 3). The read had unseen tiles in
+  reach, but it priced one strike, the strongest seen kit's, which alone kills nothing.
+Neither killer was an arrival (ADR 0456 reads those): both were placed by the chapter before
+turn 1. And the read could not have mattered anyway: it ranked after `value`, last.
+
+**The call.**
+1. **What is read.** Every red the game's data puts on the field that no one has seen this
+   attempt (`seen`, botrun's) and no retry remembers:
+   - **the reds the chapter placed** (`sight.garrison`): botrun tells the sight, with each red
+     on the attempt's first board (its turn-0 stamp, ADR 0449), the tile it stood on, fogged
+     or not. That is the chapter's own unit placement, not where the red stands now.
+     `Bot.unseenGarrison` keeps the ones still in their slot under the same character;
+   - **the arrivals of the turn events**, as ADR 0456 reads them (`Bot.unseenArrivals`).
+   A red seen this attempt is a ghost (ADR 0455), and a remembered one the retry's (ADR 0399):
+   the judged phase plays both. Nothing else is read: the strongest seen kit is gone, as every
+   red it stood in for is now read from the game's data.
+2. **Where it stands, and how likely.** As ADR 0456 has it for an arrival: a placed red first
+   acts in turn 1's enemy phase, so before turn T's it has moved T − 1 times
+   (`Bot.GARRISON_TURN`). On turn 1 it stands on its placement tile; later it may be on any
+   unseen tile its moves reach from there, each alike, and strikes from the nearest one in its
+   own MOV + reach (its MOV, its longest weapon range: `Sight.reachOf`), counted by the share of
+   those tiles in reach (`arrivalRegion`, `arrivalFrom`, `present`). No fixed reach: each red
+   reaches as far as it does.
+3. **Where it counts.** In each unit's death: `1 − (1 − phase)(1 − fog)` (`protect` in
+   `Planner.plan`), so both admission stages, the over-cap order, `max_die`, `sum_die` and
+   botrun's grading read it; a paid green's fog joins `green_die` the same way. `fog` is no
+   rank key any more (`M.outranks`); it is recorded on the rank and each protected entry.
+
+**Why admission, not ranking (the data).** Of the 49 deaths, 41 had at least one plan the
+planner admitted that left the victim farther from the killer than the killer's own strike
+reached (the decision's `considered` plans, killer on its true tile). The fog read ranked
+after progress and `value`, which almost never tie, so a tie-break could change none of
+them. Only admission can.
+
+**The risk ADR 0400 records.** Priced inside the cap, the old read froze the bot on Ch6: it
+stood the strongest kit on the nearest unseen tile, for certain, beside every unit near the
+fog. Its calibration in the survey's 622 games bears this out: 17 unit-turns read 0.7 or more
+and none died, while the 49 that died read 0. The new read counts each red once, from where the
+game placed it, by the chance it can be there, which spreads as it could have moved. It is
+still an estimate (below). What to watch in the laps: `stage2_admits` and fallbacks on fog
+chapters, and turns with no progress.
+
+**Estimates, said where they are made.**
+- Inherited from ADR 0456: Manhattan reach with no terrain (it over-reads), the tiles of the
+  region taken alike, the arrivals' stats one draw of the RNG, and the read using which
+  unseen tiles a hidden unit holds (`held`).
+- A placed red's strike is asked once per kit (class and items) and tile, from the first of
+  its reds' tiles asked: its level and the tile it strikes from may differ (cost: one AI
+  decision a kit, not a red).
+- The fog's strikes are read on the HP the phase is expected to leave and joined to it as
+  independent, and against the board as it stands, not as the plan leaves it (a unit the plan
+  moves to block a path does not block it here).
+- A red loaded otherwise (an area, a death, a talk, a single spawn) is not read.
+
+**The five tests (ADR 0396).**
+1. It names quantities the game produces (its placements, its loader, its AI's strike) and the
+   planner's own (the chance to die, the cap).
+2. It bans nothing: it raises a death the cap orders, as any other.
+3. It holds on every objective and style: it reads only where the fog hides tiles, and every
+   style's cap judges it.
+4. It repeats no ordering: the fog key is removed, the death is the one owner.
+5. Its rule names no unit, chapter or turn; the witnesses are above.
+
+**Ch19 (the #764 blocker).** Its traces are not on disk; its records are. Since ADR 0456 (463
+Ch19 attempts) 409 green deaths had a killer the judged phase never played: 343 were reds the
+chapter placed (264 on turn 1, 63 on turn 2), 49 arrivals, 17 unknown. The placed ones are now
+read, and the arrivals now count. A green is not admitted on: its death ranks through
+`green_die`, within a turn of the most progress. On turn 1 every plan meets the same placed
+reds where they stand, so the read will rarely tell those plans apart (estimate above).
+
+## Proof
+
+- Unit tests, each failing on main (run against main's `bot.lua`, `planner.lua`, `sight.lua`
+  and `botrun.lua`: 15 assertions fail in `test_bot.lua`, one in `test_botrun.lua`, and
+  `test_sight.lua` raises): a unit beside the tile a placed, unseen red stood on reads its
+  strike as its death, careful's cap refuses it and the unit walks away; on turn 1 the red
+  strikes from its tile; one too far reads none; a red seen is never asked; two placed reds of
+  one kit are asked once and kill together; a free tile, its own tile free to it; never from
+  the unit's tile; a green meets it; the fog is no rank key; botrun tells the sight each start
+  red's tile, never an arrival's; the sight keeps it across a re-told stamp and drops it for an
+  arrival in the slot.
+- Timing and the replay: PR body.

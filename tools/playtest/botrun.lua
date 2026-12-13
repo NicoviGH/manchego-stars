@@ -1450,8 +1450,8 @@ function M.run(api)
     -- stands on the board right after our door, chest or visit is that act's effect (#741), where
     -- a turn event's lands on the phase's first board, before any act we make
     local actNow
-    -- every red unit a board showed out of fog this attempt, slot -> charId: the planner's
-    -- strongest enemy seen so far, for its fog rule (Planner.plan's opts.seen, #510 PR A): the
+    -- every red unit a board showed out of fog this attempt, slot -> charId: the fog read
+    -- prices the unseen reds, the ones not here (Planner.plan's opts.seen, ADR 0529): the
     -- slot's current unit. What a retry may remember (rec.enemies_seen, ADR 0399) is every unit a
     -- board showed, kept by its whole key (Board.memoryKey): a unit killed and a reinforcement
     -- later loaded into its slot are both remembered
@@ -1547,15 +1547,18 @@ function M.run(api)
                     if not e and not a and from then
                         anomaly({ kind = "arrival_unstamped", turn = turn, charId = u.charId })
                     end
-                    local boardTurn
+                    local boardTurn, tx, ty
                     if from then
                         a, boardTurn = stamping(u.id, u.charId, u.classId, after)
                     else
                         a, boardTurn = { charId = u.charId, classId = u.classId, turn = 0 }, 0
                         arrivedOn[u.id] = a
+                        -- the tile the chapter placed it on, fogged or not: the garrison the
+                        -- fog read prices (sight.garrison, ADR 0529)
+                        tx, ty = u.x, u.y
                     end
                     told[#told + 1] = { id = u.id, charId = u.charId, classId = u.classId,
-                                        turn = boardTurn }
+                                        turn = boardTurn, x = tx, y = ty }
                     if e and not u.fogged then
                         -- `turn`: the player phase it arrives on, or the enemy phase's own
                         -- turn when it acted there. `by`: our act that loaded it. `timed`: a
