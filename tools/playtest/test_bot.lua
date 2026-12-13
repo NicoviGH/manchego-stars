@@ -459,6 +459,8 @@ local function sightOf(o)
         terrain = o.terrain,
         -- the game's terrain heal (sight.terrainHeal): the HP a unit regains on its tile, by id
         terrainHeal = function(u) return (o.heal or {})[u.id] or 0 end,
+        -- the HP the damaging traps due this turn take off a unit left on a tile (sight.trapDamageAt)
+        trapDamageAt = function(x, y) return (o.trap or {})[x .. "," .. y] or 0 end,
         weapons = weapons,
         -- The game's price per use (sight.usePrice; nil: no price), when the test prices uses
         usePrice = o.usePrice,
@@ -1039,6 +1041,39 @@ do
     local g = B.decide(board, fresh, style("greedy"))
     check(g.act, "attack", "greedy attacks whatever the forecast says")
     check(fresh.calls(), 0, "greedy reads no forecast")
+end
+
+-- A damaging trap due at the end of the turn (a fire tile, sight.trapDamageAt) fires after the
+-- reds' phase on whoever stands there, and the game does not hold the unit at 1 HP: ending on it
+-- at 10 HP or less reads as a death with no enemy near, and chip damage where she lives.
+do
+    local function lordAt(hp, trap)
+        local A = blue(0x01, 0, 0, 0, { hp = hp, maxhp = 30 })
+        local E = red(0x81, 9, 9, { hp = 20 })
+        local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) }, trap = trap }
+        return Planner.plan(B, boardOf(A, E), sight, style("careful"))
+    end
+    local a, rec = lordAt(6, { ["0,0"] = 10 })
+    check(rec.protected[1].die, 0, "fire tile: the plan leaves the 6 HP unit off the due tile")
+    check(at(a), "1,0", "fire tile: it steps off to (1,0)")
+    -- only the due tile reachable: the death is read, 1 chance
+    local A = blue(0x01, 0, 0, 0, { hp = 6, maxhp = 30 })
+    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, trap = { ["0,0"] = 10 } }
+    local _, only = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    check(only.protected[1].die, 1, "fire tile: held on the due tile at 6 HP reads die 1")
+    -- 30 HP: chip damage, no death
+    A = blue(0x01, 0, 0, 0, { hp = 30, maxhp = 30 })
+    sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, trap = { ["0,0"] = 10 } }
+    local _, chip = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    check(chip.protected[1].die, 0, "fire tile: 30 HP on it reads chip damage, not a death")
+    sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) } }
+    A = blue(0x01, 0, 0, 0, { hp = 30, maxhp = 30 })
+    local _, none = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    check(chip.rank.hp_left < none.rank.hp_left, true, "fire tile: the chip is taken HP in the rank")
+    -- a tile whose trap is not due this turn (sight returns 0): no death
+    A = blue(0x01, 0, 0, 0, { hp = 6, maxhp = 30 })
+    local _, off = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    check(off.protected[1].die, 0, "fire tile: one not due this turn deals nothing")
 end
 
 -- test_protected_keeps_its_counter_part (#717, PR #737's review): a protected unit's `die`

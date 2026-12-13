@@ -2800,6 +2800,14 @@ function M.plan(Bot, board, sight, style, opts)
         local onUnit, res, none = blowsOn(strikes), {}, 1
         for _, u in ipairs(units) do
             local phase = onUnit[u.id] or {}
+            local struck = #phase
+            -- the traps due this turn (sight.trapDamageAt, `u.trap`) fire after the phase: one
+            -- blow that always lands. It reads as a death at u.trap HP or less, and as damage
+            -- taken (so the wear's `low`, and the HP the plan keeps) where she lives
+            if (u.trap or 0) > 0 then
+                phase = { table.unpack(phase) }
+                phase[#phase + 1] = { [u.trap] = 1 }
+            end
             local d, t = odds(phase, u.hp)
             local sh = u.maxhp and (u.maxhp - u.hp) + t
             local low = leastLeft and #phase > 0 and leastLeft(phase, u.hp) or nil
@@ -2817,7 +2825,7 @@ function M.plan(Bot, board, sight, style, opts)
                     end
                 end
             end
-            res[u.id] = { d = d, t = t, sh = sh, n = #phase, low = low }
+            res[u.id] = { d = d, t = t, sh = sh, n = struck, low = low }
             if gameOver[u.charId] then none = none * (1 - d) end
         end
         return res, none
@@ -3128,17 +3136,30 @@ function M.plan(Bot, board, sight, style, opts)
         local learnt = 0   -- the experience our counters are expected to earn in the phase
         -- the units the phase may strike: the player's as the plan leaves them (its counter
         -- chained), then the greens where they stand; kept for the lookahead's second phase
+        -- The HP the board's damaging traps take at the end of this turn off a unit left on
+        -- (x, y) (sight.trapDamageAt: fire, gas and arrow traps, which the game fires after the
+        -- reds' and greens' phases): the phase's last blow on it, nil off them
+        local function trapAt(x, y)
+            local d = sight.trapDamageAt and sight.trapDamageAt(x, y) or 0
+            return d > 0 and d or nil
+        end
         local hit = {}
         for _, p in ipairs(planned) do
             local id = p.unit.id
             local fought = st.fought[id]
             hit[#hit + 1] = { id = id, charId = p.unit.charId, hp = p.hp,
                               maxhp = p.unit.maxhp or p.hp, back = fought and fought.back,
-                              fought = p.unit.hp, heal = st.healed[id] or 0 }
+                              fought = p.unit.hp, heal = st.healed[id] or 0,
+                              trap = trapAt(p.x, p.y) }
         end
-        for _, g in ipairs(greens) do hit[#hit + 1] = { id = g.id, charId = g.charId, hp = g.hp } end
+        for _, g in ipairs(greens) do
+            local c = (st.carry or {})[g.id]
+            local gx, gy = g.x, g.y
+            if c and c.x then gx, gy = c.x, c.y end
+            hit[#hit + 1] = { id = g.id, charId = g.charId, hp = g.hp, trap = trapAt(gx, gy) }
+        end
         for _, r in ipairs(recruited) do
-            hit[#hit + 1] = { id = r.id, charId = r.charId, hp = r.hp }
+            hit[#hit + 1] = { id = r.id, charId = r.charId, hp = r.hp, trap = trapAt(r.x, r.y) }
         end
         for _, ph in ipairs(phantoms) do
             hit[#hit + 1] = { id = ph.id, charId = ph.charId, hp = ph.hp }

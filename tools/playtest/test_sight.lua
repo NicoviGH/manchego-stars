@@ -1085,7 +1085,7 @@ do
     -- and the fourth is a planned heal's (an ally read as wounded, no phase simulated). The
     -- experience count's two writes are to the simulation's battle units, no unit's (M.expOf).
     -- wound()'s callers: a strike's target, its death (#743, t.kill), the lookahead's striker,
-    -- the army reply's killer, and healFaction (a red's phase start heals it: #709)
+    -- the army reply's killer, healFaction (a red phase start heals it: #709), and trapTick (the traps after the reds)
     local _, all = src:gsub("api%.write8%([^\n,]- %+ UNIT_HP,", "")
     local at = src:find("function M.expOf(", 1, true)
     local count = at and src:sub(at, src:find("\nend\n", at, true)) or ""
@@ -1093,7 +1093,7 @@ do
     local writes = all - onBattle
     check(onBattle, 2, "aiPhaseStart: the experience count writes the battle units' HP twice")
     local _, wounds = src:gsub("\n%s+wound%(", "")
-    check(writes == 4 and wounds == 5
+    check(writes == 4 and wounds == 6
           and src:find("api%.write8%(addr %+ UNIT_HP, hp%)%s+if decides then healStale = true end") ~= nil,
           true, "aiPhaseStart: a phase's own HP writes are wound()'s, the heal flags stale after")
     check(bodyOf("function s.strike("):find("function%(%) onlyTarget%(u, all%) end,%s*true%)") ~= nil,
@@ -5243,6 +5243,35 @@ do
     check(set and set["2,1"] == true and next(set, next(set)) == nil, true,
           "unseenSet: the one tile the fog map hides, keyed x,y")
     check(sightWith(0).unseenSet(), nil, "unseenSet: no fog, no set")
+end
+
+-- The damaging traps due at the end of the turn (bm.c BmMain_UpdateTraps, bmtrick.c): read off the
+-- pool, a trap fires on the coming tick only at counter 1, and each kind reaches its own tiles.
+do
+    local pool = 0x3000
+    local bytes = {}
+    local function trap(i, x, y, kind, extra, counter, dmg)
+        local at = pool + i * Sight.TRAP_SIZE
+        bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3] = x, y, kind, extra
+        bytes[at + 6], bytes[at + 7] = counter, dmg
+    end
+    trap(0, 4, 5, Sight.TRAP_FIRETILE, 0, 1, 10)   -- due
+    trap(1, 6, 6, Sight.TRAP_FIRETILE, 0, 2, 10)   -- not due: two turns off
+    trap(2, 8, 8, Sight.TRAP_FIRETILE, 0, 0, 10)   -- counter 0: already past its tick
+    trap(3, 1, 1, Sight.TRAP_GAS, 1, 1, 3)         -- gas facing right: (2,1) (3,1) (4,1)
+    trap(4, 9, 0, Sight.TRAP_LIGHTARROW, 0, 1, 10) -- arrow: column 9
+    trap(5, 2, 2, Sight.TRAP_OBSTACLE, 0, 1, 10)   -- a wall is no damaging trap
+    local due = Sight.trapsDue(bytesMem(bytes), { sTrapPool = pool })
+    check(#due, 3, "trapsDue: only the fire, gas and arrow traps at counter 1")
+    check(Sight.trapDamageOn(due, 4, 5), 10, "trapDamageOn: a due fire tile hits its own tile")
+    check(Sight.trapDamageOn(due, 6, 6), 0, "trapDamageOn: a fire tile two turns off deals nothing")
+    check(Sight.trapDamageOn(due, 8, 8), 0, "trapDamageOn: a counter of 0 is past its tick")
+    check(Sight.trapDamageOn(due, 5, 5), 0, "trapDamageOn: the tile beside a fire tile")
+    check(Sight.trapDamageOn(due, 1, 1), 0, "trapDamageOn: a gas trap's own tile")
+    check(Sight.trapDamageOn(due, 4, 1), 3, "trapDamageOn: the third tile of a gas trap's facing")
+    check(Sight.trapDamageOn(due, 5, 1), 0, "trapDamageOn: the fourth is past it")
+    check(Sight.trapDamageOn(due, 9, 7), 10, "trapDamageOn: an arrow trap hits its whole column")
+    check(Sight.trapDamageOn(due, 2, 2), 0, "trapDamageOn: a wall deals nothing")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))
