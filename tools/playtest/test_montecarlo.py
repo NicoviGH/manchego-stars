@@ -2649,9 +2649,13 @@ class Suite(unittest.TestCase):
         def shops_only(su, di, emulator_sha1=None):   # the real check, less the files not here
             return [p for p in real(su, di, emulator_sha1='e' * 40) if 'shops store' in p]
         ran = []
-        for game in ('vanilla', 'ours'):
-            rec = {'trace': 't', 'game': game, 'seed': 1001, 'suite': {'start_id': sid[game],
-                                                                          'set': 'tuning'}}
+        # the third case is a vanilla record that names no game: the replay takes its game from
+        # the suite start, so it still builds the vanilla env alone (envs(None) builds both)
+        for game, named in (('vanilla', True), ('ours', True), ('vanilla', False)):
+            rec = {'trace': 't', 'seed': 1001, 'suite': {'start_id': sid[game], 'set': 'tuning'}}
+            if named:
+                rec['game'] = game
+            ran.clear()
             out = io.StringIO()
             with mock.patch.object(mc, 'find_record', return_value=rec), \
                     mock.patch.object(mc, 'read_trace'), \
