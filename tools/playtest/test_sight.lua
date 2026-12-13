@@ -1085,7 +1085,8 @@ do
     -- and the fourth is a planned heal's (an ally read as wounded, no phase simulated). The
     -- experience count's two writes are to the simulation's battle units, no unit's (M.expOf).
     -- wound()'s callers: a strike's target, its death (#743, t.kill), the lookahead's striker,
-    -- the army reply's killer, and healFaction (a red's phase start heals it: #709)
+    -- the army reply's killer, healFaction (a red phase start heals it: #709), and trapTick
+    -- (the traps after the reds)
     local _, all = src:gsub("api%.write8%([^\n,]- %+ UNIT_HP,", "")
     local at = src:find("function M.expOf(", 1, true)
     local count = at and src:sub(at, src:find("\nend\n", at, true)) or ""
@@ -1093,7 +1094,7 @@ do
     local writes = all - onBattle
     check(onBattle, 2, "aiPhaseStart: the experience count writes the battle units' HP twice")
     local _, wounds = src:gsub("\n%s+wound%(", "")
-    check(writes == 4 and wounds == 5
+    check(writes == 4 and wounds == 6
           and src:find("api%.write8%(addr %+ UNIT_HP, hp%)%s+if decides then healStale = true end") ~= nil,
           true, "aiPhaseStart: a phase's own HP writes are wound()'s, the heal flags stale after")
     check(bodyOf("function s.strike("):find("function%(%) onlyTarget%(u, all%) end,%s*true%)") ~= nil,
@@ -4679,7 +4680,7 @@ do
     check(stage ~= nil and stage:find("if not %(slot and %(back or not t%.back%)%) then%s+error%(") ~= nil,
           true, "stagePhase: a plan's Trade that cannot be staged raises")
     local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply, safe%).-\n    end\n")
-    check(nextPhase ~= nil and nextPhase:find("healFaction%(call, byId, \"green\"%)%s+healFaction%(call, byId, \"blue\"%)%s+local played = reply and armyReply") ~= nil
+    check(nextPhase ~= nil and nextPhase:find("betweenReds%(call, byId, remove%)%s+local played = reply and armyReply") ~= nil
           and nextPhase:find("armyReply%(call.-healFaction%(call, byId, \"red\"%).-playPhase%(call, proc, byId, berserkFirst, 1,") ~= nil,
           true, "healFaction: our units heal before the army's reply, the reds after it and before the second phase plays")
 end
@@ -5243,6 +5244,138 @@ do
     check(set and set["2,1"] == true and next(set, next(set)) == nil, true,
           "unseenSet: the one tile the fog map hides, keyed x,y")
     check(sightWith(0).unseenSet(), nil, "unseenSet: no fog, no set")
+end
+
+-- The damaging traps due at the end of the turn (bm.c BmMain_UpdateTraps, bmtrick.c): read off the
+-- pool, a trap fires on the coming tick only at counter 1, and each kind reaches its own tiles.
+do
+    local pool = 0x3000
+    local bytes = {}
+    local function trap(i, x, y, kind, extra, counter, dmg)
+        local at = pool + i * Sight.TRAP_SIZE
+        bytes[at], bytes[at + 1], bytes[at + 2], bytes[at + 3] = x, y, kind, extra
+        bytes[at + 6], bytes[at + 7] = counter, dmg
+    end
+    trap(0, 4, 5, Sight.TRAP_FIRETILE, 0, 1, 10)   -- due
+    trap(1, 6, 6, Sight.TRAP_FIRETILE, 0, 2, 10)   -- not due: two turns off
+    trap(2, 8, 8, Sight.TRAP_FIRETILE, 0, 0, 10)   -- counter 0: already past its tick
+    trap(3, 1, 1, Sight.TRAP_GAS, 1, 1, 3)         -- gas facing right: (2,1) (3,1) (4,1)
+    trap(4, 9, 0, Sight.TRAP_LIGHTARROW, 0, 1, 10) -- arrow: column 9
+    trap(5, 2, 2, Sight.TRAP_OBSTACLE, 0, 1, 10)   -- a wall is no damaging trap
+    trap(6, 4, 5, Sight.TRAP_FIRETILE, 0, 1, 4)    -- a second fire tile on (4,5): the hits add
+    local due = Sight.trapsDue(bytesMem(bytes), { sTrapPool = pool })
+    check(#due, 4, "trapsDue: only the fire, gas and arrow traps at counter 1")
+    local map = Sight.trapMap(due, 12, 10)
+    local function dmg(x, y) local h = map[x .. "," .. y]; return h and h.dmg or 0 end
+    check(dmg(4, 5), 14, "trapMap: a due fire tile hits its own tile, and two on one tile add")
+    check(map["4,5"].poison, true, "trapMap: a hit of under 6 poisons")
+    check(dmg(6, 6), 0, "trapMap: a fire tile two turns off deals nothing")
+    check(dmg(8, 8), 0, "trapMap: a counter of 0 is past its tick")
+    check(dmg(5, 5), 0, "trapMap: the tile beside a fire tile")
+    check(dmg(1, 1), 0, "trapMap: a gas trap's own tile")
+    check(dmg(4, 1), 3, "trapMap: the third tile of a gas trap's facing")
+    check(map["4,1"].poison, true, "trapMap: gas of 3 poisons")
+    check(dmg(5, 1), 0, "trapMap: the fourth is past it")
+    check(dmg(9, 7), 10, "trapMap: an arrow trap hits its whole column")
+    check(map["9,7"].poison, false, "trapMap: a hit of 10 does not poison")
+    check(dmg(9, 10), 0, "trapMap: and not past the map's rows")
+    check(dmg(2, 2), 0, "trapMap: a wall deals nothing")
+    -- the one rule for a unit's kill (M.trapStrike): HP left, nil when the tick spares it
+    local hit = map["9,7"]
+    check(Sight.trapStrike(Board, 0, 25, hit), 15, "trapStrike: chip damage")
+    check(Sight.trapStrike(Board, 0, 10, hit), 0, "trapStrike: HP at the damage is a death")
+    check(Sight.trapStrike(Board, 0, 3, hit), 0, "trapStrike: no floor at 1 HP")
+    check(Sight.trapStrike(Board, 0, 10, nil), nil, "trapStrike: off a trap's tiles")
+    check(Sight.trapStrike(Board, Board.US_HIDDEN, 10, hit), nil, "trapStrike: a hidden unit is on no tile")
+    check(Sight.trapStrike(Board, Board.US_RESCUED, 10, hit), nil, "trapStrike: a rescued unit")
+    check(Sight.trapStrike(Board, Board.US_DEAD, 10, hit), nil, "trapStrike: a dead unit")
+    check(Sight.trapStrike(Board, 0, 0, hit), nil, "trapStrike: a unit with no HP")
+    -- its blows: the damage, then poison's 1 to 3 when the hit poisons
+    check(#Sight.trapBlows(hit), 1, "trapBlows: a fire hit is one blow")
+    check(#Sight.trapBlows(map["4,1"]), 2, "trapBlows: a poisoning hit adds the poison's")
+    check(#Sight.trapBlows(nil), 0, "trapBlows: none off a trap")
+    -- the terrain heal sits between the damage and the poison (bm.c:84-87), only where it poisons
+    local withHeal = Sight.trapBlows(map["4,1"], 5, 30)
+    check(#withHeal == 3 and withHeal[2].heal == 5 and withHeal[2].maxhp == 30 and withHeal[3][1] ~= nil, true,
+          "trapBlows: damage, the tile's heal, then the poison")
+    check(#Sight.trapBlows(hit, 5, 30), 1, "trapBlows: no heal slot where nothing poisons")
+    check(Sight.factionOfId(0x05) .. Sight.factionOfId(0x45) .. Sight.factionOfId(0x85), "bluegreenred",
+          "factionOfId: the game's id ranges")
+end
+
+-- The traps' tick and the heals around it (nextPhase's betweenReds): the greens' heal, the tick on
+-- every faction, the player's heal. Units are placed on the fort at (1, 0), a due fire tile of 10
+-- (the fake heals 20% of max HP, addr + 1).
+do
+    local m = fakeMem()
+    local GAME = 0x08001000
+    local S2 = setmetatable({ gBmMapTerrain = 0x2020, sTrapPool = 0x3000, gUnitLookup = 0x2400 },
+        { __index = function() return GAME end })
+    m.w32(0x2020, 0x2100); m.w32(0x2100, 0x2200); m.w8(0x2200 + 1, 19)
+    m.w8(0x3000, 1); m.w8(0x3001, 0); m.w8(0x3002, Sight.TRAP_FIRETILE)
+    m.w8(0x3006, 1); m.w8(0x3007, 10)
+    local sight = Sight.new({ cpu = fakeCpu(1), mem = noDefeatRows(S2, m), write8 = m.w8, write16 = m.w16,
+        write32 = m.w32, SYM = S2, Board = Board.bind(m, S2), map = function() return 3, 2 end,
+        chapter = function() return 1 end, turn = function() return 1 end,
+        board = function() return { units = {} } end })
+    local removed = {}
+    local function unit(addr, faction, hp, state, x)
+        m.w8(addr + 0x10, x or 1); m.w8(addr + 0x11, 0); m.w8(addr + 0x13, hp); m.w32(addr + 0x0C, state or 0)
+        return { id = addr, faction = faction, addr = addr, x = x or 1, y = 0 }
+    end
+    local function tick(...)
+        local byId = {}
+        for _, u in ipairs({ ... }) do byId[u.id] = u end
+        removed = {}
+        sight.betweenReds(byId, function(o) removed[#removed + 1] = o.id end)
+    end
+    local function hp(u) return m.u8(u.addr + 0x13) end
+    -- a blue the fire kills dies at once (no floor), and the player's heal finds it dead
+    local a = unit(99, "blue", 10)
+    tick(a)
+    check(hp(a) .. " " .. #removed, "0 1", "trapTick: a blue at the damage's HP dies and is taken off")
+    -- one that lives takes the chip, then the player's heal at its own phase
+    local b = unit(99, "blue", 50)
+    tick(b)
+    check(hp(b), 60, "trapTick: chip 50 -> 40, then the player's heal of 20")
+    -- a red on a due tile takes it too (the unit map holds every faction); no heal of its own here
+    local r1, r2 = unit(99, "red", 10), unit(199, "red", 40)
+    tick(r1, r2)
+    check(hp(r1) .. " " .. hp(r2) .. " " .. #removed, "0 30 1", "trapTick: a red dies or is chipped as any unit")
+    -- a hidden unit is on no tile, a rescued one neither
+    local h, rs = unit(99, "blue", 10, Board.US_HIDDEN), unit(199, "blue", 10, Board.US_RESCUED)
+    tick(h, rs)
+    check(hp(h) .. " " .. hp(rs) .. " " .. #removed, "30 10 0", "trapTick: a hidden or rescued unit is spared (a hidden one is still healed)")
+    -- a tile off the pool's fire: nothing
+    local off = unit(99, "red", 10, 0, 0)
+    tick(off)
+    check(hp(off) .. " " .. #removed, "10 0", "trapTick: a tile with no due trap deals nothing")
+    -- the greens' heal comes before the tick (bm.c: a phase's start heals its faction, the traps
+    -- fire at the phase's end): 10 + 20 - 10 = 20, where tick first would have killed it
+    local g = unit(99, "green", 10)
+    tick(g)
+    check(hp(g) .. " " .. #removed, "20 0", "betweenReds: a green on a heal tile that is a due fire tile is healed first")
+    -- the playout judge's read (tickDead), from raw unit ids through gUnitLookup: the same order.
+    -- Blue id 5 at address 99 (10 HP, dies), green id 0x45 at 199 (max HP 200, heal 40: 10 + 40 - 10
+    -- lives), a hidden blue id 6 at 299 is spared; id 7 has no struct, id 8 no HP, id 9 US_DEAD:
+    -- dead already. Faction comes from the id, the address from the table
+    local function lookup(id, addr) m.w32(0x2400 + id * 4, addr) end
+    lookup(5, 99); lookup(0x45, 199); lookup(6, 299); lookup(7, 0); lookup(8, 399); lookup(9, 499)
+    unit(99, "blue", 10); unit(199, "green", 10); unit(299, "blue", 10, Board.US_HIDDEN)
+    unit(399, "blue", 0); unit(499, "blue", 10, Board.US_DEAD)
+    m.w32(99, 1); m.w32(199, 1); m.w32(299, 1); m.w32(399, 1); m.w32(499, 1)
+    m.w32(0, 1); m.w8(0x13, 10)   -- address 0 reads as a live unit: only the id's own 0 says there is none
+    local ids = { 5, 0x45, 6, 7, 8, 9 }
+    local dead = sight.tickDead(ids)
+    local got = {}
+    for _, id in ipairs(ids) do got[#got + 1] = dead[id] and id or "-" end
+    check(table.concat(got, " "), "5 - - 7 8 9",
+          "tickDead: the blue dies, the green is healed first, the hidden one is spared, the dead are dead")
+    m.w8(99 + 0x13, 10)
+    dead = sight.tickDead(ids, true)
+    got = {}
+    for _, id in ipairs(ids) do got[#got + 1] = dead[id] and id or "-" end
+    check(table.concat(got, " "), "- - - 7 8 9", "tickDead: a game that ended ticks nothing")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

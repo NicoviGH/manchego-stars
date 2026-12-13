@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-518 decisions. Read this index, then open the two or three you need — the whole
+519 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -360,6 +360,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0519` | [A tile its known closer takes is kept by a take that leads the closer, and the closer is a release](decisions/0519-a-tile-its-known-closer-takes-is-kept-by-a-take-that-leads-the-closer.md) | 2026-12-12 | #764 #510 |
 | `0520` | [A closer forces the lead only over the cap, a release keeps other dated takers, and forfeits rank within a cap over it](decisions/0520-a-closer-forces-the-lead-only-over-the-cap-a-release-keeps-other-dated-takers-and-forfeits-rank-within-a-cap-over-it.md) | 2026-12-12 | #764 #510 |
 | `0521` | [A dated village, chest or recruit reads in time only through the takers the jobs would play](decisions/0521-a-dated-village-chest-or-recruit-reads-in-time-only-through-the-takers-the-jobs-would-play.md) | 2026-12-13 | #764 |
+| `0522` | [The traps due at the end of the turn are a last blow on the unit left on them](decisions/0522-the-traps-due-at-the-end-of-the-turn-are-a-last-blow-on-the-unit-left-on-them.md) | 2026-12-13 | #764 #510 |
 
 ---
 
