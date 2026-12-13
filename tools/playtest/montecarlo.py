@@ -2479,9 +2479,11 @@ def check_starts(suite, simdirs, emulator_sha1=None):
     """Why each pinned start cannot be played as pinned, one sentence each ([] = all can): the
     emulator is not the pinned build, the ROM built now is not the one that saved the state
     (`simdirs[game]` is its store, named by its hash), the state is not where the harness
-    loads it from, or its file is gone or changed."""
+    loads it from, or its file is gone or changed. The shops stores (`shops_from`) are checked
+    only when a Manchego Stars start is among them: a vanilla run never reads them."""
+    ours = any(st['game'] == 'ours' for st in suite['starts'])
     out = ['the shops store %s is gone' % p for p in suite['shops_from']
-           if not os.path.isdir(os.path.join(REPO, p))]
+           if ours and not os.path.isdir(os.path.join(REPO, p))]
     emu = suite['emulator']
     got = emulator_sha1 or sha1_file(os.path.join(REPO, emu['binary']))
     if got != emu['sha1']:
@@ -2737,8 +2739,8 @@ def run_suite(suite, envs, simdirs, play, jobs, held_out, instrument, check=chec
     is a new death's witnessed label, or None. `snapshots(envs)` checks the snapshots
     (snapshot_check's lines and failures), handed the envs this run built. Refuses, with the
     reason, a start that no longer matches its pin or a
-    job over `wall_limit_h` (SC-007), before anything runs. `envs()` builds {game: campaign
-    env}. `result`, a dict, is filled with what a freeze keeps."""
+    job over `wall_limit_h` (SC-007), before anything runs. `envs(game)` builds {game: campaign
+    env}; only the games the played starts belong to are built. `result`, a dict, is filled with what a freeze keeps."""
     lines = []
     if only:   # a probe checks and plays the starts it names, so a broken other pin stops none
         named = {spec.partition('/')[0] for spec in only}
@@ -2748,7 +2750,8 @@ def run_suite(suite, envs, simdirs, play, jobs, held_out, instrument, check=chec
         return ['refused: %d pinned starts cannot be played as pinned:' % len(problems)] + \
             ['  ' + p for p in problems]
     try:
-        envs = envs()   # built after the check: campaign_env raises on a missing twin
+        # built after the check: campaign_env raises on a missing twin
+        envs = {g: envs(g)[g] for g in sorted({st['game'] for st in suite['starts']})}
     except FileNotFoundError as err:
         return ['refused: a campaign env cannot be built: %s' % err]
     outs = {g: os.path.join(d, 'runs.jsonl') for g, d in simdirs.items()}
@@ -2981,6 +2984,8 @@ def suite_setup():
                                                        for p in suite['shops_from']])}
 
     def envs(game=None):
+        if game not in (None, *builders):
+            raise ValueError('montecarlo: no campaign env for game %r' % (game,))
         return {g: build() for g, build in builders.items() if game in (None, g)}
     return suite, simdirs, envs
 
@@ -3757,7 +3762,7 @@ def replay_main(args):
         return 1
     suite, simdirs, envs = setup
     try:
-        task = replay_task(rec, suite, envs(rec.get('game')), diag, instrument_id())
+        task = replay_task(rec, suite, envs(suite['starts'][0]['game']), diag, instrument_id())
     except ValueError as err:
         print('refused: %s' % err)
         return 1
