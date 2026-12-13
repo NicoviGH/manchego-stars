@@ -1,0 +1,93 @@
+---
+id: 520
+title: "A closer forces the lead only over the cap, a release keeps other dated takers, and forfeits rank within a cap over it"
+date: "2026-12-12"
+section: "Combat System"
+issues: [764, 510]
+---
+
+# A closer forces the lead only over the cap, a release keeps other dated takers, and forfeits rank within a cap over it
+
+**Decided (2026-12-12, #764).** This amends ADR 0519 and ADR 0384's over-cap order (as ADRs 0515
+and 0517 left it). No new weight: each rule reads the planner's own death cap (`Planner.CAPS`).
+
+1. **A closer forces the lead only when the take in its reach is over the cap** (`Bot.closerThreats`).
+   - The taker's chance to die on the tile in the closing phase is read as the closer's strike
+     (`sight.strike` from `Bot.closerSide`) plus the rest of the phase there (`dieAt`, the bot's
+     exposure read, with the closer spared so it is not counted twice).
+   - The lead applies (`Goals.leads`) only when that chance is over the unit's cap (`capFor`:
+     `Planner.unitCap` on the style's cap), so the bot calls refused exactly what the planner
+     refuses. A strike that only wounds the taker leaves the closing-turn take in time, because the
+     planner would play it.
+   - ADR 0519 counted any damage (`takenWorst > 0`). On vanilla Ch9 s4003 (v331's careful retry, T3)
+     a 5-damage, 48% strike zeroed Seth's (charId 2) take of (1,11).
+   - There is no "share of HP" rule: no owner holds such a line, and the cap is what refuses a take.
+2. **The stage job never sends a unit off a dated tile it is in time for** (`losesDated` in
+   `sendStagers`).
+   - A unit is held back when:
+     - it may take a village or chest that closes (`Goals.takes`);
+     - it has a chance on that tile now (`inTime`, the same window the jobs and the forfeit read);
+     - it would have none once it has walked to the release (`late` = its turns there, as jobs.lua
+       chains a trip).
+   - The release's own stake (a closer release's tile, `r.tile`) is exempt.
+   - The planner would forfeit that tile on the plan that marches the unit to the release, so the
+     stage job does not send it. On s4003 (v331 retries), the release on pirate 152 took Vanessa
+     (charId 6), the one unit in time for (11,15), and on T2 every plan forfeited it.
+3. **Over the cap, forfeits rank within one cap of the least first excess** (`over_band`,
+   `M.rebase`).
+   - Over-cap plans are banded by whole caps of first excess above the safest allowed plan. Within
+     a band, fewer forfeits rank first; then the smallest excess, as before. Game over and the stall
+     rule (`idle`) still come first.
+   - The band is measured from the least excess, as `behind` is from the most progress, so it is an
+     order a sort can keep.
+   - Why one cap: the cap is the death chance the style accepts for any gain. A plan that keeps a
+     goal for no more than that over the safest one makes the trade the style already makes under
+     the cap.
+   - A 0.93 excess is never bought for a village. On s4003's T3 the plan 0.01 over that forfeits
+     (1,11) still beats the 0.93 one that keeps it. ADR 0517's laps tie fallback turns to deaths,
+     so the band is the cap's width and no wider.
+
+**Not changed.** The forfeit read still counts a taker whose job the jobs would not assign (net
+below 0). That was refuted as this chapter's cause, and it is not owned by the code changed here.
+
+**Item 4 (why Seth was not marched within 2.0 turns of (1,11) on T2)**, read on `dl3` with a
+probe (throwaway, not shipped) that wrote each turn's best tile of Seth's move set next to the
+plans' best:
+- Confirmed for `dl3`: on turns 1 to 5 the candidates always held his move set's best tile (6.50,
+  1.75, 1.75, 0.88, 0.38 turns; the plans' best equal each time). On T2 the plan that took him to
+  1.75 was over the cap (excess 0.53).
+- So it is the cap, not the generator and not the map. v331's careful retry's own T2 is untested:
+  `dl3` cleared on attempt 1, so no retry was played.
+
+**The five tests (ADR 0396).**
+1. The quantities are the game's: the closer's and the phase's strikes on the tile, the chance in
+   time, and the excess over the cap.
+2. Nothing is barred. A held unit can still be sent by its own job, and the band only orders
+   plans.
+3. These hold on any objective and style (each reads that style's cap), and change nothing
+   without a closer, a dated tile or an over-cap decision.
+4. One owner each: the cap is the planner's, the window is `Goals.chance`'s through `inTime`, and
+   the band sits in `M.rebase` next to `behind`.
+5. No unit, chapter or turn is named.
+
+**Tests** (each fails with its part reverted):
+- `test_bot.lua` led window and led jobs: a strike that only wounds the taker leaves the take in
+  time; a lethal one still forces the lead.
+- `test_bot.lua` closer release: a unit in time for a dated tile is not staged; a taker of an
+  undated tile still is.
+- `test_bot.lua` over the cap: within a cap of the least excess, the plan that keeps the goal; a
+  0.93 excess is never bought; with none within a cap, the safest.
+
+**Cost.** Item 1 adds `dieAt` per taker, per dated tile a known red closes: one strike read for
+each other red whose reach covers the tile. These are memoised in the decision's and the sight
+cache's strike memo. On a fixture with 10 units, two such tiles, two takers each and one other red
+reaching both: 8 strike reads a decision against main's 6, and fake-sight CPU 3.43 / 3.46 ms
+against 3.41 / 3.32 ms (load 2.4, back to back).
+
+**Replay, one game: a lead, not a verdict** (`dl3`, from `v330-cs-s4003/10.ss`, `--attempts 3`,
+diag log on): attempt 1 (style even) **won clean** on turn 17 with 0 deaths.
+- Vanessa took (11,15) on turn 3; T1's stage job sent Tana, not Vanessa, after pirate 152.
+- Seth took (1,11) on turn 6 (his take read in time on T2 to T4, threat=false, death 0.000).
+- Amelia was recruited on turn 11.
+- No fallback was played. Attempts 2 and 3 were not played (a clean attempt 1 ends the start),
+  so the careful retry where v331 failed was not exercised.

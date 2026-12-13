@@ -413,7 +413,7 @@ end
 -- The villages and chests still open, each with its worth in gold and when it closes:
 -- { { id, kind, x, y, tile, gold, closes, closer, leads } }: `closer` the unit id of the looter
 -- that closes it (M.closings' third answer, nil when none is known); `leads` with a closer,
--- ctx.closerThreat (Bot's: whether the closer strikes a taker on the tile, M.leads).
+-- ctx.closerThreat (Bot's: whether a take on the tile in the closer's reach is over the cap).
 -- Goals.list's, and Bot.candidates' exploring ranks who is sent where by it.
 function M.openTiles(sight, style, ctx, closings, closers, held)
     local cost = sight.itemCost or function() return 0 end
@@ -816,14 +816,14 @@ local function meet(goal, u, p, late, turnsTo, beside)
 end
 
 -- Whether taker `u`, arriving at dated tile `goal` in player phase `f`, is too late for it by
--- its closer (ADR 0519): a tile a known red closes (goal.closer, goal.leads set: M.openTiles)
--- is had in time only by a take that leads that red when the red would strike the taker on it.
--- In its closing phase the closer's move ends on the tile, so a take in the player phase just
--- before (`f` equal to `closes`) is made inside its reach, and whether it is played is that
--- turn's cap's call, not this decision's. goal.leads(u, goal) says whether the closer strikes
--- `u` on the tile at all (Bot's closerThreat: the game's own strike read, a thief with no
--- weapon or a blow that deals nothing is none), so a take beside a closer that cannot hurt the
--- taker is in time to the last phase. The phase it closes after (`closes` 1) is the take now,
+-- its closer (ADR 0519, 0520): a tile a known red closes (goal.closer, goal.leads set:
+-- M.openTiles) is had in time only by a take that leads that red when the take inside its reach
+-- would be refused. In its closing phase the closer's move ends on the tile, so a take in the
+-- player phase just before (`f` equal to `closes`) is made inside its reach. goal.leads(u, goal)
+-- says whether that take is over u's death cap (Bot's closerThreat: the closer's strike and the
+-- rest of the phase on the tile, read against the planner's cap), so a take the cap would play
+-- there, beside a closer that only wounds the taker or cannot hurt it, is in time to the last
+-- phase. The phase it closes after (`closes` 1) is the take now,
 -- the only one left: never too late here. One owner of the window: every chance read of a tile
 -- goal (the planner's worth and forfeit, the jobs) reads it through `arrive`.
 function M.leads(goal, u, f)

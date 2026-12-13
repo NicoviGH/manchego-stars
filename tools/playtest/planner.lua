@@ -372,7 +372,12 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- smaller chance of a game over first: a lord's death is no risk among others, it ends the
 -- chapter (Nicolas, 2026-11-01); then, once the bot's own stall reading has fired (opts.idle,
 -- ADR 0439), a plan that advances the level before an idle one (`idle`: a hold, or a march over
--- the cap; an under-cap march is not idle, ADR 0458); then the smallest largest excess, then
+-- the cap; an under-cap march is not idle, ADR 0458); then, among the plans within one cap of
+-- the least first excess (`over_band`, M.rebase: the death chance the style accepts for any
+-- gain, so a plan that keeps a goal for no more than that over the safest is the trade the
+-- style makes under the cap), fewer goals forfeited (ADR 0520: vanilla Ch9 s4003, T3, a plan
+-- 0.01 over that forfeits the village and none within a cap that keeps it, 0.93 over: the
+-- village goes, the 0.93 is never bought); then the smallest largest excess, then
 -- summed excess, then largest death chance. Each of those is read on the next enemy
 -- phase first (`first_*`) and on both phases only to break its ties: the lookahead's second
 -- phase has our units stand still another round, and over Manchego Stars ch03's pilots its readings
@@ -417,7 +422,8 @@ function M.outranks(a, b)
                     { "key", 1 } }
     local lead = {}
     if not a.admitted then
-        lead = { { "first_game_over", 1 }, { "idle", 1 }, { "first_max_exceed", 1 },
+        lead = { { "first_game_over", 1 }, { "idle", 1 }, { "over_band", 1 }, { "forfeits", 1 },
+                 { "first_max_exceed", 1 },
                  { "first_sum_exceed", 1 },
                  { "game_over", 1 }, { "max_exceed", 1 }, { "sum_exceed", 1 }, { "max_die", 1 } }
     end
@@ -430,6 +436,8 @@ function M.outranks(a, b)
     end
     for _, o in ipairs(order) do
         local x, y = a[o[1]], b[o[1]]
+        -- a band no rebase set (a rank compared outside a decision's set) is no band
+        if o[1] == "over_band" then x, y = x or 0, y or 0 end
         -- the win ranks first only where it is likelier than not (M.GONE, the line `score` counts
         -- a target gone at). Below it the chance still counts, through `value` (goalTerm's
         -- objective worth and its win term): a 0.09% chance outranked plans worth 340 more in
@@ -470,14 +478,26 @@ function M.steered(best, pool)
     return false
 end
 
-function M.rebase(ranks, ok)
-    local top
+-- `cap` (the style's, M.CAPS) also sets each over-cap rank's `over_band` (ADR 0520): the whole
+-- caps its first excess (first_max_exceed) is above the least among the allowed over-cap ranks,
+-- measured from that least as `behind` is, so it is an order a sort keeps. Nil cap: none set.
+function M.rebase(ranks, ok, cap)
+    local top, least
     for i, r in ipairs(ranks) do
         if (not ok or ok(i)) and (not top or r.progress > top) then top = r.progress end
+        if cap and (not ok or ok(i)) and not r.admitted and r.first_max_exceed
+            and (not least or r.first_max_exceed < least) then
+            least = r.first_max_exceed
+        end
     end
     top = top or 0
     local best
-    for _, r in ipairs(ranks) do r.behind = math.floor(top - r.progress + M.DUST) end
+    for _, r in ipairs(ranks) do
+        r.behind = math.floor(top - r.progress + M.DUST)
+        if cap and r.first_max_exceed then
+            r.over_band = math.max(0, math.floor((r.first_max_exceed - (least or 0)) / cap + M.DUST))
+        end
+    end
     for i, r in ipairs(ranks) do
         if (not ok or ok(i)) and (not best or M.outranks(r, ranks[best])) then best = i end
     end
@@ -1484,8 +1504,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
     -- p.opens = nil), so a 0 here is the goal out of its window: no taker there by its deadline
-    -- (ADR 0450), nor, on a tile a known red closes, before the closing turn when that red would
-    -- strike it there (Goals.leads, ADR 0519: the plan that spends the last turn of that lead is
+    -- (ADR 0450), nor, on a tile a known red closes, before the closing turn when a take in that
+    -- red's reach is over the cap (Goals.leads, ADR 0519, 0520: the plan that spends the last turn of that lead is
     -- the one that loses it, not the later one left only a take inside the closer's reach)
     -- -> { [goal id] = { before, after } }, `before` the decision's. Empty (no read at all) when the
     -- ledger has no such row.
@@ -3685,7 +3705,7 @@ function M.plan(Bot, board, sight, style, opts)
         restage()
         local ranks = {}
         for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
-        local i = M.rebase(ranks, function(k) return judgedPlans[k].ok end)
+        local i = M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap)
         best = i and judgedPlans[i].st
     end
     -- what the beam knew of a plan before the judge, for the trace (#510, the cheap screen's
@@ -4498,7 +4518,7 @@ function M.plan(Bot, board, sight, style, opts)
                 local ranks = {}
                 for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
                 local function rebase()
-                    M.rebase(ranks, function(k) return judgedPlans[k].ok end)
+                    M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap)
                 end
                 local function bestOf()
                     rebase()

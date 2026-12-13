@@ -7722,26 +7722,29 @@ end
 -- moves out on its closer's turn, read in time, and every way left was over the cap). The
 -- village (0,9) closes after enemy phase 3, by X, far off. D (MOV 5) is 1.8 turns from it: it
 -- can take it on turn 2, a phase ahead of X. Striking Y from (1,1) leaves D 1.8 turns out,
--- acted: in time only for a take on turn 3, the closing turn. Where X's strike would hurt D on
--- the village, that plan loses the lead and forfeits the village; a march to (0,4), a turn out,
--- keeps it; a plan that kills X for sure keeps it whatever D does (ADR 0504). Where X cannot
--- hurt D there (a weak closer: its strike deals nothing), the closing-turn take is in time and
--- the strike forfeits nothing. Without the lead the strike read no forfeit either way: the old
--- rule waited until no take at all was left.
+-- acted: in time only for a take on turn 3, the closing turn. Where X's strike would kill D on
+-- the village over its cap, that plan loses the lead and forfeits the village; a march to
+-- (0,4), a turn out, keeps it; a plan that kills X for sure keeps it whatever D does (ADR 0504).
+-- Where X cannot hurt D there (a weak closer: its strike deals nothing), or only wounds it (ADR
+-- 0520: the cap would play that take), the closing-turn take is in time and the strike forfeits
+-- nothing. Without the lead the strike read no forfeit either way: the old rule waited until no
+-- take at all was left.
 do
     -- the march's field to the village: Manhattan over the open map
     local toVillage = {}
     for x = 0, 14 do
         for y = 0, 9 do toVillage[x .. "," .. y] = x + 9 - y end
     end
-    local function considered(killX, weak)
+    local function considered(killX, weak, wound)
         local D = blue(0x01, 0, 0, 0, { minRange = false, weapons = { { slot = 0, min = 1, max = 1 } } })
         local X = red(0x81, killX and 1 or 14, 0, { hp = 20, minRange = false })
         local Y = red(0x82, 2, 1, { hp = 20, minRange = false })
         local fcs = { [0x82] = { ["1,1"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true } },
                       [0x81] = {} }
         -- X's own strike on D standing on the village (sight.strike: its phase)
-        if not weak then fcs[0x81]["0,9"] = fc { takenHit = 80, takenDmg = 6, takenHits = 1 } end
+        if not weak then
+            fcs[0x81]["0,9"] = fc { takenHit = 80, takenDmg = wound and 6 or 25, takenHits = 1 }
+        end
         if killX then
             fcs[0x81]["0,0"] = fc { hit = 100, dmg = 30, hits = 1, killsTarget = true }
         end
@@ -7778,6 +7781,9 @@ do
     plans = considered(false, true)
     check(forfeitsOf(plans, "attack@1,1"), 0,
           "led window: a closer that cannot hurt the taker leaves the closing-turn take in time")
+    plans = considered(false, false, true)
+    check(forfeitsOf(plans, "attack@1,1"), 0,
+          "led window: a closer that only wounds the taker under its cap leaves the take in time")
 end
 
 -- A known closer is a release in the looter's shape (ADR 0519): the stage job sends the
@@ -7815,9 +7821,11 @@ do
             objective = { kind = "rout", boss = opt.boss and 0x81 or nil,
                           gameOver = opt.lord and { 0x02 } or nil },
             reach = { [0x01] = tiles({ 0, 5 }), [0x02] = tiles({ 0, 0 }) },
-            explorable = { { x = 0, y = 9, kind = "visit" } },
-            canExplore = { [0x01] = { ["0,9"] = not opt.noTaker and "visit" or nil } },
-            closings = { ["0,9"] = 3 }, closers = not opt.unnamed and { ["0,9"] = 0x81 } or nil,
+            explorable = { { x = 0, y = 9, kind = "visit" }, opt.v2 and { x = 0, y = 4, kind = "visit" } or nil },
+            canExplore = { [0x01] = { ["0,9"] = not opt.noTaker and "visit" or nil },
+                           [0x02] = { ["0,4"] = opt.v2 and "visit" or nil } },
+            closings = { ["0,9"] = 3, ["0,4"] = opt.v2 == "dated" and 2 or nil },
+            closers = not opt.unnamed and { ["0,9"] = 0x81 } or nil,
             holders = opt.holders,
             field = opt.field or function(tile) return manhattanField(tile) end,
         }
@@ -7877,6 +7885,19 @@ do
         return f
     end
     check(side({ field = shut }), "9,0", "closer side: none to stand on, its own tile")
+    -- the stage job never sends a unit off a dated tile it alone is in time for (ADR 0520): S
+    -- may visit (0,4), which closes after phase 2; at X (9,0) it is 2.6 turns from it. The
+    -- stage job alone, S's own job taken away (as when its trip is not worth its route)
+    local function staged(v2)
+        local _, _, _, c = case({ v2 = v2 })
+        c.exploreGoal[0x02], c.jobs[0x02] = nil, nil
+        for _, rr in ipairs(c.releases) do rr.full, rr.staged = false, false end
+        B.sendStagers(c, {})
+        local g = c.exploreGoal[0x02]
+        return g and g.stage and g.x .. "," .. g.y or "none"
+    end
+    check(staged("undated"), "9,0", "closer release: a taker of an undated tile is still sent")
+    check(staged("dated"), "none", "closer release: never a unit off the dated tile it is in time for")
     -- the stage job's order: a release with a deadline before one without, list order kept
     local late = { key = "block:1" }
     local soon = { key = "close:2", closes = 3 }
@@ -7890,7 +7911,8 @@ end
 -- the tile on its closing turn is not in time for it. V1 (0,9) closes after phase 3 by X; V2
 -- (2,0) has no deadline. A reaches V1 on phase 2 and V2 on phase 1; S reaches each on phase 3.
 -- By the game's deadline alone the best pairing is A to V2 and S to V1 (S's closing-turn take);
--- with X striking S there, S has no V1 job, and A is sent to V1 a turn ahead of X.
+-- with X's strike there over S's cap, S has no V1 job, and A is sent to V1 a turn ahead of X. A
+-- strike that only wounds S (ADR 0520) leaves S its take.
 do
     local A = blue(0x01, 0, 0, 0, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
     local S = blue(0x02, 1, 10, 6, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
@@ -7903,8 +7925,8 @@ do
                            [0x02] = { ["0,9"] = "visit", ["2,0"] = "visit" } },
             closings = { ["0,9"] = 3 }, closers = { ["0,9"] = 0x81 },
             field = function(tile) return manhattanField(tile) end,
-            fc = strikes and { [0x02] = { [0x81] = { ["0,9"] = fc { takenHit = 80, takenDmg = 6,
-                                                                       takenHits = 1 } } } } or nil,
+            fc = strikes and { [0x02] = { [0x81] = { ["0,9"] = fc { takenHit = 80, takenHits = 1,
+                takenDmg = strikes == "wound" and 6 or 25 } } } } or nil,
         }
         local _, ctx = B.candidates(boardOf(A, S, X), sightOf(o), gifted("careful", 5000))
         local function at(id)
@@ -7914,7 +7936,8 @@ do
         return at(0x01) .. " " .. at(0x02)
     end
     check(goals(false), "2,0 0,9", "led jobs: a closer that cannot hurt S leaves S its closing-turn take")
-    check(goals(true), "0,9 2,0", "led jobs: S, struck there on the closing turn, gives V1 to A")
+    check(goals("kill"), "0,9 2,0", "led jobs: S, struck there on the closing turn, gives V1 to A")
+    check(goals("wound"), "2,0 0,9", "led jobs: a strike that only wounds S leaves S its take")
 end
 
 -- A looter that holds a chest's item is worth killing after it looted, as before (#767; R6's
@@ -10538,6 +10561,29 @@ do
     check(Planner.rebase(ranks, function(i) return i ~= 3 end), 2, "rebase: the best allowed")
     check(ranks[1].behind .. ranks[2].behind, "00",
           "rebase: a plan that may not be played is no measure of progress")
+end
+
+-- Over the cap, forfeits rank within one cap of the least first excess (ADR 0520; vanilla Ch9
+-- s4003 v331 T3: the plan 0.01 over forfeited the village, the one that kept it was 0.93 over).
+-- Careful cap 0.01: A 0.010 over and forfeits one; B 0.015 over, keeps it (within a cap of A);
+-- C 0.93 over, keeps it. B, then A, then C: a plan that keeps the goal for no more than the
+-- cap over the safest comes first, but a 0.93 death is never bought for it.
+do
+    local function over(x, f, key)
+        return { admitted = false, first_game_over = 0, idle = 0, first_max_exceed = x,
+                 first_sum_exceed = x, forfeits = f, fell_recruit = 0, complete = 0,
+                 green_die = 0, progress = 0, value = 0, game_over = 0, max_exceed = x,
+                 sum_exceed = x, max_die = x + 0.01, sum_die = x + 0.01, hp_left = 0, fog = 0,
+                 key = key }
+    end
+    local ranks = { over(0.010, 1, "A"), over(0.015, 0, "B"), over(0.93, 0, "C") }
+    local best = Planner.rebase(ranks, nil, 0.01)
+    check(ranks[best].key, "B", "over the cap: within a cap of the least excess, the plan that keeps the goal")
+    check(ranks[1].over_band .. ranks[2].over_band .. ranks[3].over_band, "0092",
+          "over the cap: the band is whole caps over the least excess")
+    check(Planner.outranks(ranks[1], ranks[3]), true, "over the cap: a 0.93 excess is never bought for a goal")
+    ranks = { over(0.010, 1, "A"), over(0.93, 0, "C") }
+    check(ranks[Planner.rebase(ranks, nil, 0.01)].key, "A", "over the cap: the safest, when no plan within a cap keeps it")
 end
 
 -- test_the_advance_gives_way_on_a_shared_tile (FR-016): U1 and U2 both gain the most ground at
