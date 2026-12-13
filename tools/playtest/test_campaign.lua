@@ -87,9 +87,9 @@ local function fakeGame(o)
         teamGroups = function()
             return { ["2"] = "lord", ["5"] = "mounted", ["38"] = "healer" }, { mounted = 3 }
         end,
-        needs = function(_, arms)
+        needs = function(_, arms, gives)
             g.needsAsked = (g.needsAsked or 0) + 1
-            g.arms = arms
+            g.arms, g.gives = arms, gives
             return o.chapters[g.at].needs or { demands = {}, answers = {}, strength = {} }
         end,
         deploy = function(ids) g.deployed[#g.deployed + 1] = ids; return true end,
@@ -550,6 +550,7 @@ local function test_between_deploys_shops_promotes()
     check(g.arms and g.arms[2] and g.arms[2][1] and g.arms[2][1].id, 0x10,
         "the pick is told which item arms the unarmed unit it could field")
     check(g.arms and g.arms[3], nil, "and nothing for a unit no stock item arms")
+    check(type(g.gives), "table", "the pick is also told what a donor hands over (Bot.arms' second result)")
     local who = {}
     for _, p in ipairs(g.bought) do who[#who + 1] = string.format("%d:%d", p.unit, p.item) end
     check(table.concat(who, ","), "1:108,3:108", "the shop buys for the deployed units only")

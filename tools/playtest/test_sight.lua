@@ -666,7 +666,7 @@ do
                     Board = Board, SYM = {}, map = function() return 1, 1 end }
     local sandbox, api = Sight.batching(outer)
     local s = { batch = sandbox }
-    function s.holding(u, values, fn) return Sight.holding(api, sandbox, u, values, fn) end
+    function s.holding(u, values, fn, without) return Sight.holding(api, sandbox, u, values, fn, without) end
     local addr = 0x02030400
     local function bag()
         local out = {}
@@ -689,6 +689,21 @@ do
         check(ok, false, "holding: an error in fn passes through")
         check(bag(), "8961,0,0,0,0", "holding: and the bag is as it was after it")
         check(pcall(s.holding, u, { 1, 2, 3, 4, 5 }, function() end), false, "holding: no room raises")
+        -- `without`: an item the unit handed over leaves its bag (packed again) before the others
+        -- are added, and the bag is put back on return (a donor read without its spare, #764)
+        m.w16(addr + Board.UNIT_ITEMS + 2, 0x0A20)
+        local two = { addr = addr, items = { { id = 0x01, uses = 0x23 }, { id = 0x20, uses = 0x0A } } }
+        local left
+        local n = s.holding(two, { 0x1410 }, function(copy)
+            left = bag()
+            return #copy.items .. ":" .. copy.items[1].id .. "," .. copy.items[2].id
+        end, { { id = 0x01, uses = 0x23 } })
+        check(n, "2:32,16", "holding without: the copy lists the bag less the given item, then the handed")
+        check(left, "2592,5136,0,0,0", "holding without: the game's bag is packed again")
+        check(bag(), "8961,2592,0,0,0", "holding without: and put back on return")
+        check(pcall(s.holding, two, {}, function() end, { { id = 0x77, uses = 1 } }), false,
+            "holding without: an item the bag does not hold raises")
+        m.w16(addr + Board.UNIT_ITEMS + 2, 0)
         -- an item past a gap: the packed read lists one, the game holds two
         m.w16(addr + Board.UNIT_ITEMS + 4, 0x0505)
         local packed, why = pcall(s.holding, u, { 0x1410 }, function() end)

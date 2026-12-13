@@ -246,8 +246,8 @@ end
 function M.needsArmed(api)
     local roster0 = api.roster()
     local convoy0, weighed0 = api.convoy(roster0)
-    return api.needs(roster0, api.Bot.arms(api.gold(), api.stock(), weighed0 or roster0,
-                                           convoy0 or {}))
+    local arms, gives = api.Bot.arms(api.gold(), api.stock(), weighed0 or roster0, convoy0 or {})
+    return api.needs(roster0, arms, gives)
 end
 
 local function byCharId(roster)

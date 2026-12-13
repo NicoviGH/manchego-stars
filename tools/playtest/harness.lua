@@ -4959,7 +4959,7 @@ INSPECT.campaignApi = function(game, Campaign)
     -- What the map asks of a team and how each roster unit answers it, read at the prep screen
     -- by sight.lua (the game's own checks). A demand's `rep` (a board unit) is dropped before it
     -- is returned: the record keeps the demand's id.
-    api.needs = function(roster, arms)
+    api.needs = function(roster, arms, gives)
         local sight = INSPECT.Sight.new(INSPECT.sightApi())
         local demands, byChar = sight.demands(), {}
         for _, u in ipairs(units()) do byChar[u.charId] = u end
@@ -4974,17 +4974,20 @@ INSPECT.campaignApi = function(game, Campaign)
             -- a unit the convoy or the shop will arm is read holding everything it will get
             -- (Bot.arms), since it will hold them when it fights: a convoy item at its uses, a
             -- bought one as the shop makes it
+            -- and without what it hands a unit that has none (Bot.arms' second result): a lance
+            -- given away answers nothing for the one that gave it
             local buy = arms and arms[e.charId]
-            if buy then
+            local lose = gives and gives[e.charId]
+            if buy or lose then
                 local values = INSPECT.gameCalls(function(call)
                     local out = {}
-                    for _, it in ipairs(buy) do
+                    for _, it in ipairs(buy or {}) do
                         out[#out + 1] = it.uses and (it.id | (it.uses << 8))
                             or call(SYM.MakeNewItem, { it.id })
                     end
                     return out
                 end)
-                sight.holding(byChar[e.charId], values, read)
+                sight.holding(byChar[e.charId], values, read, lose)
             else
                 read(byChar[e.charId])
             end
