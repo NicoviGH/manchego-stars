@@ -12,12 +12,17 @@ issues: [764, 510]
 and 0517 left it). No new weight: each rule reads the planner's own death cap (`Planner.CAPS`).
 
 1. **A closer forces the lead only when the take in its reach is over the cap** (`Bot.closerThreats`).
+   - Only where the closer strikes the taker at all (a strike that deals something). A closer
+     that cannot hurt it forces no lead, even where other reds reaching the tile are over the cap:
+     that is the cap's call on any turn, not the closing turn's.
    - The taker's chance to die on the tile in the closing phase is read as the closer's strike
      (`sight.strike` from `Bot.closerSide`) plus the rest of the phase there (`dieAt`, the bot's
-     exposure read, with the closer spared so it is not counted twice).
-   - The lead applies (`Goals.leads`) only when that chance is over the unit's cap (`capFor`:
-     `Planner.unitCap` on the style's cap), so the bot calls refused exactly what the planner
-     refuses. A strike that only wounds the taker leaves the closing-turn take in time, because the
+     exposure read). The closer is spared by id, so a fogged closer's ghost (a copy in the
+     threats) is not counted twice; `worstCase`, `counterOn` and `dieAt` all match a spared
+     target that way now (`sameUnit`).
+   - The lead applies (`Goals.leads`) only when that chance is over the unit's cap
+     (`Planner.capOf`, the one owner the planner's admission and the bot both ask), so the bot
+     calls refused exactly what the planner refuses. A strike that only wounds the taker leaves the closing-turn take in time, because the
      planner would play it.
    - ADR 0519 counted any damage (`takenWorst > 0`). On vanilla Ch9 s4003 (v331's careful retry, T3)
      a 5-damage, 48% strike zeroed Seth's (charId 2) take of (1,11).
@@ -28,7 +33,9 @@ and 0517 left it). No new weight: each rule reads the planner's own death cap (`
      - it may take a village or chest that closes (`Goals.takes`);
      - it has a chance on that tile now (`inTime`, the same window the jobs and the forfeit read);
      - it would have none once it has walked to the release (`late` = its turns there, as jobs.lua
-       chains a trip).
+       chains a trip);
+     - no other unit has a chance on that tile (that unit keeps it whatever this one does, as the
+       forfeit reads the tile over every taker).
    - The release's own stake (a closer release's tile, `r.tile`) is exempt.
    - The planner would forfeit that tile on the plan that marches the unit to the release, so the
      stage job does not send it. On s4003 (v331 retries), the release on pirate 152 took Vanessa
@@ -38,8 +45,13 @@ and 0517 left it). No new weight: each rule reads the planner's own death cap (`
    - Over-cap plans are banded by whole caps of first excess above the safest allowed plan. Within
      a band, fewer forfeits rank first; then the smallest excess, as before. Game over and the stall
      rule (`idle`) still come first.
-   - The band is measured from the least excess, as `behind` is from the most progress, so it is an
-     order a sort can keep.
+   - The band is measured from an anchor, as `behind` is from the most progress, so it is an order
+     a sort can keep. The anchor is the least first excess among the allowed over-cap plans of the
+     group that ranks first (the least chance of a game over, then not idle). A plan that ranks
+     behind on those is never the safest plan the band is read from.
+   - The width is the style's cap (`Planner.styleCap`), not a trainee's own (`unitCap`, 0.05 in a
+     skirmish). The band is a span of death chance read the same for every unit, while each
+     unit's excess is measured over its own cap. A cap at or below 0 sets no band.
    - Why one cap: the cap is the death chance the style accepts for any gain. A plan that keeps a
      goal for no more than that over the safest one makes the trade the style already makes under
      the cap.
@@ -76,7 +88,14 @@ plans' best:
 - `test_bot.lua` closer release: a unit in time for a dated tile is not staged; a taker of an
   undated tile still is.
 - `test_bot.lua` over the cap: within a cap of the least excess, the plan that keeps the goal; a
-  0.93 excess is never bought; with none within a cap, the safest.
+  0.93 excess is never bought; with none within a cap, the safest; an idle or game-over plan is
+  no anchor; a zero cap sets no band.
+- `test_bot.lua` over the cap, planned: the same picks through `Planner.plan`'s own rebase calls,
+  with and without the lookahead (each call site's `cap` removed fails its case).
+- `test_bot.lua` closer read: a harmless closer with another red over the cap forces no lead; a
+  fogged closer's ghost is read once.
+- `test_bot.lua` closer release: a unit is still staged when another unit is in time for its
+  dated tile.
 
 **Cost.** Item 1 adds `dieAt` per taker, per dated tile a known red closes: one strike read for
 each other red whose reach covers the tile. These are memoised in the decision's and the sight

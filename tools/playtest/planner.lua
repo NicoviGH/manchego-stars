@@ -34,7 +34,9 @@
 --      The plans are then ranked, not summed (ADR 0384): one whose protected units (every
 --      blue, and any unit whose death ends the game) each die at no more than the style's cap
 --      (M.CAPS) outranks any that does not. With none under it, the one least likely to end
---      the game is played, then the least over the cap, and it is labelled. Under the cap,
+--      the game is played, then (once the stall reading fired) one that advances, then, within
+--      one cap of the least excess, the one that forfeits fewer goals (ADR 0520), then the least
+--      over the cap, and it is labelled. Under the cap,
 --      the plan that forfeits fewer goals for good (the completion ledger, goals.lua), then
 --      the likelier win, then the more turns gained toward each unit's goal, then the judged
 --      score.
@@ -325,6 +327,14 @@ function M.unitCap(style, cap, charId)
     end
     return cap
 end
+-- The style's cap (M.CAPS), raising on a style with none.
+function M.styleCap(style)
+    return M.CAPS[style.aggression]
+        or error("planner.lua: no risk cap for style " .. tostring(style.aggression))
+end
+-- The cap `charId` is admitted at under `style`: the one owner the planner's admission and
+-- Bot's closer read (capFor) both ask.
+function M.capOf(style, charId) return M.unitCap(style, M.styleCap(style), charId) end
 
 -- Whether death chance `d` is within `cap`: a sum of branch products can land a few ulps over a
 -- chance that is at the cap, and that is not an excess.
@@ -478,14 +488,36 @@ function M.steered(best, pool)
     return false
 end
 
--- `cap` (the style's, M.CAPS) also sets each over-cap rank's `over_band` (ADR 0520): the whole
--- caps its first excess (first_max_exceed) is above the least among the allowed over-cap ranks,
--- measured from that least as `behind` is, so it is an order a sort keeps. Nil cap: none set.
+-- `cap` (the style's, M.styleCap) also sets each over-cap rank's `over_band` (ADR 0520): the
+-- whole caps its first excess (first_max_exceed) is above the anchor, the least first excess
+-- among the allowed over-cap ranks of the group M.outranks puts first (the least chance of a
+-- game over, then not idle): a plan that ranks behind on those is never the safest the band is
+-- read from. Measured from that anchor as `behind` is from the most progress, so it is an
+-- order a sort keeps; a rank below it is band 0. The width is the style's cap, not a trainee's
+-- own (M.unitCap): the band is a span of death chance, read the same for every unit. Nil or
+-- non-positive cap: none (a band an earlier call set is cleared, so every call says the same).
 function M.rebase(ranks, ok, cap)
     local top, least
+    if cap and cap <= 0 then cap = nil end
+    local over = {}
     for i, r in ipairs(ranks) do
         if (not ok or ok(i)) and (not top or r.progress > top) then top = r.progress end
-        if cap and (not ok or ok(i)) and not r.admitted and r.first_max_exceed
+        if cap and (not ok or ok(i)) and not r.admitted and r.first_max_exceed then
+            over[#over + 1] = r
+        end
+    end
+    local go, idle
+    for _, r in ipairs(over) do
+        local g = r.first_game_over or 0
+        if not go or g < go - M.DUST then go = g end
+    end
+    for _, r in ipairs(over) do
+        if math.abs((r.first_game_over or 0) - go) <= M.DUST then
+            idle = math.min(idle or 1, r.idle or 0)
+        end
+    end
+    for _, r in ipairs(over) do
+        if math.abs((r.first_game_over or 0) - go) <= M.DUST and (r.idle or 0) == idle
             and (not least or r.first_max_exceed < least) then
             least = r.first_max_exceed
         end
@@ -494,8 +526,10 @@ function M.rebase(ranks, ok, cap)
     local best
     for _, r in ipairs(ranks) do
         r.behind = math.floor(top - r.progress + M.DUST)
+        r.over_band = nil
         if cap and r.first_max_exceed then
-            r.over_band = math.max(0, math.floor((r.first_max_exceed - (least or 0)) / cap + M.DUST))
+            local above = r.first_max_exceed - (least or 0)
+            r.over_band = math.max(0, math.floor(above / cap + M.DUST))
         end
     end
     for i, r in ipairs(ranks) do
@@ -1298,10 +1332,9 @@ function M.plan(Bot, board, sight, style, opts)
     local gated = opts and opts.gated
     local W = M.WEIGHTS[style.aggression]
     if not W then error("planner.lua: no weights for style " .. tostring(style.aggression)) end
-    local cap = M.CAPS[style.aggression]
-    if not cap then error("planner.lua: no risk cap for style " .. tostring(style.aggression)) end
+    local cap = M.styleCap(style)
     -- each unit's own cap (a trainee's in a skirmish, M.unitCap)
-    local function capOf(charId) return M.unitCap(style, cap, charId) end
+    local function capOf(charId) return M.capOf(style, charId) end
     -- the units this retry remembers losing on this turn or later (Timeline.lossesFrom): a
     -- player who lost one to a trap set a turn or two before reads it further ahead on the
     -- retry. The lookahead reads them on every decision until then. A protected one's admission
@@ -1505,10 +1538,11 @@ function M.plan(Bot, board, sight, style, opts)
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
     -- p.opens = nil), so a 0 here is the goal out of its window: no taker there by its deadline
     -- (ADR 0450), nor, on a tile a known red closes, before the closing turn when a take in that
-    -- red's reach is over the cap (Goals.leads, ADR 0519, 0520: the plan that spends the last turn of that lead is
-    -- the one that loses it, not the later one left only a take inside the closer's reach)
-    -- -> { [goal id] = { before, after } }, `before` the decision's. Empty (no read at all) when the
-    -- ledger has no such row.
+    -- red's reach is over the cap (Goals.leads, ADR 0519, 0520: the plan that spends the last
+    -- turn of that lead is the one that loses it, not the later one left only a take inside the
+    -- closer's reach)
+    -- -> { [goal id] = { before, after } }, `before` the decision's. Empty (no read at all) when
+    -- the ledger has no such row.
     local dated = {}
     do
         local feasible = {}

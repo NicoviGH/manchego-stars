@@ -92,6 +92,13 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0520 (#764): a known closer forces the lead only when the take in its reach
+    # is over the taker's death cap, not on any damage its strike deals; and over the cap the
+    # least excess no longer comes straight after the stall rule (forfeits rank within a cap)
+    r'\bany damage is a threat\b',
+    r'\bwhen (?:the|that) red would strike\b',
+    r'\bwhether the closer strikes a taker\b',
+    r'\bis played, then the least over the cap\b',
     # retired by ADR 0514 (#764): a skirmish's escorts are the strongest, not the least above
     # the curve
     r'\bleast (far )?above the curve\b',
