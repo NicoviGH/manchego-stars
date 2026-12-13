@@ -929,6 +929,59 @@ end
 -- a plan's identity as one string: the dedupe's and the rank's stable key
 local function planKey(st) return table.concat(keysOf(st), " ") end
 
+-- Whether plan `a` is plan `b` but for one unit's wait tile: the same acts in the same order,
+-- the one difference a wait of one unit at another tile, and every protected unit's death
+-- chance the same. Playing it tells the judge nothing the other did not. Pure.
+local function waitCopy(a, b)
+    if #a.acts ~= #b.acts then return false end
+    local diff
+    for i, x in ipairs(a.acts) do
+        local y = b.acts[i]
+        if key(x) ~= key(y) then
+            if x.act ~= "wait" or y.act ~= "wait" or x.unitId ~= y.unitId
+                or (diff and diff ~= x.unitId) then return false end
+            diff = x.unitId
+        end
+    end
+    if not diff then return false end
+    local die = {}
+    for _, pr in ipairs(a.protected or {}) do die[pr.id] = pr.die end
+    for _, pr in ipairs(b.protected or {}) do
+        if math.abs((die[pr.id] or 0) - pr.die) > M.DUST then return false end
+    end
+    return true
+end
+-- The finalists (ADR 0530): the best `n` of `sts` (the complete plans judged, in rank order)
+-- that tell the judge something. A plan that is a finalist's copy but for one unit's wait tile
+-- (waitCopy) is passed over, so the slots reach a plan that differs. Where no plan is admitted
+-- (the fallback), the plan with the least summed death chance is a finalist too, in the last
+-- slot, if no finalist has it. Never more than `n`. Only the playout judge picks so: the
+-- lookahead's second phase has our units stand still, so a wait tile does tell its plans apart.
+-- Pure. -> list of states
+function M.finalists(sts, n)
+    local out = {}
+    for _, st in ipairs(sts) do
+        if #out >= n then break end
+        local copy = false
+        for _, f in ipairs(out) do
+            if waitCopy(st, f) then copy = true break end
+        end
+        if not copy then out[#out + 1] = st end
+    end
+    if #out > 0 and not out[1].rank.admitted then
+        local least
+        for _, st in ipairs(sts) do
+            if not least or st.rank.sum_die < least.rank.sum_die - M.DUST then least = st end
+        end
+        local has = false
+        for _, f in ipairs(out) do
+            if f.rank.sum_die <= least.rank.sum_die + M.DUST then has = true end
+        end
+        if not has then out[math.min(#out + 1, n)] = least end
+    end
+    return out
+end
+
 -- whether act `x` comes before `y` by its own score, its key breaking a tie: the one order the
 -- beam's step retry, a job's waits, the goal acts and the win's mirror (ADR 0492) pick acts by
 local function betterOwn(x, y)
@@ -4708,8 +4761,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         cost.steered = M.steered(best, pool) or nil
     end
-    -- The playout judge (PT_PLAYOUT, #764, ADR 0512): the finalists (the best M.FINAL plans
-    -- judged, by rank, as the lookahead's) are each played through the game's own enemy phase
+    -- The playout judge (PT_PLAYOUT, #764, ADR 0512): the finalists (M.finalists: the best
+    -- M.FINAL plans judged, by rank, wait-tile copies passed over, ADR 0530) are each played through the game's own enemy phase
     -- (opts.playout: harness's INSPECT.playout), cut and rewound, M.PLAYOUT_DICE times. Dice k
     -- plays the way of the plan's own rolls its stratum falls in (M.wayAt: the ways the judge
     -- split, by their chances) with the enemy phase's seed k, the same seeds for every finalist,
@@ -4725,9 +4778,19 @@ function M.plan(Bot, board, sight, style, opts)
             return M.outranks(judgedPlans[x].st.rank, judgedPlans[y].st.rank)
         end)
         local clock, rows, failed = os.clock(), {}, nil
-        local nFinal = math.min(M.FINAL, #idx)
-        for i = 1, opts.playoutAll and #idx or nFinal do
-            local st = judgedPlans[idx[i]].st
+        local ranked = {}
+        for i, j in ipairs(idx) do ranked[i] = judgedPlans[j].st end
+        local finals = M.finalists(ranked, M.FINAL)
+        local nFinal = #finals
+        if opts.playoutAll then   -- the plans past the finalists follow them, in rank order
+            local is = {}
+            for _, f in ipairs(finals) do is[f] = true end
+            for _, st in ipairs(ranked) do
+                if not is[st] then finals[#finals + 1] = st end
+            end
+        end
+        for i = 1, #finals do
+            local st = finals[i]
             local row = M.playoutRow(st, gameOver, function(plan, k, ids)
                 if seizesIn(st) then return { dead = {} } end
                 return opts.playout(plan, M.playoutSeed(opts.playoutSeed or 0, k), ids)

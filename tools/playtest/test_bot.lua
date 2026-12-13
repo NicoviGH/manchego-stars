@@ -1286,6 +1286,36 @@ do
     check(Planner.playoutPick({ r3, r1 }), r1, "playoutPick: a game over loses to any deaths")
 end
 
+-- Planner.finalists (ADR 0530): the slots go to plans that differ, not to one plan's wait-tile
+-- copies; in a fallback the plan with the least deaths is one.
+do
+    local function plan(name, waitAt, die, admitted)
+        return { name = name, rank = { admitted = admitted, sum_die = die },
+                 protected = { { id = 1, die = die } },
+                 acts = { { unitId = 1, act = "attack", move = { x = 2, y = 2 }, targetId = 9 },
+                          { unitId = 2, act = "wait", move = { x = waitAt, y = 3 } } } }
+    end
+    local function names(l)
+        local o = {}
+        for i, st in ipairs(l) do o[i] = st.name end
+        return table.concat(o, ",")
+    end
+    local diff = plan("diff", 0, 0.5, true)
+    diff.acts[1].targetId = 8
+    local ranked = { plan("a", 4, 0.5, true), plan("b", 5, 0.5, true), plan("c", 6, 0.5, true),
+                     diff }
+    check(names(Planner.finalists(ranked, 3)), "a,diff", "finalists: wait-tile copies give way to the distinct plan")
+    -- a copy with another death chance is a different outcome, kept
+    local other = plan("other", 7, 0.2, true)
+    check(names(Planner.finalists({ ranked[1], other }, 4)), "a,other", "finalists: another death chance is no copy")
+    -- the fallback: the least summed deaths joins if no finalist has it
+    local fb = { plan("a", 4, 0.9, false), plan("b", 5, 0.9, false), plan("c", 6, 0.8, false),
+                 plan("d", 7, 0.7, false), plan("least", 8, 0.1, false) }
+    fb[3].acts[1].targetId, fb[4].acts[1].targetId, fb[5].acts[1].targetId = 5, 6, 7
+    check(names(Planner.finalists(fb, 3)), "a,c,least", "finalists: a fallback keeps the least-deaths plan, count kept")
+    check(names(Planner.finalists({ fb[1], fb[5] }, 4)), "a,least", "finalists: the least-deaths plan already in is not added twice")
+end
+
 -- Every weapon the Weapon Select menu lists is asked (sight.weapons), not the equipped one
 -- alone (audit 9): a sword (1) and a javelin (1-2) in the bag, the javelin strikes an enemy two
 -- tiles off; where both reach, the act's slot is the weapon whose forecast wins.
