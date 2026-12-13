@@ -11206,6 +11206,48 @@ do
     check(a and a.act, "seize", "already on the board: a goal of the board's own unit, not a pending one")
 end
 
+-- A pending recruit whose only talker the jobs refuse (the hire costs more than the style rates a
+-- unit: the Talk job's net is below 0) stays in the ledger and still holds the win (ADR 0521,
+-- 0436): the gate is the planner's worth and forfeit read, not whether the goal can be had. A
+-- village the jobs refuse its only taker stays in the ledger the same way.
+do
+    local function run(price)
+        local L = blue(0x01, 0, 4, 3, { charId = 0x0F, minRange = false })
+        local Z = red(0x83, 14, 14, { minRange = false })
+        local o = {
+            objective = { kind = "seize", tile = { x = 4, y = 4 }, lord = 0x0F },
+            reach = { [0x01] = tiles({ 4, 3 }, { 4, 4 }, { 4, 2 }) },
+            talk = { [0x01] = { ["arrival:14"] = true } },
+            price = price and { [0x01] = { ["arrival:14"] = price } } or nil, gold = 100000,
+            closings = { ["unit:arrival:14"] = 9 },
+            field = function(t)
+                local f = {}
+                for y = 0, 15 do
+                    f[y] = {}
+                    for x = 0, 15 do f[y][x] = math.abs(x - t.x) + math.abs(y - t.y) end
+                end
+                return f
+            end,
+            enemyPhase = function() return {} end,
+        }
+        local board = boardOf(L, Z)
+        local owed = { { charId = 14, x = 9, y = 9, turn = 5 } }
+        local a, plan = Planner.plan(B, board, sightOf(o), style("even"), { pending = owed })
+        local _, ctx = B.candidates(board, sightOf(o), style("even"), { pending = owed })
+        return a, plan, ctx
+    end
+    local a, plan, ctx = run(nil)
+    local pend = { id = "recruit:arrival:14", kind = "recruit", unitId = "arrival:14",
+                   tile = { x = 9, y = 9 }, closes = 5 }
+    check(ctx.jobRefuses(ctx.blues[1], pend), false, "refused recruit: the free Talk is a job")
+    local a2, plan2, ctx2 = run(9980)
+    check(ctx2.jobRefuses(ctx2.blues[1], pend), true, "refused recruit: the dear hire is no job")
+    check(plan2 and plan2.ledger[1] and plan2.ledger[1].id .. " " .. plan2.ledger[1].status,
+          "recruit:arrival:14 feasible", "refused recruit: still in the ledger")
+    check(a2 and a2.act ~= "seize" and plan2 and not plan2.seizes, true,
+          "refused recruit: the win is still held")
+end
+
 -- test_a_pending_recruit_is_met_at_the_tile_nearest_its_arrival_a_talker_can_reach (#683, ADR 0436):
 -- a recruit that lands where no talker can walk (ch13's Cormag, over a cliff) is a goal at the
 -- tile nearest it the talker's own field reaches, and none when the talker reaches nothing.
@@ -11966,6 +12008,41 @@ do
           "loss: a way that costs the death it is worth is no job")
 end
 
+-- A dated recruit is refused the talker whose Talk is no job (ADR 0521), planned end to end: the
+-- same board as the danger test above, T leaving after enemy phase 4. A alone is killed on its
+-- way (no job), so the recruit's read before is 0; C alone, on a safe way, reads in time.
+do
+    local T = blue(0x30, 5, 0, 0, { faction = "green" })
+    local E = red(0x81, 3, 2, { minRange = 1, maxRange = 1 })
+    local A = blue(0x01, 0, 8, 0, { minRange = false })
+    local C = blue(0x02, 1, 0, 9, { minRange = false })
+    local function beforeOf(U, uid)
+        local o = { reach = { [0x01] = tiles({ 8, 0 }), [0x02] = tiles({ 0, 9 }),
+                              [0x81] = tiles({ 3, 1 }) },
+                    talk = { [uid] = { [0x30] = true } }, danger = { ["3,0"] = 1 },
+                    closings = { ["unit:48"] = 4 },
+                    fc = { [0x01] = { [0x81] = { ["3,0"] = fc {
+                        takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
+                    field = function(goal)
+                        local f = {}
+                        for y = 0, 9 do
+                            f[y] = {}
+                            for x = 0, 14 do
+                                f[y][x] = math.abs(x - goal.x) + math.abs(y - goal.y)
+                            end
+                        end
+                        return f
+                    end }
+        local _, plan = Planner.plan(B, boardOf(U, T, E), sightOf(o), style("careful"))
+        for _, w in ipairs(plan and plan.goalWorth or {}) do
+            if w.id == "recruit:48" then return w.before end
+        end
+    end
+    check(beforeOf(A, 0x01), 0, "refused recruit: a talker killed on its way leaves the read at 0")
+    check((beforeOf(C, 0x02) or 0) > 0, true,
+          "refused recruit: a talker the jobs play reads in time")
+end
+
 -- test_a_talk_job_is_worth_its_best_meeting (#766, vanilla Ch14 s4002 `h766c`): T walks to (7,0),
 -- then to (0,9), and leaves after the third enemy phase. A (MOV 5, at (0,0)) meets him first at
 -- (7,0), but its march stops on (5,0) on the way, where E kills it for sure; it meets him later
@@ -12051,6 +12128,61 @@ do
     check(lossOf({ ["3,0"] = 1 }) > 0, true, "door: the way through the door is priced by its danger")
     check(lossOf({ ["7,0"] = 1 }, "7,0") > 0, true, "door: the leg past the door is priced from its join tile")
     check(lossOf({}), 0, "door: a safe way through the door costs nothing")
+end
+
+-- test_a_job_the_assignment_refuses_is_refused_to_the_goal_read (ADR 0521): the door's chest, now
+-- closing after enemy phase 4. A's way there is killed on for sure (net below 0: no job), so
+-- Bot.candidates' ctx.jobRefuses holds A out of the dated chest goal Goals.list marks, and the
+-- planner's worth row for the chest reads `before` 0; on a safe way (a job) it reads in time.
+-- End to end: the price key (Bot.jobKey) and the goal's id must match for the row to move.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false, mov = 3 })
+    local E = red(0x81, 3, 2, { minRange = 1, maxRange = 1 })
+    local function sightWith(danger)
+        return sightOf({
+            reach = { [0x01] = tiles({ 0, 0 }), [0x81] = tiles({ 3, 1 }) },
+            field = fieldsOf {
+                ["7,0"] = { ["6,0"] = 1, ["7,0"] = 0 },
+                ["5,0"] = { ["0,0"] = 5, ["1,0"] = 4, ["2,0"] = 3, ["3,0"] = 2, ["4,0"] = 1,
+                            ["5,0"] = 0, ["6,0"] = 1, ["7,0"] = 2 },
+            },
+            doors = { { x = 5, y = 0 } }, obstacles = {}, openers = { [0x01] = true },
+            explorable = { { x = 7, y = 0, kind = "chest" } },
+            canExplore = { [0x01] = { ["7,0"] = "chest" } },
+            closings = { ["7,0"] = 4 },
+            danger = danger,
+            fc = { [0x01] = { [0x81] = { ["3,0"] = fc {
+                takenHit = 100, takenDmg = 99, takenHits = 1 } } } },
+        })
+    end
+    local function ctxOf(danger)
+        local _, ctx = B.candidates(boardOf(A, E), sightWith(danger), style("careful"))
+        return ctx
+    end
+    local function beforeOf(danger)
+        local _, plan = Planner.plan(B, boardOf(A, E), sightWith(danger), style("careful"))
+        for _, w in ipairs(plan and plan.goalWorth or {}) do
+            if w.id == "chest:7,0" then return w.before end
+        end
+    end
+    local goal = { id = "chest:7,0", kind = "chest", tile = { x = 7, y = 0 }, closes = 4 }
+    check(ctxOf({ ["3,0"] = 1 }).jobRefuses(A, goal), true, "refused: a way killed on is no job")
+    check(ctxOf({}).jobRefuses(A, goal), false, "refused: a safe way is a job")
+    check(ctxOf({ ["3,0"] = 1 }).jobRefuses({ id = 0x01, acted = true }, goal), false,
+          "refused: an acted unit is not judged")
+    check(beforeOf({ ["3,0"] = 1 }), 0,
+          "refused, planned: the chest's read before is 0 through a refused taker")
+    check((beforeOf({}) or 0) > 0, true,
+          "refused, planned: the control, a taker the jobs play, reads in time")
+    local function listed(danger)
+        local _, plan = Planner.plan(B, boardOf(A, E), sightWith(danger), style("careful"))
+        for _, r in ipairs(plan and plan.ledger or {}) do
+            if r.id == "chest:7,0" then return r.status end
+        end
+    end
+    check(listed({ ["3,0"] = 1 }), "feasible",
+          "refused, planned: the refused chest is still in the ledger")
+    check(listed({}), "feasible", "refused, planned: the control is in the ledger")
 end
 
 -- test_a_claimed_recruit_is_sent_its_claimed_talker: the style claims T for C (`by`), and A is

@@ -3470,11 +3470,35 @@ local function sendWorth(ctx, u, t, from)
     return t.gold * c - loss, c, turns
 end
 
--- Whether sending `u` to open tile `t` is a job: it gets there in time, and the trip is worth
--- the death on its way (sendWorth's net of routeLoss). `from` as sendWorth's.
+-- The one test of a village or chest job: it gets there in time (chance above 0), and the trip is
+-- worth the death on its way (net, sendWorth's, 0 or above). worthSending's, and jobRefuses' on a
+-- recorded price.
+local function tileJob(c, net) return c > 0 and net >= 0 end
+
+-- The one test of a Talk job: its net (talkWorth's, which floors it at 0, so 0 is no job) is above
+-- 0. The talk assignment's, and jobRefuses' on a recorded price.
+local function talkJob(net) return net > 0 end
+
+-- Whether sending `u` to open tile `t` is a job (tileJob on sendWorth's read). `from` as
+-- sendWorth's.
 local function worthSending(ctx, u, t, from)
     local v, c = sendWorth(ctx, u, t, from)
-    return c > 0 and v >= 0
+    return tileJob(c, v)
+end
+
+-- Whether the jobs refuse `u` the dated goal `g` of Goals.list (a village, chest or recruit): this
+-- decision's price of that (unit, goal) pair, the first job exploring priced for each actor whose
+-- march reaches it (ctx.jobPrices, written before the planner lists the goals, so no cycle), is no
+-- job (tileJob, talkJob). Goals.list hands it to the planner's goal read (Goals.chance), which
+-- leaves that taker out unless the plan brings it nearer (ADR 0521). A unit that has acted, or one
+-- with no price (the jobs judged nothing), is not refused.
+local function jobRefuses(ctx, u, g)
+    if u.acted then return false end
+    local rec = g.kind == RECRUIT
+    local p = ctx.jobPrices[jobKey(u.id, rec and g.unitId or g.id, g.tile.x, g.tile.y)]
+    if not p then return false end
+    if rec then return not talkJob(p.net) end
+    return not tileJob(p.chance, p.net)
 end
 
 -- Whether the goal tile `t` is barred for unit `id` (the goals units are blocked from).
@@ -4346,7 +4370,7 @@ local function exploring(ctx, sent, barred, triedIn)
             -- not marched on (#766). A ranking, not a ban (ADR 0396): the Talk stays offered, and
             -- the planner may still play it, the hire charged (st.priced)
             local net, turns, at = talkWorth(ctx, p.u, t, recruitGoal[t.id])
-            if net > 0 then
+            if talkJob(net) then
                 talkPairs[#talkPairs + 1] = { t = t, u = p.u, d = p.d, v = net, turns = turns,
                                               at = at }
             end
@@ -5069,6 +5093,7 @@ function M.candidates(board, sight, style, opts)
     -- reads: the plan's forfeit reads the board's own
     if not (opts and opts.only) then closerThreats(ctx) end
     ctx.releases = not (opts and opts.only) and M.urgentFirst(releasesOf(ctx)) or {}
+    ctx.jobRefuses = function(u, g) return jobRefuses(ctx, u, g) end
     -- each unit's way to the objective, for the goals (goals.lua)
     ctx.objectiveTile = function(u) return objectiveTile(ctx, u, sight.objective) end
     -- A unit sent where it has had no step nearer since an earlier turn is sent again,
