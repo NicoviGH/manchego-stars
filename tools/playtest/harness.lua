@@ -4130,7 +4130,7 @@ INSPECT.blueGrowth = function()
         g.charId, g.onField, g.dead = u.charId, u.onField and not u.dead, u.dead or nil
         -- the weapons it holds, for what a skirmish spent (Bot.weaponUse)
         g.items = {}
-        for _, it in ipairs(u.items or {}) do
+        for _, it in ipairs(BOARD.items(u.addr)) do
             local f = INSPECT.itemFacts(it.id)
             if f.kind == "weapon" and not f.staff then
                 g.items[#g.items + 1] = { id = it.id, uses = it.uses, usePrice = f.usePrice }
