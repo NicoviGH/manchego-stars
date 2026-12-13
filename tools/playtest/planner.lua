@@ -1492,20 +1492,20 @@ function M.plan(Bot, board, sight, style, opts)
     -- down (TalkCommandUsability lists units on the map), so its goal is at its carrier's tile
     -- and a turn later (GAMMA) while carried; at the drop tile once dropped. `kills`: read it
     -- as a plan that kills its looter would, whatever `st` does to it (the ledger's read)
-    local function chanceOf(st, g, pos, read, kills)
+    local function chanceOf(st, g, pos, read, kills, ungated)
         -- the looter that closes the tile dies in the plan: the tile stays open (ADR 0483;
         -- vanilla Ch16's east thief looted (20,5) while no strike on it was worth anything)
         if g.closer and (kills or st.gone[g.closer]) then g = keptOf(g) end
         local c = g.kind == "recruit" and (st.carry or {})[g.unitId]
         read = read or turnsOn(st, pos)
-        if not c then return Goals.chance(g, pos, Goals.GAMMA, read) end
+        if not c then return Goals.chance(g, pos, Goals.GAMMA, read, ungated) end
         local at, late = c, 1
         if c.by then
             at, late = pos[c.by] or byId[c.by] or g.tile, Goals.GAMMA
         end
         local moved = copy(g)
         moved.tile = { x = at.x, y = at.y }
-        return Goals.chance(moved, pos, Goals.GAMMA, read) * late
+        return Goals.chance(moved, pos, Goals.GAMMA, read, ungated) * late
     end
     -- `open`: the ledger's read, each goal a looter closes read as a plan that kills it would
     -- (keptOf). A goal its looter closes before any taker arrives reads 0 on the decision's
@@ -1516,13 +1516,16 @@ function M.plan(Bot, board, sight, style, opts)
     -- the looter at this decision is no test: the units that can have often acted by the
     -- turn's last replan (k764o lost both chests so). The hold on the win is bounded as any
     -- row's: the looter's loot ends the goal, and a row no unit nears stalls (ctx.quietGoals)
-    local before, open = {}, {}
+    local before, open, can = {}, {}, {}
     do
         local pos = positions(start)
         local read = turnsOn(start, pos)
         for _, g in ipairs(goals) do
             before[g.id] = chanceOf(start, g, pos, read)
-            open[g.id] = g.closer and chanceOf(start, g, pos, read, true) or before[g.id]
+            -- the goal's reach, every taker (ungated): what the ledger lists and the win waits on
+            -- is whether it can still be had, not whether the jobs would send a taker (ADR 0521)
+            can[g.id] = chanceOf(start, g, pos, read, nil, true)
+            open[g.id] = g.closer and chanceOf(start, g, pos, read, true, true) or can[g.id]
         end
     end
     -- the completion ledger (FR-014): what is still to get at this decision, for the rank's
@@ -1662,7 +1665,7 @@ function M.plan(Bot, board, sight, style, opts)
     do
         local open = 0
         for _, g in ipairs(goals) do
-            if g.kind ~= "objective" then open = open + Goals.worth(g, W) * before[g.id] end
+            if g.kind ~= "objective" then open = open + Goals.worth(g, W) * can[g.id] end
         end
         local now = W.death * (1 - Goals.GAMMA)
         start.bossWant = now / (now + open)

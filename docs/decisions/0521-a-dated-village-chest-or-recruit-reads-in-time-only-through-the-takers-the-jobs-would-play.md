@@ -19,8 +19,8 @@ not react and lost the goal.
 
 **Measured.** On the v331 lap's s4003 Ch9 traces (12 attempts,
 `diag9b/trace-vanilla-10-a1..a12.jsonl` in the session scratchpad, not the store): 17 of 120 dated,
-feasible village or chest rows (plan record by goal) read in time with no job of net above 0 (10 of
-75 by turn and goal); all 155 recruit rows (`recruit:arrival:18`, whose Talk net is below 0 in every
+feasible village or chest rows (plan record by goal) read in time with no job of net above 0 (of
+75 (turn, goal) keys, 10 where every plan record is bad and 13 where any is); all 155 recruit rows (`recruit:arrival:18`, whose Talk net is below 0 in every
 record) did. Example, `trace-vanilla-10-a3`, turn 1: (11,15) reads 0.76 through charId 6 alone, job
 net -18270. (An earlier note said "17 of 142"; the count of 142 does not reproduce, 120 does.)
 
@@ -37,13 +37,29 @@ net -18270. (An earlier note said "17 of 142"; the count of 142 does not reprodu
    it starts with (`nearerThanStart`, `arrive`'s turns, the read the chance itself takes). A unit
    that stands, waits, steps sideways or walks away is not read; a plan that walks it nearer is,
    and the cap judges the death on the way, as before.
-3. Not refused: a unit that has acted; a unit the jobs never priced (no price, no verdict); an
+3. The gate is for the chance the planner's worth and forfeit read (`before`, `reached`, a plan's
+   `after`). Whether a goal is still listed and held is the ungated reach (`Goals.chance`'s
+   `ungated`, `can[]` in the planner): the ledger row, the win's hold (ADR 0436, `forfeited`'s
+   "can still be had") and the win's want against what is open (`bossWant`) read every taker, as
+   before. Otherwise a pending recruit whose talkers are all refused (the v331 `recruit:arrival:18`)
+   left the ledger and the win stopped waiting for it.
+4. Not refused: a unit that has acted; a unit the jobs never priced (no price, no verdict); an
    undated goal.
-4. Not gated, by reason: the held loot goals (`M.LOOT`). Their takers are every unit, and their
+5. Not gated, by reason: the held loot goals (`M.LOOT`). Their takers are every unit, and their
    job is the stage job's release (`sendStagers`), which makes no price per (unit, goal) to
    reuse; there is no net to read, and none is made up here.
-5. `inTime` (the jobs' own read) builds its own one-taker goal, which has no `refused`, so the
+6. `inTime` (the jobs' own read) builds its own one-taker goal, which has no `refused`, so the
    jobs never read the gate.
+
+**Why a Talk is refused and Amelia is still recruited.** `talkWorth` (bot.lua:3425) nets the
+recruit's worth less `lossOf` (bot.lua:3393), `routeLoss` (bot.lua:3378) x W.death, the death on the
+whole way to the meeting. In the v331 and tj3 records that loss reads 1000 (a certain death) on
+turns 1 to 5 (net -658, charId 1; -546 and -342, charId 4), for the trip is priced against the
+enemies where they stand now, many turns before the unit gets there. On turn 9 it falls to 928 and
+on turn 10, once adjacent, to 0: net +1000, a job. Franz (charId 4) then talked on turn 10 by the
+planner's own Talk act. So the Talk was a job only once the unit was beside Amelia. That reads the
+far Talk job as undervalued (a multi-turn way priced by present enemy reach, bot.lua:3378); it is
+not fixed here.
 
 **The five tests (ADR 0396).** The quantity is the jobs' own net. Nothing is barred: a refused unit
 can still be moved by a plan. No unit, tile or chapter is named; it holds on any objective and style.
@@ -53,6 +69,10 @@ One owner each: the verdicts are `tileJob` and `talkJob`, the gate `Goals.chance
 - `test_goals.lua` "refused": standing, waiting, one tile sideways and farther all read 0, nearer
   reads in time; an undated goal is not gated; a dated recruit is gated too. With the first
   version of the gate (a taker off its start tile counts) sideways read 0.96 and farther 0.82.
+- `test_bot.lua` "a pending recruit whose only talker the jobs refuse" (a dear hire), and the
+  refused chest of the next case, stay in the plan's ledger, and the recruit still holds the
+  Seize; with `planner.lua`'s `ungated` reads reverted all three fail (no ledger row, the Seize
+  played).
 - `test_bot.lua` "a job the assignment refuses", end to end: `Bot.candidates` to `ctx.jobRefuses`
   to `Goals.list` to the planner's worth row, whose `before` is 0 for a danger-killed taker and
   above 0 for the safe control; with the price key broken (the goal's id plus a letter) the row
@@ -81,6 +101,11 @@ Three laps: `tj1` (the first gate, recruits gated, a unit off its start tile cou
 - tj3: (11,15) was taken by Vanessa on turn 3 in attempt 1 and by nobody in attempts 2 and 3;
   (1,11) by Seth on turn 4, 7 and 7. tj3 plays as tj1 did (same deaths, same turns in attempts 1
   and 2): gating recruits changes the picks the first gate's recruit read changed.
+- tj4 (the ledger and the win's hold ungated, the final rule): the T1 to T3 ledgers list
+  `recruit:arrival:18` again, as main's and tj2's do (tj3's dropped it), and the three attempts play
+  as tj3's did: won in 15, 18 and 16 turns, the same deaths (Vanessa turn 4, 1.5%; Artur turn 5,
+  8.9%), (11,15) taken only in attempt 1 (Vanessa, turn 3), (1,11) by Seth on turns 4, 7 and 7,
+  Amelia joined in attempt 3 (turn 10).
 - Main (v332, no change) fails this start too: the lap's 12 attempts were all unclean. The one clean
   win, dl3's attempt 1, was on a different run of the bot and does not stand for main.
 

@@ -53,7 +53,9 @@
 -- least phase 1) is 0 for it, and so is a take on a tile's closing turn that its closer would
 -- strike (M.leads, ADR 0519). Over the takers, the expected best as each lives (alive), the
 -- best first. A dated goal of M.list leaves out a taker the jobs refuse (`goal.refused`) unless
--- the plan leaves it fewer turns from the goal than it starts with (ADR 0521).
+-- the plan leaves it fewer turns from the goal than it starts with (ADR 0521); `ungated` (the
+-- fifth argument) reads every taker, the reach the ledger and the win's hold ask: whether the
+-- goal can still be had, not whether a job would go for it.
 --
 -- Goals.ledger(goals, sight, style, ctx, chances) -> { row }, the completion ledger (FR-014):
 -- at the decision, every goal of Goals.list's still to get (the objective's ways there are the
@@ -902,7 +904,7 @@ local function nearerThanStart(goal, u, p, turnsTo)
     return t0 == nil or M.nearer(t, t0)
 end
 
-function M.chance(goal, pos, gamma, turnsTo)
+function M.chance(goal, pos, gamma, turnsTo, ungated)
     local options = {}
     for _, u in ipairs(goal.takerUnits) do
         local p = pos[u.id]
@@ -910,7 +912,7 @@ function M.chance(goal, pos, gamma, turnsTo)
         -- chance, read per way of the phase (planner.lua, #711: a thief's steal of its last
         -- opener), where p.alive x (1 - robbed) would count a way that kills the holder twice
         local alive = p and (goal.kind == "chest" and p.opens or p.alive or 1)
-        local idle = p and goal.refused and goal.refused[u.id]
+        local idle = p and not ungated and goal.refused and goal.refused[u.id]
             and not nearerThanStart(goal, u, p, turnsTo)
         if p and alive > 0 and not idle then
             -- p.late: the turns a chain of jobs already spends before this one (jobs.lua), so
