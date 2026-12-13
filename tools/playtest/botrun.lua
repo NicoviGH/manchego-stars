@@ -1932,6 +1932,8 @@ function M.run(api)
                 game_over = sight.objective and sight.objective.gameOver })
         lords = Bot.gameOver(sight)
         local seen, waitUntil = {}, nil
+        -- the turn-event guards the scan could not read are in the record (guard_unread)
+        local guardsHeard = false
         -- the plan that committed to the enemy phase: this phase's last (FR-003)
         local commit
         -- the plan that last moved each blue unit this turn (unit slot -> plan): kept beside an
@@ -2099,7 +2101,15 @@ function M.run(api)
             -- inside one is not kept, so every plan would scan again), at the first phase: the
             -- scan reads the flags of its first call, and an event that has run has set its own,
             -- so a later first call would miss it (M.timedArrival reads it for every arrival)
-            if sight.scriptedUnits then sight.scriptedUnits() end
+            if sight.scriptedUnits and not guardsHeard then
+                guardsHeard = true
+                -- each turn-event guard the scan could not read (M.scriptEffects' unread, ADR
+                -- 0525), once an attempt: its loads count as made whichever way the game goes
+                for _, g in ipairs(sight.scriptedUnits().unread or {}) do
+                    anomaly({ kind = "guard_unread", turn = g.eventTurn, phase = g.phase,
+                              script = g.script, at = g.at, cond = g.cond })
+                end
+            end
             -- the arrivals as the game loads them (sight.arrivalUnits, #713 fix 3, ADR 0456), built
             -- here for the same reason: every plan asks them from inside its sandbox, a fog
             -- chapter's in its fog read, any other's in its judged phases (ADR 0525). Once an

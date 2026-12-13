@@ -60,11 +60,20 @@ lookahead's second); a wave further out is read when its turn comes nearer.
   CheckChapterFlag). Vanilla Ch13's east wave (turns 5 to 9, odd turns only through
   `CHECK_TURNS`/`SAND`/`BEQ`) is now read on turns 5, 7 and 9 and not on 6 and 8, and a hard-mode
   load only in hard mode. A branch on a slot the read does not know (a unit count, a flag) is
-  walked linearly, as before; any other command leaves slot C unknown.
+  walked linearly, as before; any other command leaves slot C unknown. Each such branch is in the
+  run's record, once an attempt, as a `guard_unread` anomaly naming the event, the branch and the
+  condition (what left each slot unknown), so the estimate is never silent. A taken jump's skipped
+  commands cost no walk budget (only commands walked do), and a repeat walk is kept when it loads
+  or removes a unit.
 - A load tile a unit holds: the stand-in takes the first free tile of the 3x3 around it in
   `AdjustNewUnitPosition`'s order, without that function's movement-map check.
 - Arrivals not loaded by a turn event (an area, a death, a talk) are not read: their trigger is
   not known in advance.
+
+**A stand-in is marked `standIn`, never `arrival`.** On a board unit `arrival` is the turn it
+arrived, which a retry's memory key (`Board.memoryKey`) and a ghost (`M.ghostOf`) compare. A
+stand-in lives only in a judged phase's unit list; it plays there through `M.plays` (true for a
+stand-in, before any memory read), so it never reaches the memory key, the ghost or `s.knows`.
 
 **Vanilla Ch19** has scripted waves (`ch19a`: player-phase turn events over turns 2 to 13), but it is
 a fog chapter, so this record leaves it to ADR 0456's fog read.
@@ -82,9 +91,17 @@ its rule names no unit, chapter or turn.
   (`arrivalsDue`'s phase timing, the fold's phase, `arrivalTile`, and where both phases stand them;
   the old sight has no `arrivalsDue`). The guard read: an odd-turn guard loads on turn 7 and not
   6, a hard-mode load only in hard mode, and `walksAgain` (2 failures and an error on the sight
-  before it).
-- **Timing.** Not timed (load average 23 to 70 on a shared machine). Counted instead: the build is
-  one sandbox an attempt; the stand-ins add AI decisions only on the turns a wave is due; the
+  before it). Placement is tested on a board, not on the source: a due wave lands in the first
+  free red slot under that slot's index, on its load tile in the unit map (a held tile: the 3x3's
+  first free one), plays in the phase without a memory read, and the journal empties it again;
+  with no free slot none is stood. Each of these fails with its own change reverted: the
+  `standIn` mark (1 failure and an error), the walk budget (1), the repeat's removals (1), the
+  unread record in `scriptEffects` (an error) and in the record (`test_botrun.lua`, 1).
+- **Timing.** CPU user+sys seconds, `origin/main` (`d9f022b2`) against this branch, alternating,
+  3 runs each, load average about 2.0 (`uptime`) before and after: `test_bot.lua` 0.55, 0.62, 0.56
+  against 0.56, 0.55, 0.54; `test_sight.lua` 0.10 each against 0.10 each. A fixed-board decision
+  was not timed (it needs the emulator). Counted instead: the build is
+  one sandbox an attempt, now on every chapter; the stand-ins add AI decisions only on the turns a wave is due; the
   lookahead's new calls stay inside its existing budget. On the replay below the arrival trigger
   fired on 10, 4 and 6 of 115, 129 and 145 decisions, and the lookahead made 10, 8 and 10 calls an
   attempt in all.

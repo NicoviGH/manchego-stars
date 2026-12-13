@@ -109,6 +109,12 @@ class Records(unittest.TestCase):
                                     'case': 'kill', 'read': 34, 'gave': 30}])
         self.assertIn('anomaly: taught_miss turn 3 (0x04 kill: read 34, battle gave 30)',
                       mc.attempt_line(miss, set()))
+        guard = dict(V2, anomalies=[{'kind': 'guard_unread', 'turn': 3, 'phase': 'blue',
+                                     'script': 0x08007400, 'at': 0x08007404,
+                                     'cond': 'BEQ slot C (CHECKVARIOUS sub 4), slot 0 = 0'}])
+        self.assertIn('anomaly: guard_unread turn 3 (blue-phase event 0x8007400, branch at '
+                      '0x8007404: BEQ slot C (CHECKVARIOUS sub 4), slot 0 = 0)',
+                      mc.attempt_line(guard, set()))
         checked = dict(V2, taught_checked={'attack': 5, 'counter': 9, 'staff': 1},
                        taught_unchecked={'attack': 1, 'counter_level': 2,
                                          'counter_unplanned': 3, 'staff': 0})

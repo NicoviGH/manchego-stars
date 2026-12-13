@@ -1870,7 +1870,7 @@ end
 -- talkPrice's slot 4 do, so a script CALLed twice is walked twice and the total is bounded
 -- instead). walkScript returns (stopped, truncated): `truncated` is true when the budget ended a
 -- walk. The scripts being walked are a stack that guards a loop. Branches are not
--- evaluated unless `opts.jump(at, cmd, sub)` is given (scriptEffects' guard read, ADR 0525): asked
+-- evaluated unless `opts.jump(at, cmd, sub, script)` is given (scriptEffects' guard read, ADR 0525): asked
 -- at each GOTO and branch, its label means the jump is taken (the commands up to that LABEL
 -- later in the same script are skipped, never visited), false that it is not (its label is not
 -- wanted), nil that it is not known (the linear walk, as with no jump). A taken jump to a label
@@ -1897,12 +1897,16 @@ function M.walkScript(mem, script, visit, opts)
             local head = mem.u16(at)
             local cmd, len = head >> 8, (head >> 4) & 0xF
             if len == 0 then break end
-            if left <= 0 then truncated = true; break end
-            left = left - 1
+            -- a command a taken jump skips runs nothing and costs no budget (the script's own
+            -- M.EV_SCRIPT_LIMIT bounds the skip)
+            if not skipTo then
+                if left <= 0 then truncated = true; break end
+                left = left - 1
+            end
             if skipTo then
                 -- a taken jump: nothing runs until its label
                 -- (a label already behind is a loop back: the walk ends there)
-                if skipTo and reached[skipTo] then break end
+                if reached[skipTo] then break end
                 if cmd == EV_CMD_LABEL then
                     reached[mem.u16(at + 2)] = true
                     if mem.u16(at + 2) == skipTo then skipTo = nil end
@@ -1914,7 +1918,7 @@ function M.walkScript(mem, script, visit, opts)
             if cmd == EV_CMD_LABEL then
                 reached[mem.u16(at + 2)] = true
             elseif cmd == EV_CMD_GOTO or cmd == EV_CMD_BRANCH then
-                local j = opts.jump and opts.jump(at, cmd, head & 0xF)
+                local j = opts.jump and opts.jump(at, cmd, head & 0xF, from)
                 if j then
                     skipTo = j
                 elseif j == nil then
@@ -2027,30 +2031,47 @@ end
 -- write slot C, so it leaves slot C unknown; a queue op leaves every slot unknown. A branch on an
 -- unknown slot is walked linearly, as with no ctx: vanilla Ch13's east wave (CHECK_TURNS, SAND
 -- with 1, BEQ) loads on odd turns only, and EventScr_LoadReinforceHardMode only in hard mode.
+-- Each branch the read could not decide is in `unread` ({ script, at, cond }: the script it is in,
+-- its address, and one line naming the test and what left each slot unknown), so a guard walked
+-- as if both ways run is in the run's record (botrun's guard_unread anomaly), not only here.
 local EV_CMD_QUEUE_OPS = 0x07
+local BRANCH_NAMES = { [0] = "BEQ", "BNE", "BGE", "BGT", "BLE", "BLT" }
 function M.scriptEffects(mem, script, ctx)
-    local loads, removed, slot2 = {}, {}, 0
-    local known = { [0] = 0 }
+    local loads, removed, slot2, unread = {}, {}, 0, {}
+    local known, why = { [0] = 0 }, {}
+    local function forget(slot, reason) known[slot], why[slot] = nil, reason end
     local function guard(at, cmd, sub)
         if cmd == EV_CMD_SVAL then
             known[mem.u16(at + 2)] = mem.u32(at + 4)
         elseif cmd == EV_CMD_SLOT_OPS then
             local arg = mem.u16(at + 2)
             local a, b = known[(arg >> 4) & 0xF], known[(arg >> 8) & 0xF]
-            known[arg & 0xF] = a and b and M.slotOp(sub, a, b) or nil
+            local v = a and b and M.slotOp(sub, a, b)
+            if v then known[arg & 0xF] = v
+            else forget(arg & 0xF, ("slot op %d on an unknown slot"):format(sub)) end
         elseif cmd == EV_CMD_CHECKVARIOUS then
-            known[EVENT_SLOT_C] = M.checkValue(sub, ctx)
+            local v = M.checkValue(sub, ctx)
+            if v then known[EVENT_SLOT_C] = v else forget(EVENT_SLOT_C, ("CHECKVARIOUS sub %d"):format(sub)) end
         elseif cmd == EV_CMD_QUEUE_OPS then
-            known = { [0] = 0 }
+            known, why = { [0] = 0 }, {}
         elseif cmd ~= EV_CMD_BRANCH and cmd ~= EV_CMD_GOTO and cmd ~= EV_CMD_LABEL
                 and cmd ~= EV_CMD_CALL and cmd ~= EV_CMD_END then
-            known[EVENT_SLOT_C] = nil
+            forget(EVENT_SLOT_C, ("command 0x%02X sub %d"):format(cmd, sub))
         end
     end
-    local function jump(at, cmd, sub)
+    local function slotText(slot)
+        if known[slot] ~= nil then return ("slot %X = %d"):format(slot, known[slot]) end
+        return ("slot %X (%s)"):format(slot, why[slot] or "never set")
+    end
+    local function jump(at, cmd, sub, from)
         if cmd == EV_CMD_GOTO then return mem.u16(at + 2) end
-        local v1, v2 = known[mem.u16(at + 4)], known[mem.u16(at + 6)]
-        if v1 == nil or v2 == nil then return nil end
+        local s1, s2 = mem.u16(at + 4), mem.u16(at + 6)
+        local v1, v2 = known[s1], known[s2]
+        if v1 == nil or v2 == nil then
+            unread[#unread + 1] = { script = from, at = at, cond = ("%s %s, %s"):format(
+                BRANCH_NAMES[sub] or ("branch " .. sub), slotText(s1), slotText(s2)) }
+            return nil
+        end
         local taken = M.branchTaken(sub, v1, v2)
         if taken == nil then return nil end
         return taken and mem.u16(at + 2) or false
@@ -2090,7 +2111,7 @@ function M.scriptEffects(mem, script, ctx)
     for _, c in ipairs(removed) do
         if not cast[c] then removals[#removals + 1] = c end
     end
-    return { loads = loads, removals = removals, truncated = truncated }
+    return { loads = loads, removals = removals, truncated = truncated, unread = unread }
 end
 
 -- The units an event script tests for life, read from its bytes (#788): every CHECK_ALIVE
@@ -2259,18 +2280,29 @@ function M.scriptAiChanges(mem, script)
 end
 
 -- The turn events' effects (M.scriptEffects of each, in the order the game offers them: `events`
--- = { { turn, boardTurn, eventTurn, loads, removals, truncated } }) as s.scriptedUnits' answer:
--- { arrivals = { { charId, x, y, turn, boardTurn, eventTurn, phase, def, red } }, removals = {
--- [charId] = boardTurn }, truncated }. `eventTurn` is the turn the event itself runs on (its phase may be
+-- = { { turn, boardTurn, eventTurn, loads, removals, truncated, unread } }) as s.scriptedUnits'
+-- answer: { arrivals = { { charId, x, y, turn, boardTurn, eventTurn, phase, def, red } }, removals
+-- = { [charId] = boardTurn }, truncated, unread }. `eventTurn` is the turn the event itself runs on (its phase may be
 -- the enemy's, so the unit acts on that turn; nil in `events`: the boardTurn), `phase` the
 -- faction whose phase start runs it (M.PHASES: M.arrivalsDue reads when it lands); `def` and `red`
 -- are the load's own (M.scriptEffects). A unit's earliest removal is
 -- kept, and a removal at or before the unit's earliest arrival is dropped: a cast loaded in one
--- event and removed in an earlier or the same one was never a unit of the field. Pure.
+-- event and removed in an earlier or the same one was never a unit of the field. `unread` is each
+-- branch the guard read left undecided (scriptEffects' `unread`, an event's `unread`), once per
+-- branch, with the first turn and phase it was walked on: { { script, at, cond, eventTurn, phase } }.
+-- Pure.
 function M.foldScripted(events)
-    local out, first = { arrivals = {}, removals = {} }, {}
+    local out, first, heard = { arrivals = {}, removals = {}, unread = {} }, {}, {}
     for _, e in ipairs(events) do
         out.truncated = out.truncated or e.truncated
+        for _, g in ipairs(e.unread or {}) do
+            local key = g.script .. ":" .. g.at
+            if not heard[key] then
+                heard[key] = true
+                out.unread[#out.unread + 1] = { script = g.script, at = g.at, cond = g.cond,
+                                                eventTurn = e.eventTurn or e.boardTurn, phase = e.phase }
+            end
+        end
         for _, l in ipairs(e.loads) do
             out.arrivals[#out.arrivals + 1] = { charId = l.charId, x = l.x, y = l.y, turn = e.turn,
                                                 boardTurn = e.boardTurn,
@@ -2287,6 +2319,14 @@ function M.foldScripted(events)
         end
     end
     return out
+end
+
+-- Whether a turn event's walk is kept (s.scriptedUnits): its first walk always; a repeat (an event
+-- with no completion flag, walked again on a later turn of its range: M.walksAgain) when that
+-- turn's guards let it load or remove a unit. A repeat that does neither (its guard held) adds
+-- nothing. Pure.
+function M.keepsWalk(again, fx)
+    return not again or #fx.loads > 0 or #fx.removals > 0
 end
 
 -- The gold the talk script at `script` asks for a hire: nil when it never reaches the
@@ -2853,6 +2893,51 @@ end
 -- it was last walked on, nil for never. Pure.
 function M.walksAgain(last, flag, t)
     return last == nil or (flag == 0 and last ~= t)
+end
+-- Inside a phase's sandbox: each arrival of `list` (s.arrivalsDue's) loaded as the game's loader
+-- left it (M.standIn) into the first free red slot (GetFreeUnit's, bmunit.c) and stood on its tile
+-- (M.arrivalTile), so the phase's own AI list (BuildAiUnitList walks the red slots) holds it and it
+-- decides as any red does. Its record joins `byId`, marked `standIn` (M.plays: it lands in sight,
+-- a fog-free chapter's), never `arrival`, which names a board unit's arrival turn for its memory
+-- key and ghost (Board.memoryKey, M.ghostOf). One with no free slot or tile is not stood: the
+-- game's loader finds no slot either. Every write is through api, so a sandbox's journal undoes it.
+-- -> the records stood, in order.
+function M.standArrivals(api, byId, list)
+    local mem, S, Board = api.mem, api.SYM, api.Board
+    local w, h = Board.mapSize()
+    local io = { grid = function(x, y) return grid(mem, S.gBmMapUnit, x, y) end }
+    local out = {}
+    for _, a in ipairs(list) do
+        local f = M.freeSlots(mem, S, RED_FIRST, RED_LAST)[1]
+        local x, y = M.arrivalTile(io, a.x, a.y, w, h, Board)
+        if f and x then
+            M.standIn(api, { id = f.id, addr = f.addr, words = a.words })
+            local e = { id = f.id, addr = f.addr, faction = "red", charId = a.charId,
+                        classId = a.classId, level = a.level, x = x, y = y, standIn = true }
+            M.standOn(api, e, x, y)
+            byId[f.id] = e
+            out[#out + 1] = e
+        end
+    end
+    return out
+end
+-- Whether a red unit plays in a judged phase as the player would see it (s.plays): a stand-in
+-- (M.standArrivals) always, it lands in sight; else one a retry remembers (`knows(u)`), a ghost
+-- (`ghost`, ADR 0455) or one in sight at the board read (`seen`). Pure.
+function M.plays(u, knows, ghost, seen)
+    return u.standIn == true or knows(u) or ghost == true or seen == true
+end
+-- The second phase's arrivals (M.arrivalsDue's `second`) by when they land between the two enemy
+-- phases: a green- or blue-phase event's before the army's reply (the greens' phase and the
+-- player's start first), a red-phase one's at the second phase's own start, after the reply.
+-- -> beforeReply, atSecond. Pure.
+function M.landsBeforeReply(second)
+    local before, at = {}, {}
+    for _, a in ipairs(second or {}) do
+        local into = a.phase == M.PHASES[3] and at or before
+        into[#into + 1] = a
+    end
+    return before, at
 end
 -- Where a stand-in lands: its load tile, or when a unit holds it the first free tile of the 3x3
 -- around it, in the order the game's AdjustNewUnitPosition (muctrl.c) scans them. An ESTIMATE:
@@ -4909,7 +4994,7 @@ function M.new(outer)
         return out
     end
     function s.plays(u)
-        return s.knows(u) or (ghosts and ghosts[u.id]) == true or inSight()[u.id] == true
+        return M.plays(u, s.knows, ghosts and ghosts[u.id], inSight()[u.id])
     end
     -- fn(call, proc) as a sandbox's body that may place the ghosts (placeGhosts): they stand on
     -- their tile until that sandbox returns, when M.batching's journal writes their structs and
@@ -5174,7 +5259,7 @@ function M.new(outer)
     -- The red slots no unit is loaded in (pCharacterData 0), by id, as memory stands.
     local function freeRed() return M.freeSlots(mem, S, RED_FIRST, RED_LAST) end
 
-    -- s.arrivalUnits' answer once built (declared here for s.arrivalsDue and standArrivals)
+    -- s.arrivalUnits' answer once built (declared here for s.arrivalsDue)
     local arrivalUnits
     -- The scripted arrivals that act in the next enemy phase and in the one after it
     -- (M.arrivalsDue on the turn as memory stands), #764 ADR 0525. A chapter with fog has none
@@ -5185,28 +5270,6 @@ function M.new(outer)
         if not arrivalUnits or s.fogChapter() then return {}, {} end
         return M.arrivalsDue(arrivalUnits, mem.u16(S.gPlaySt + PLAY_TURN))
     end
-    -- Inside a phase's sandbox: each arrival of `list` (s.arrivalsDue's) loaded as the game's
-    -- loader left it (M.standIn) into the first free red slot (GetFreeUnit's, bmunit.c) and stood
-    -- on its tile (M.arrivalTile), so the phase's own AI list (BuildAiUnitList) holds it and it
-    -- decides as any red does. Its record joins `byId`, marked `arrival` (stagePhase's decides
-    -- plays it: it lands in sight, a fog-free chapter's). One with no free slot or tile is not
-    -- stood: the game's loader finds no slot either. Every write is journaled.
-    local function standArrivals(byId, list)
-        local w, h = Board.mapSize()
-        local io = { grid = function(x, y) return grid(mem, S.gBmMapUnit, x, y) end }
-        for _, a in ipairs(list) do
-            local f = freeRed()[1]
-            local x, y = M.arrivalTile(io, a.x, a.y, w, h, Board)
-            if f and x then
-                M.standIn(api, { id = f.id, addr = f.addr, words = a.words })
-                local e = { id = f.id, addr = f.addr, faction = "red", charId = a.charId,
-                            classId = a.classId, level = a.level, x = x, y = y, arrival = true }
-                standOn(e, x, y)
-                byId[f.id] = e
-            end
-        end
-    end
-
     -- Hides every other unit the AI could choose, so its own routine can only pick `u`. Hidden
     -- units keep their gBmMapUnit entries: they still block as they do.
     -- `all` is units(), read before the sandbox stood `u` elsewhere.
@@ -5506,7 +5569,7 @@ function M.new(outer)
         -- the reds' phase begins: a red-phase turn event's arrivals land first (ADR 0525), then a
         -- heal tile heals before any acts (a live stage's own start runs both)
         if not live then
-            standArrivals(byId, (s.arrivalsDue()))
+            M.standArrivals(api, byId, (s.arrivalsDue()))
             healFaction(call, byId, "red")
         end
         local wearing = { base = M.stageWear(api, call, S, plan, byId, joined) }
@@ -5551,7 +5614,6 @@ function M.new(outer)
         local function decides(id)
             local e = byId[id]
             if not e or gone[id] or mem.u8(e.addr + UNIT_HP) == 0 then return false end
-            if e.arrival then return e end   -- a scripted arrival, landed in sight (standArrivals)
             return M.playsAsSeen(Board, mem.u32(e.addr + UNIT_STATE), s.plays(e)) and e
         end
         -- e strikes as it decided: stood on its tile, the target left at its likeliest HP, and
@@ -5872,12 +5934,7 @@ function M.new(outer)
             -- the arrivals that land before the second phase (ADR 0525), read before the turn
             -- advances: a green-phase event of this turn and a blue-phase one of the next land
             -- before the army's reply, a red-phase one of the next at the second phase's start
-            local _, later = s.arrivalsDue()
-            local beforeReply, atSecond = {}, {}
-            for _, a in ipairs(later) do
-                local into = a.phase == M.PHASES[3] and atSecond or beforeReply
-                into[#into + 1] = a
-            end
+            local beforeReply, atSecond = M.landsBeforeReply(select(2, s.arrivalsDue()))
             local moved, fell = {}, {}
             -- the first phase's strikes in order, our berserked units' first (playPhase): each
             -- wears on what the last left (M.tally)
@@ -5935,7 +5992,7 @@ function M.new(outer)
             decideAll(order())
             -- the second phase wears on what the first and the reply left
             wearing.base = wearing.after(first)
-            standArrivals(byId, beforeReply)
+            M.standArrivals(api, byId, beforeReply)
             -- the greens' phase and then the player's begin between the two reds' phases: a heal
             -- tile heals each of those units as it does the reds, before the army's reply moves
             -- (and `hp` below); the traps fire between the two, after the greens' phase
@@ -5957,7 +6014,7 @@ function M.new(outer)
             M.refresh(api, call, S, byId)
             -- the second reds' phase begins (after the army's reply, as the game's): its own
             -- turn event's arrivals land, then the heal
-            standArrivals(byId, atSecond)
+            M.standArrivals(api, byId, atSecond)
             healFaction(call, byId, "red")
             -- our berserked units again, those the next player phase's start leaves berserked
             local out = playPhase(call, proc, byId, berserkFirst, 1, order, decides, strike,
@@ -6881,7 +6938,7 @@ function M.new(outer)
     -- script with no completion flag again on each later turn it is offered: M.walksAgain) has
     -- its bytes walked with that turn's guards read (M.scriptEffects' ctx, ADR 0525: no event is
     -- run, nothing is written but the sandbox's turn and phase, which it puts back); a repeat
-    -- that loads nothing adds nothing. `boardTurn` is the first player turn its effect is on the
+    -- that neither loads nor removes adds nothing (M.keepsWalk). `boardTurn` is the first player turn its effect is on the
     -- board: the turn itself for a blue-phase event, the next for a green or red one; `turn` is
     -- the same, as botrun's arrivals_seen reads an arrival no enemy was seen acting on (the
     -- board of the next player phase). `truncated` is set when a script's walk hit the budget. A
@@ -6889,8 +6946,9 @@ function M.new(outer)
     -- unit's earliest arrival is dropped (a cast loaded in one event and removed in a later one
     -- is no removal of a unit that was on the field). About 3 x the horizon game calls once a
     -- run, i.e. each attempt (cached in this sight), none a turn.
-    -- An estimate where scriptEffects' is: a guard on an unknown value is not evaluated, a load tile is not where a
-    -- REDA leaves the unit. The flags the scan reads are those of its first call (the chapter's
+    -- An estimate where scriptEffects' is: a guard on an unknown value is walked as if it ran both
+    -- ways (each one is in `unread`, M.foldScripted, and botrun's guard_unread anomaly), a load
+    -- tile is not where a REDA leaves the unit. The flags the scan reads are those of its first call (the chapter's
     -- first plan), so an event a later flag opens is not in it. A read made inside a sandbox (a
     -- decision's batch) may see flags that sandbox set, so it is returned but not kept.
     local scripted
@@ -6915,11 +6973,11 @@ function M.new(outer)
                         local fx = M.scriptEffects(mem, script,
                                                    { turn = t, hard = hard, controller = controller })
                         local boardTurn = phase == M.PHASES[1] and t or t + 1
-                        -- a repeat that loads nothing this turn (its guard held) adds nothing
-                        if not again or #fx.loads > 0 then
+                        if M.keepsWalk(again, fx) then
                             events[#events + 1] = { turn = boardTurn, boardTurn = boardTurn,
                                                     eventTurn = t, phase = phase, loads = fx.loads,
-                                                    removals = fx.removals, truncated = fx.truncated }
+                                                    removals = fx.removals, truncated = fx.truncated,
+                                                    unread = fx.unread }
                         end
                     end
                 end
