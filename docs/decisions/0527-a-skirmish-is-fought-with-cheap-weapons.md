@@ -64,13 +64,20 @@ A skirmish's own uses cannot be read; at the story's 60 gold a kill that is up t
 gold a campaign, an upper bound (a band dies to fewer blows than a story chapter's soldiers). The
 weapons a wall gave away were not rearmed in 19 to 23 gives a campaign.
 
-**The replay** (ADR 0430: one). Campaign `l828-g764-cs-s4003` from its Ch9 start (a scout lap,
-tag `chp2`): Ch9 won clean, then 6 skirmishes, all 6 won in 34/22, 9, 10, 8, 7 and 4 turns, no
-unit lost after the first. The old lap of the same start (a different bot commit, so the dice
-differ) won 5 of 6 and was stuck on the sixth. The Silver Lance (9 uses) went to the convoy on
-the first two skirmishes and came back; Seth fought all six with a cheap weapon (97 kills) and
-the band died to it every time. Skirmish traces are not kept, so the uses spent and the gold
-cannot be read from the replay: the figure above is an estimate from kills.
+**The replay** (ADR 0430: one, after the review's fixes; tag `chp4`). Campaign `l828-g764-cs-s4003`
+from its Ch9 start (a scout lap): Ch9 won clean, then 6 skirmishes, all won; the first lost units
+8, 13 and 19 on try 1 and 13 on try 2, so it is recorded "skipped". The weapons the six skirmishes
+spent, from the record's `weapon_uses`: 392 + 316 + 362 + 400 + 1,450 + 1,705 gold (524 for the
+first's second try), 4,757 in all. The first four are Iron weapons and a Steel Sword. The fifth and
+sixth are Seth's Zanbato (84 a use), Heavy Spear (75) and Silver Lance (60): he held no cheap weapon
+of those types, and no shop was open, so the rule kept them (a type held in one weapon only). That is
+where the gold is left; an Iron Lance or Iron Sword in his bag would have cost a tenth of it.
+
+**The deaths of the first skirmish are not the cheap weapons'.** An earlier replay (`chp2`, before
+the strike read) put the Silver Lance and a Steel Bow away in that skirmish and lost 8, 13 and 19
+(34 turns), then 13. The same skirmish with the strike read (`chp3`, `chp4`) kept every weapon (the
+read found the cheap bag killed fewer of the band's classes) and lost the same units in the same 34
+turns, then 13 again. The old lap of the start lost three on its first try too (7, 19 and 4).
 
 **Not decided here.** Whether the cheap weapon kills the bands as often (the replay in the PR
 shows one skirmish); a tuned `M.COSTLY_USE`.
