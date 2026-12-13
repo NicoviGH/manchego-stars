@@ -48,8 +48,8 @@ The idle rule turning on (`pick()`) runs `admit()` over every plan, as before. T
 
 **Ranking.** Inside the admitted set the order is the one before #828: the wear is not a rank key
 (`wear` and `wear_unread` stay recorded on the rank). ADR 0515's `wear` and `wear_unread`
-tie-breakers are removed. The over-cap order is unchanged: the next phase's own numbers first
-(`first_*`).
+tie-breakers are removed. This ADR left the over-cap order unchanged: the next phase's own
+numbers first (`first_*`). ADR 0520 later ranks forfeits within one cap of the least excess.
 
 **`wear_unread` plans.** A plan whose wear the budget skipped has no wear read to pass: unknown is
 not safe, so it never passes stage 1 (`admitted1` false) and can only be admitted at stage 2. Read
@@ -103,3 +103,7 @@ plans).
   the fallback anomaly names its stage and reads `max_die` as that stage does.
 Guards on both sides: ADR 0514's remembered-loss test (the march is not admitted on A's two-phase
 reading), the `max_die_all` test, the grading tests.
+
+**Amended by ADR 0520 (2026-12-12):** over the cap, after the chance of a game over and the stall
+rule, plans within one cap of the least first excess rank by fewer forfeits first; the smallest
+excess follows, as before.

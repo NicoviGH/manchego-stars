@@ -1174,7 +1174,7 @@ function M.run(api)
     local planned = api.Planner ~= nil and style.aggression ~= "greedy"
     -- the style's risk cap, which every death is graded against (the planner raises on a
     -- style without one; greedy plays no plan, and so has none)
-    local cap = planned and api.Planner.CAPS and api.Planner.CAPS[style.aggression] or nil
+    local cap = planned and api.Planner.styleCap and api.Planner.styleCap(style) or nil
     local admits = planned and api.Planner.admits or nil   -- the planner's own test of the cap
     -- each with its turn: montecarlo.py's keep_trace gives it the story command (`narrate`)
     -- once the trace is filed where it will stay

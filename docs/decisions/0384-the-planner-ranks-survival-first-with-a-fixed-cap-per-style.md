@@ -307,3 +307,7 @@ over the cap only after the next phase's own numbers (`first_*`).
 **Amended again 2026-12-12 (#764, ADR 0517):** ADR 0515's note above is stage 2 of two.
 Admission reads the wear first (stage 1, as ADRs 0421 and 0495 decided) and the next phase alone
 only where no plan passes it; the wear ranks nowhere.
+
+**Amended by ADR 0520 (2026-12-12):** the over-cap order has a band. After the chance of a game
+over and the stall rule (ADR 0439), plans within one style cap of the least first excess (the
+safest plan of the group that ranks first) rank by fewer forfeits; the least excess follows.

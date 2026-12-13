@@ -264,17 +264,23 @@ M.Timeline = Timeline
 local Jobs = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/jobs.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "jobs.lua"))
 
--- planner.lua's style weights (Planner.WEIGHTS) for `aggression`: a Talk's job is the recruit's
--- worth less its hire in the same points (#766). planner.lua loads no Bot, so there is no cycle;
--- it is loaded on the first ask, not with this file (most decisions price no Talk)
+-- planner.lua, for its style weights (Planner.WEIGHTS: a Talk's job is the recruit's worth less
+-- its hire in the same points, #766) and its death cap (capFor). planner.lua loads no Bot, so
+-- there is no cycle; it is loaded on the first ask, not with this file
 local PLANNER_PATH = PLAYTEST_DIR and (PLAYTEST_DIR .. "/planner.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "planner.lua")
-local plannerWeights
+local plannerModule
+local function planner()
+    plannerModule = plannerModule or dofile(PLANNER_PATH)
+    return plannerModule
+end
 local function weightsFor(aggression)
-    plannerWeights = plannerWeights or dofile(PLANNER_PATH).WEIGHTS
-    return plannerWeights[aggression]
+    return planner().WEIGHTS[aggression]
         or error("bot.lua: no weights for style " .. tostring(aggression))
 end
+-- The death chance `charId` is admitted at under the decision's style: the planner's own
+-- (Planner.capOf), so what the bot calls refused is what the planner refuses.
+local function capFor(ctx, charId) return planner().capOf(ctx.style, charId) end
 
 local manhattan = Board.distance   -- FE8's RECT_DISTANCE
 
@@ -1106,6 +1112,11 @@ local function claimsOn(ctx, field, u)
     return out
 end
 
+-- Whether threat `a` is unit `b` (nil: none): by id, as a fogged red's ghost in ctx.threats is a
+-- copy of the board's unit (enemiesOf), so the identity of the two tables says nothing. The
+-- spared target of worstCase, counterOn and dieAt is matched by it.
+local function sameUnit(a, b) return b ~= nil and a ~= nil and a.id == b.id end
+
 -- What can strike `u` next enemy phase if it ends on (x, y): per enemy seen or remembered
 -- (ctx.threats) that reaches
 -- the tile, that enemy (`by`) and its own strike there (sight.strike: the AI's weapon), `u`
@@ -1144,7 +1155,7 @@ local function worstCase(ctx, u, x, y, spared)
     if w then return w end
     w = { sum = 0, max = 0 }
     for _, s in ipairs(exposure(ctx, u, x, y)) do
-        if s.by ~= spared then
+        if not sameUnit(s.by, spared) then
             local dmg = s.f.takenWorst
             w.sum, w.max = w.sum + dmg, math.max(w.max, dmg)
         end
@@ -1233,7 +1244,7 @@ end
 local function counterOn(ctx, u, x, y, slot, want, spared)
     local kill, dealt = 0, 0
     for _, s in ipairs(exposure(ctx, u, x, y, slot)) do
-        if s.by ~= spared and want(s.by) and s.f and s.f.counterDist then
+        if not sameUnit(s.by, spared) and want(s.by) and s.f and s.f.counterDist then
             local k, d = oddsOf(ctx.sight)({ s.f.counterDist }, s.by.hp)
             kill, dealt = kill + k, dealt + d
         end
@@ -1248,7 +1259,7 @@ end
 local function dieAt(ctx, u, x, y, slot, hp, spared)
     local die = 0
     for _, s in ipairs(exposure(ctx, u, x, y, slot)) do
-        if s.by ~= spared and s.f and s.f.takenDist then
+        if not sameUnit(s.by, spared) and s.f and s.f.takenDist then
             die = die + (oddsOf(ctx.sight)({ s.f.takenDist }, hp or u.hp))
         end
     end
@@ -3440,14 +3451,19 @@ local function talkWorth(ctx, u, t, g)
     return math.max(best.net, 0), best.turns, best.at
 end
 
-local function sendWorth(ctx, u, t, from)
-    -- the tile's own window (Goals.leads, ADR 0519): a taker its closer would strike there on
-    -- the closing turn is in time only a turn ahead of it, as the planner's forfeit reads it
+-- The chance `u` alone takes open tile `t` in its window, and its turns there (Goals.chance:
+-- its own turns, none once a looter closes it first; the tile's own window, Goals.leads, ADR
+-- 0519, as the planner's forfeit reads it). `from` as sendWorth's.
+local function inTime(ctx, u, t, from)
     local goal = { id = t.id, tile = { x = t.x, y = t.y }, closes = t.closes, takerUnits = { u },
                    closer = t.closer, leads = t.leads }
     local p = from and { x = from.x, y = from.y, late = from.late, alive = 1 }
         or { x = u.x, y = u.y, acted = u.acted, alive = 1 }
-    local c, turns = Goals.chance(goal, { [u.id] = p }, Goals.GAMMA, ctx.turnsTo)
+    return Goals.chance(goal, { [u.id] = p }, Goals.GAMMA, ctx.turnsTo)
+end
+
+local function sendWorth(ctx, u, t, from)
+    local c, turns = inTime(ctx, u, t, from)
     -- its gold x the chance, less the loss on the way in gold (the style's points / W.gold)
     local loss = c > 0 and lossOf(ctx, u, t, from) / weightsFor(ctx.style.aggression).gold or 0
     notePrice(ctx, u, t, t.kind or "tile", "gold", t.gold, c, loss, t.gold * c - loss, turns, nil, from)
@@ -3775,7 +3791,7 @@ function M.closersOf(ctx, out)
             and taken(t) then
             sent[key] = true
             local r = M.redRelease(ctx, Goals.seenAt(e, t.tile, ctx), key)
-            r.closes = t.closes
+            r.closes, r.tile = t.closes, t.id
             out[#out + 1] = r
         end
     end
@@ -3798,26 +3814,40 @@ function M.urgentFirst(releases)
     return releases
 end
 
--- Whether a tile's known closer would strike each unit that may take it (Goals.takes) on its
--- closing turn (Goals.leads, ADR 0519), read once a decision on this board into
--- ctx.leadOf[goal id > unit id]: the game's own strike read (sight.strike, its AI with only that
--- unit to target), the unit on the tile at its HP now. A unit that may not take the tile is
--- never its taker, so no strike is read for it. A strike that deals nothing (takenWorst 0: a
--- thief, a weapon that cannot hurt it) is none. Only for a tile that closes after a later phase
--- (closes >= 2: the take now is never late). Not read on a re-listing past a change
--- (opts.only): the planner reads the board's own ctx, and a strike read there would open a
--- sandbox inside the change's.
+-- Whether a tile's known closer makes each unit that may take it (Goals.takes) refuse the take
+-- on its closing turn (Goals.leads, ADR 0519, 0520), read once a decision on this board into
+-- ctx.leadOf[goal id > unit id]. The unit on the tile at its HP now: its chance to die there is
+-- the closer's strike (sight.strike, the game's AI with only that unit to target, from
+-- closerSide) plus every other strike the phase brings there (dieAt, the planner's own
+-- exposure read, the closer spared by id so a fogged closer's ghost is not read twice), and the
+-- take is refused when that is over the unit's cap (capFor: the planner's). Only where the
+-- closer strikes the taker at all (a strike that deals something): a closer that cannot hurt it
+-- forces no lead, whatever else reaches the tile. A strike that only wounds it (Seth, 5 damage
+-- at 48% on vanilla Ch9 s4003, v331 T3) is no lead either: the planner plays that take on the
+-- closing turn, so it is in time. A unit that may not take the tile is never its taker, so
+-- nothing is read for it. Only for a tile that closes after a later phase (closes >= 2: the
+-- take now is never late). Not read on a re-listing past a change (opts.only): the planner
+-- reads the board's own ctx, and a strike read there would open a sandbox inside the change's.
 local function closerThreats(ctx)
     ctx.leadOf = {}
     ctx.closerThreat = function(u, g) return g.id ~= nil and ctx.leadOf[g.id .. ">" .. u.id] == true end
     if not (ctx.sight.strike and ctx.sight.explorable) then return end
+    local odds = oddsOf(ctx.sight)
     for _, t in ipairs(openTiles(ctx)) do
         local e = t.closer and t.closes and t.closes >= 2 and boardUnit(ctx, t.closer)
         local from = e and not e.dead and Board.placeOf(e, ctx.sight) and M.closerSide(ctx, e, t)
         for _, u in ipairs(from and ctx.blues or {}) do
             if Goals.takes(ctx.sight, ctx, t, u, ctx.blues) then
+                -- the lead is the closer's: one that does not strike the taker there, or deals
+                -- it nothing, forces none, whatever else reaches the tile (that is the cap's
+                -- on any turn, not the closing one's)
                 local f = ctx.sight.strike(u, e, t.x, t.y, nil, from)
-                ctx.leadOf[t.id .. ">" .. u.id] = f ~= nil and (f.takenWorst or 0) > 0
+                local lead = false
+                if f and f.takenDist and (f.takenWorst or 0) > 0 then
+                    local die = (odds({ f.takenDist }, u.hp)) + dieAt(ctx, u, t.x, t.y, nil, nil, e)
+                    lead = not planner().admits(die, capFor(ctx, u.charId))
+                end
+                ctx.leadOf[t.id .. ">" .. u.id] = lead
             end
         end
     end
@@ -4045,6 +4075,53 @@ local function releasesOf(ctx)
 end
 M.releasesOf = releasesOf
 
+-- Whether sending `u` to release `r` loses a dated tile only `u` is in time for (ADR 0520): a
+-- village or chest that closes (t.closes), that `u` may take (Goals.takes), with a chance now
+-- (inTime) and none once it has walked to the release (`late` the turns that walk takes, the
+-- jobs' chain read: jobs.lua's `late`), and no other unit with a chance on it (that one keeps
+-- it, as the forfeit reads the tile over every taker). The release's own tile (a closer
+-- release's stake, r.tile) is not lost by striking its closer. The planner would forfeit that
+-- tile on the plan that marches `u` to the release (Goals.forfeited), so the stage job does not
+-- send it there:
+-- vanilla Ch9 s4003 (v331 retries): the release on pirate 152 took Vanessa (charId 6), the one
+-- unit in time for the (11,15) village, and the next turn every plan forfeited it. No open
+-- tiles (no sight.explorable), none lost.
+local function losesDated(ctx, u, r)
+    if not ctx.sight.explorable then return false end
+    -- where unit `o` is read from for a tile's chance: a unit this pass (or an earlier one)
+    -- staged at a release is read from that release, after the walk there (`late` its turns,
+    -- jobs.lua's chain read), as `u` is from `r`; nil when it cannot get there, false for a
+    -- unit with no stage goal (read where it stands)
+    local function staged(o, x, y)
+        local turns = ctx.turnsTo(o, { x = x, y = y }, nil, true)
+        if not turns then return nil end
+        return { x = x, y = y, late = math.ceil(turns) + (o.acted and 1 or 0) }
+    end
+    -- another unit with a chance on the tile keeps it whatever `u` does: from its own stage
+    -- goal if the stage job has sent it (two strikers in time for one tile are not both sent)
+    local function another(t)
+        for _, o in ipairs(ctx.blues) do
+            if o ~= u and Goals.takes(ctx.sight, ctx, t, o, ctx.blues) then
+                local g = ctx.exploreGoal and ctx.exploreGoal[o.id]
+                local from = false
+                if g and g.stage then from = staged(o, g.x, g.y) end
+                if from ~= nil and inTime(ctx, o, t, from or nil) > 0 then return true end
+            end
+        end
+        return false
+    end
+    local at   -- `u` at the release, read at the first dated tile it is in time for
+    for _, t in ipairs(openTiles(ctx)) do
+        if t.closes and t.id ~= r.tile and Goals.takes(ctx.sight, ctx, t, u, ctx.blues)
+            and inTime(ctx, u, t) > 0 then
+            if at == nil then at = staged(u, r.x, r.y) or false end
+            if not at then return false end
+            if inTime(ctx, u, t, at) <= 0 and not another(t) then return true end
+        end
+    end
+    return false
+end
+
 -- The stage job (#764 R2, #766): each release not yet staged (ctx.releases) gets its `need`
 -- nearest strikers that have no job, sent to its door, so the turn it opens they strike what it
 -- brings. Never a unit whose loss ends the game (sendOpeners' reason: a lord pulled to a door
@@ -4069,7 +4146,8 @@ local function sendStagers(ctx, barred)
                     -- striker this pass sends that the talker pass below moves to its spot leaves
                     -- the door one striker short until the next read, which sends another
                     if g.stage and g.x == r.x and g.y == r.y then n = n + 1 end
-                elseif not (lords[s.u.charId] or isBarred(barred or {}, s.u.id, r)) then
+                elseif not (lords[s.u.charId] or isBarred(barred or {}, s.u.id, r)
+                            or losesDated(ctx, s.u, r)) then
                     ctx.exploreGoal[s.u.id] = { x = r.x, y = r.y, kind = Goals.STAGE, stage = true }
                     n = n + 1
                 end

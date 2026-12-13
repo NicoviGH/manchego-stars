@@ -95,3 +95,7 @@ own attempt 1 took the village on turn 5 and lost 2 units):
   - The stage job sent charId 4 after the pirate from turn 2. On turn 4, charId 4 (from (2,8))
     and charId 17 (from (3,7)) struck it at (3,8), and it was gone by turn 5.
   - Amelia was recruited on turn 9 by charId 4's Talk.
+
+**Amended by ADR 0520 (2026-12-12).** The lead now applies only when a take in the closer's reach
+would be over the taker's death cap, not whenever the closer can deal damage. The stage job no
+longer sends a unit off a dated tile it is in time for.
