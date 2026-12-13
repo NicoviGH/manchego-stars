@@ -3343,6 +3343,12 @@ end
 -- as a certain death through tiles reds held on turn 1 and had left long before the talker came
 -- (vanilla Ch9 s4003, `tj3` a3: recruit 18's Talk netted -658 on turn 1 and was a job only once
 -- its talker stood beside her on turn 10).
+-- the planner's own admission of one unit's death odds: the one test a job's way and a
+-- closer's lead both put to a read (ADR 0523)
+local function overCap(ctx, u, die)
+    return not planner().admits(die, capFor(ctx, u.charId))
+end
+
 local function stopDie(ctx, u, x, y, way, last)
     local spared = last and way.target or nil
     local die, hit = 0, {}
@@ -3353,7 +3359,7 @@ local function stopDie(ctx, u, x, y, way, last)
     end
     if way.now then
         die = dieAt(ctx, u, x, y, nil, nil, spared)
-        if not planner().admits(die, capFor(ctx, u.charId)) then way.refused = true end
+        if overCap(ctx, u, die) then way.refused = true end
         for _, s in ipairs(exposure(ctx, u, x, y)) do
             if not sameUnit(s.by, spared) then note(s.by, s.f) end
         end
@@ -3962,7 +3968,7 @@ local function closerThreats(ctx)
                 local lead = false
                 if f and f.takenDist and (f.takenWorst or 0) > 0 then
                     local die = (odds({ f.takenDist }, u.hp)) + dieAt(ctx, u, t.x, t.y, nil, nil, e)
-                    lead = not planner().admits(die, capFor(ctx, u.charId))
+                    lead = overCap(ctx, u, die)
                 end
                 ctx.leadOf[t.id .. ">" .. u.id] = lead
             end
