@@ -969,6 +969,12 @@ local function usableFor(it, charId)
     return it.kind == "weapon" and forUnit(it, charId).usable and (it.uses or 0) > 0
 end
 
+-- A convoy weapon `charId` can use that fights (a usable weapon, no staff): `fighting`'s test
+-- for an item judged by its `for` read, not its holder's.
+local function fightingFor(it, charId)
+    return usableFor(it, charId) and not it.staff
+end
+
 -- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
 -- convoy's best of that type for the unit: one whose uses end the shortage first (else the
 -- shop would buy another after it), then the highest rank, then the most uses, then the first.
@@ -1007,7 +1013,7 @@ end
 -- take: the acts the game has), undone when the take fails. Bot.arms runs the same step over
 -- the same bags, so the pick reads the unit armed as the supply will arm it.
 local function healthy(it)
-    return fighting(it) and (it.uses or 0) >= M.SPARE * (it.maxUses or 0)
+    return fighting(it) and (it.uses or 0) >= M.SPARE * fullUses(it)
 end
 
 local function takeSpares(L, party)
@@ -1215,6 +1221,8 @@ function M.unarm(party, convoy, trainees)
             -- from the last slot down: a give packs the bag
             for k = #L.bags[u.charId], 1, -1 do
                 local it = L.bags[u.charId][k]
+                -- every weapon, a broken or unusable one too (wider than `fighting` on purpose:
+                -- the wall's escorts hold none, and rearm gives each back)
                 if it.kind == "weapon" and not it.staff then
                     if not L.give(u.charId, k, "the skirmish's wall: no counter") then return L.acts end
                 end
@@ -1227,7 +1235,7 @@ function M.unarm(party, convoy, trainees)
     if keeper and held() < 2 then
         local spare
         for i, it in ipairs(L.pool) do
-            if usableFor(it, keeper) and not it.staff
+            if fightingFor(it, keeper)
                     and (not spare or it.uses > L.pool[spare].uses) then
                 spare = i
             end

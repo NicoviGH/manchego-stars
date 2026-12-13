@@ -1429,7 +1429,7 @@ test_a_skirmish_trains_and_writes_its_own_line()
 -- convoy, and how many weapons went in (gives) and out (takes)
 local function armBags(g)
     local stored, counts = {}, { gives = 0, takes = 0 }
-    local function wpn(id) return { id = id, uses = 30, kind = "weapon", usable = true } end
+    local function wpn(id) return { id = id, uses = 30, maxUses = 40, kind = "weapon", usable = true } end
     local bags = { [0x01] = { wpn(0x01) }, [0x02] = { wpn(0x02) }, [0x03] = { wpn(0x03) },
                    [0x04] = { wpn(0x04) } }
     g.api.roster = function()

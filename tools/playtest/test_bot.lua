@@ -2736,7 +2736,7 @@ local function test_arms_is_the_shops_spend_order()
     -- are paid for first (500 gold: the 400 sword, not the 300 Vulnerary)
     local vulnerary = { item = 0x6C, price = anyone(300), vulnerary = true }
     local armedOne = unitOf(7, 7, 1, { canUse = { [0x10] = true }, items = {
-        { kind = "weapon", id = 0x10, type = "sword", usable = true, uses = 46 } } })
+        { kind = "weapon", id = 0x10, type = "sword", usable = true, uses = 46, maxUses = 46 } } })
     local bare = lacking(8, { [0x10] = true })
     bare.items = { { id = 0x6C, kind = "heal", vulnerary = true, uses = 3 } }
     local paid = B.shop(500, { vulnerary, sword }, { armedOne, bare })
@@ -2932,6 +2932,11 @@ local function test_a_spare_from_another_bag_arms_the_unarmed()
     local gotFull, givesFull = B.arms(0, {}, { packed, kyle }, {})
     check(gotFull[2], nil, "arms: a full bag is read unarmed")
     check(next(givesFull), nil, "arms: and its donor gives nothing")
+    -- a donor item with no maxUses raises, naming it: a missing read never passes as healthy
+    local bare = unitOf(5, 5, 8, { items = { w(iron, "sword", 1, 35, users, { maxUses = false }),
+                                             w(0x02, "sword", 1, 20, users) } })
+    bare.items[1].maxUses = nil
+    check(pcall(B.supply, { seth() }, {}, { bare }), false, "supply: a spare with no maxUses raises")
     -- a Sage holding only a staff (Saleh, Ch13 of s4003: Restore, with Thunder in the convoy)
     -- is read holding the tome, so the pick does not bench him for answering nothing; the shop
     -- still buys him nothing (a staff arms him there)
