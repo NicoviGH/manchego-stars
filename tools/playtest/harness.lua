@@ -5593,6 +5593,18 @@ INSPECT.campaignApi = function(game, Campaign)
                 forMemo[fkey] = f
                 return f
             end
+            -- what a shop pays for a weapon (GetItemSellPrice, half its cost for the uses left),
+            -- nil when it buys none (IsItemSellable): the game's own answer, the holder's apart
+            local sellMemo = {}
+            local function sellOf(it)
+                local key = string.format("%d:%d", it.id, it.uses or -1)
+                if sellMemo[key] == nil then
+                    local value = it.id | (it.uses << 8)
+                    sellMemo[key] = call(SYM.IsItemSellable, { value }) ~= 0
+                        and call(SYM.GetItemSellPrice, { value }) or false
+                end
+                return sellMemo[key] or nil
+            end
             local bags = {}
             for i, e in ipairs(roster) do
                 local copy = BOARD.copy(e)
@@ -5603,6 +5615,7 @@ INSPECT.campaignApi = function(game, Campaign)
                         c = BOT.weighed(c, facts(addrOf[e.charId], it, true), f)
                     else
                         c["for"] = f
+                        c.sell = sellOf(it)   -- a weapon may be sold for an unarmed unit's (Bot.sales)
                     end
                     copy.items[j] = c
                 end
@@ -5614,6 +5627,7 @@ INSPECT.campaignApi = function(game, Campaign)
                 f.uses, f.index = c.uses, c.index
                 f.kind = f.kind or "other"
                 f["for"] = forAll(c)
+                if f.kind == "weapon" then f.sell = sellOf(c) end
                 -- a money item (gems, gold bars) is told apart for Bot.sales, which takes it to a
                 -- bag and sells it. The first unit's read is enough: a money item has no use
                 -- effect and no heal, so its kind and price do not depend on the holder; the one

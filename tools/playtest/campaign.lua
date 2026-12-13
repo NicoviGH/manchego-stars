@@ -435,7 +435,9 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     local gap = Bot.wanted(stock, fielded, short) - gold0
     while gap > 0 do
         local weighed, stored = fieldedNow(true)
-        local sales = Bot.sales(gap, weighed, stored or {})
+        -- once no money item is left, a weapon is sold too when a unit still holds none and the
+        -- plan buys one (the army's surplus, Bot.sales)
+        local sales = Bot.sales(gap, weighed, stored or {}, Bot.armsWanted(stock, weighed, short))
         if #sales == 0 then break end
         for _, a in ipairs(sales) do
             local before = api.gold()

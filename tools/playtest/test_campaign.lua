@@ -696,6 +696,37 @@ test_between_takes_from_the_convoy()
 -- record keeps the sale. Each check fails on a between() that never sells: the keys are skipped
 -- (the purse is short) and `sold` stays empty.
 local function test_between_sells_a_gem_for_the_wanted_keys()
+
+-- #764 (vanilla Ch13 of s4003: 170 gold, no money item, an unarmed Paladin): with no money item
+-- left, a weapon no one can use is sold for the weapon of a unit that holds none, then the
+-- weapon is bought. Fails on a between() that passes no spareWeapons flag to Bot.sales.
+local function test_between_sells_dead_stock_for_an_unarmed_units_weapon()
+    local lance = { item = 0x14, price = { 400, 400, 400, 400 }, kind = "weapon", type = "lance", maxUses = 45 }
+    local axe = { id = 0x1F, kind = "weapon", type = "axe", rank = 1, uses = 20, maxUses = 40, sell = 300,
+                  ["for"] = { [1] = { usable = false } } }
+    local g = fakeGame({ cap = 1, gold = 160, stock = { lance }, random = cycle({ 0.1 }),
+                         convoy = { axe }, chapters = { { id = 13, needs = { demands = {}, answers = {}, strength = {} } } } })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        r[1].items = {}
+        r[1].canUse = { [0x14] = true }
+        return r
+    end
+    local store = g.api.convoy
+    g.api.convoy = function(r)
+        local out, bags = store(r)
+        for _, c in ipairs(g.calls) do
+            if c == "take" then return {}, bags end
+        end
+        return out, bags
+    end
+    Campaign.run(g.api)
+    check(table.concat(g.calls, ","), "take,sell,buy", "the dead axe is taken, sold, and the lance bought")
+    local rec = lines(g)[1].prep[1].shop
+    check(#rec.sold, 1, "the shop record lists the sale")
+end
+test_between_sells_dead_stock_for_an_unarmed_units_weapon()
     local keys = { { item = 0x69, price = { 300, 300, 300, 300 }, kind = "key", maxUses = 1,
                      opens = { [1] = { chests = true }, [2] = { chests = true } } } }
     local needs = { demands = { { id = "chests", kind = "chests", need = 1, locks = 2 } },

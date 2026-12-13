@@ -59,3 +59,16 @@ reserve is bought only where a shop lists a key the buyer can use.
 
 **Left as it is.** Without a convoy (`HasConvoyAccess`: the world map after a skirmish) the supply
 does not run, so neither the key purchase nor the reserve does.
+
+**Amended (2026-12-13, #764): a weapon is sold when a unit holds none.** Vanilla Ch13 of s4003:
+gold 170, no money item, Seth holding a Torch. The plan wanted a lance he could not afford, while
+the convoy held an Iron Axe and a Handaxe, and Franz an Iron Lance beside his Steel Lance. When
+the plan buys a weapon for a unit that holds none (`Bot.armsWanted`), and no money item is left,
+`M.sales` (the one seller) goes on to weapons while the gap stays open: the convoy's dead stock
+first (no roster unit can use it: the game's `for` read), then each fielded unit's spare
+(`spares`, the owner `takeSpares` also asks: a copy of a type it keeps before a lone type, the
+lowest rank first, one a unit). Never a unit's last healthy fighting weapon, its top weapon of a
+type it holds twice, a staff, a seal, a key or any other non-weapon. A weapon's price is the
+game's (`GetItemSellPrice`, half its cost for the uses left, `IsItemSellable`), read once per
+item and uses in `api.convoy`. The sale walks the same sell menu as a gem (`api.sell`, by the
+item's slot). Selling a staff duplicate is left out: the armed-spare rule has no staff.
