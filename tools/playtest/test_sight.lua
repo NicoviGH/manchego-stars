@@ -1099,7 +1099,7 @@ do
     -- stale for the deciding side: the staging's two writes come before the phase's order,
     -- and the fourth is a planned heal's (an ally read as wounded, no phase simulated). The
     -- experience count's two writes are to the simulation's battle units, no unit's (M.expOf).
-    -- wound()'s callers: a strike's target, its death (#743, t.kill), the lookahead's striker,
+    -- wound()'s callers: a strike's target, its harder blow's HP (ADR 0526, t.hurt), its death (#743, t.kill), the lookahead's striker,
     -- the army reply's killer, healFaction (a red phase start heals it: #709), and trapTick
     -- (the traps after the reds)
     local _, all = src:gsub("api%.write8%([^\n,]- %+ UNIT_HP,", "")
@@ -1109,7 +1109,7 @@ do
     local writes = all - onBattle
     check(onBattle, 2, "aiPhaseStart: the experience count writes the battle units' HP twice")
     local _, wounds = src:gsub("\n%s+wound%(", "")
-    check(writes == 4 and wounds == 6
+    check(writes == 4 and wounds == 7
           and src:find("api%.write8%(addr %+ UNIT_HP, hp%)%s+if decides then healStale = true end") ~= nil,
           true, "aiPhaseStart: a phase's own HP writes are wound()'s, the heal flags stale after")
     check(bodyOf("function s.strike("):find("function%(%) onlyTarget%(u, all%) end,%s*true%)") ~= nil,
@@ -3094,6 +3094,76 @@ do
     check(table.concat(ps, " "), "0.2 0.3 0.5", "ways: dead, alive and the counter kill, alive and not")
 end
 
+-- ADR 0526: a harder blow that makes a later enemy switch to its target for a kill is a way of
+-- its own. Enemy A hits unit 11 (24 HP) at 41% for 6; the boss B kills it at 18 HP (its blow
+-- takes 18) and otherwise strikes unit 12. The likeliest HP (24, a miss) left B on unit 12:
+-- the death 11 took in the game (vanilla Ch13 s4003 attempt 3, turn 10) was in no way.
+do
+    -- the board's one fact: unit 11's HP, which a sandbox puts back as the game's does
+    local hp
+    local function sandbox(fn)
+        local kept = hp
+        local out = fn()
+        hp = kept
+        return out
+    end
+    local function six(x) return math.floor(x * 1e6 + 0.5) / 1e6 end
+    local function phase(hitDist, probesLeft)
+        local asked = 0
+        hp = 24
+        local outcomes, _, unprobed = Sight.phaseWays(2, function(k, done)
+            asked = asked + 1
+            if k == 1 then
+                local t = { enemy = 1, target = 11, targetHp = hp, felled = 0, takenWorst = 6,
+                            takenDist = hitDist, counterDist = { [0] = 1 },
+                            hurt = function(to) hp = to end }
+                t.harder = Sight.hitSplit(t)
+                return t, Sight.chain(done, t), function() end
+            end
+            local victim = hp <= 18 and 11 or 12
+            local t = { enemy = 2, target = victim, targetHp = victim == 11 and hp or 19,
+                        takenWorst = 18, takenDist = { [18] = 1 }, felled = 0 }
+            return t, Sight.chain(done, t), function() end
+        end, sandbox)
+        return outcomes, unprobed, asked
+    end
+    local out, unprobed, asked = phase({ [0] = 0.59, [6] = 0.41 })
+    local by = {}
+    for _, w in ipairs(out) do by[w.strikes[1].enemy .. ">" .. w.strikes[2].target] = six(w.p) end
+    check(#out, 2, "hit ways: a 41% hit that sends the boss at it for a kill is a way")
+    check(by["1>11"] .. "/" .. by["1>12"], "0.41/0.59", "hit ways: the boss kills unit 11 in the hit's way only")
+    local hit = out[1].strikes[1].takenDist
+    check((hit[6] or 0) + (hit[0] or 0), 1, "hit ways: each way's record is its own side of the blow")
+    check(unprobed, 0, "hit ways: nothing left unprobed")
+    -- a hit that changes no later strike is no way: the boss strikes unit 12 either way
+    local calm
+    do
+        hp = 24
+        calm = Sight.phaseWays(2, function(k, done)
+            if k == 1 then
+                local t = { enemy = 1, target = 11, targetHp = hp, felled = 0, takenWorst = 2,
+                            takenDist = { [0] = 0.59, [2] = 0.41 }, counterDist = { [0] = 1 },
+                            hurt = function(to) hp = to end }
+                t.harder = Sight.hitSplit(t)
+                return t, Sight.chain(done, t), function() end
+            end
+            local t = { enemy = 2, target = 12, targetHp = 19, takenWorst = 18,
+                        takenDist = { [18] = 1 }, felled = 0 }
+            return t, Sight.chain(done, t), function() end
+        end, sandbox)
+    end
+    check(#calm, 1, "hit ways: a hit that sends no one at it is no way")
+    -- the budget: at HIT_PROBES probes the rest stay at the likeliest HP, counted
+    local saved = Sight.HIT_PROBES
+    Sight.HIT_PROBES = 0
+    out, unprobed = phase({ [0] = 0.59, [6] = 0.41 })
+    Sight.HIT_PROBES = saved
+    check(#out .. "/" .. unprobed, "1/1", "hit ways: with no probe left the likeliest HP stands, counted")
+    -- a hit that is the likeliest one is already played: no way of its own
+    out = phase({ [0] = 0.3, [6] = 0.7 })
+    check(#out, 1, "hit ways: the likelier hit is the board's own, no split")
+end
+
 -- Sight.damage's heal step, Sight.leastLeft and Sight.bestSalve (ADR 0495, the planner's wear)
 do
     local function dist(d)
@@ -5062,6 +5132,7 @@ do
         itemRange = function(item) local r = items[item & 0xFF]; if r then return r[1], r[2] end end,
         staffRange = function(item) if items[item & 0xFF] == false then return 1 end end,
     }, { __index = Board })
+    B2.itemsReach = function(list) return Board.itemsReach(B2.itemRange, list) end
     local nop = function() end
     local S2 = setmetatable({ gpAi1Table = 0x500, gpAi2Table = 0x520 },
                             { __index = function() return 0x08001000 end })

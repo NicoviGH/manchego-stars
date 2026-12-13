@@ -364,6 +364,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0523` | [A job's way is read at the enemy phase each stop is stood on](decisions/0523-a-jobs-way-is-read-at-the-enemy-phase-each-stop-is-stood-on.md) | 2026-12-13 | #764 #766 #510 |
 | `0524` | [An unarmed unit takes a spare from another unit's bag, and the pick reads it armed](decisions/0524-an-unarmed-unit-takes-a-spare-from-another-units-bag-and-the-pick-reads-it-armed.md) | 2026-12-13 | #764 |
 | `0525` | [The judged phases stand a chapter's scripted arrivals in, and a due wave triggers the lookahead](decisions/0525-the-judged-phases-stand-a-chapters-scripted-arrivals-in-and-a-due-wave-triggers-the-lookahead.md) | 2026-12-13 | #764 #510 |
+| `0526` | [The judged phase plays a harder blow that switches a later enemy to a kill](decisions/0526-the-judged-phase-plays-a-harder-blow-that-switches-a-later-enemy-to-a-kill.md) | 2026-12-13 | #764 |
 | `0527` | [A skirmish is fought with cheap weapons: the costly ones go to the convoy and come back for the story](decisions/0527-a-skirmish-is-fought-with-cheap-weapons.md) | 2026-12-13 | #764 #510 |
 | `0530` | [The playout judge's finalists pass over a wait-tile copy, and a fallback keeps the least-deaths plan](decisions/0530-the-playout-judges-finalists-pass-over-a-wait-tile-copy-and-a-fallback-keeps-the-least-deaths-plan.md) | 2026-12-13 | #764 #510 |
 
