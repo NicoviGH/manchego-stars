@@ -2623,61 +2623,6 @@ test_shop_stops_at_gold()
 -- a wanted plan the purse cannot pay, and nothing else. Each case fails on a shop with no
 -- Bot.wanted / Bot.sales.
 local function test_the_shop_sells_money_for_the_wanted_plan()
-
--- #764 (vanilla Ch13 of s4003: 170 gold, no money item, a Paladin with a Torch, the convoy's axes
--- and a Steel Lance spare in a bag): once no money item is left, a weapon is sold for the
--- weapon of a unit that holds none, in the donor order, and never otherwise. Each case fails on
--- a Bot.sales that sells money alone.
-local function test_the_shop_sells_surplus_weapons_for_an_unarmed_unit()
-    local function w(id, type, rank, uses, sell, users, o)
-        local f = {}
-        for _, c in ipairs(users or {}) do f[c] = { usable = true } end
-        local it = { kind = "weapon", id = id, type = type, rank = rank, uses = uses, maxUses = 40,
-                     usable = true, sell = sell, ["for"] = f }
-        for k, v in pairs(o or {}) do it[k] = v end
-        return it
-    end
-    local function line(list)
-        local out = {}
-        for _, a in ipairs(list) do
-            out[#out + 1] = string.format("%s %d:%X%s", a.act, a.unit, a.item, a.price and ("=" .. a.price) or "")
-        end
-        return table.concat(out, ", ")
-    end
-    local lance = { item = 0x14, price = setmetatable({}, { __index = function() return 400 end }),
-                    type = "lance", maxUses = 45 }
-    local seth = { id = 2, charId = 2, level = 20, canUse = { [0x14] = true }, items = {
-        { kind = "other", id = 0x70, uses = 5 } } }
-    check(B.armsWanted({ lance }, { seth }, {}), true, "armsWanted: the plan buys a weapon for a unit holding none")
-    local armed = { id = 3, charId = 3, level = 5, canUse = {}, items = { w(0x01, "sword", 1, 35, 100, { 3 }) } }
-    check(B.armsWanted({ lance }, { armed }, {}), false, "armsWanted: not for an armed unit")
-    -- dead stock: an axe nobody can use, in the convoy; one anyone can use stays
-    local dead = w(0x1F, "axe", 1, 20, 150, {}, { usable = nil })
-    local live = w(0x20, "axe", 1, 20, 150, { 3 })
-    check(line(B.sales(230, { seth, armed }, { live, dead }, true)), "take 2:1F, sell 2:1F=150",
-        "sales: a convoy weapon no unit can use is sold for the plan")
-    check(line(B.sales(230, { seth, armed }, { live, dead }, false)), "",
-        "sales: no weapon is sold when no unit lacks one")
-    check(line(B.sales(230, { seth, armed }, { live }, true)), "", "sales: a weapon someone can use is not dead stock")
-    -- a fielded unit's spare: Franz holds a Steel Lance, an Iron Lance and an Iron Sword: the
-    -- copy of a type he keeps (the Iron Lance) is sold, never the Steel Lance or his only sword
-    local franz = { id = 5, charId = 5, level = 5, canUse = {}, items = {
-        w(0x1B, "lance", 2, 30, 240, { 5 }), w(0x14, "lance", 1, 40, 168, { 5 }), w(0x01, "sword", 1, 35, 175, { 5 }) } }
-    check(line(B.sales(100, { seth, franz }, {}, true)), "sell 5:14=168", "sales: a donor's copy is sold, in the donor order")
-    -- a unit's last healthy weapon is never sold
-    local solo = { id = 5, charId = 5, level = 5, canUse = {}, items = { w(0x01, "sword", 1, 35, 175, { 5 }) } }
-    check(line(B.sales(100, { seth, solo }, {}, true)), "", "sales: a unit's last weapon is never sold")
-    -- a staff, a seal and a key are never sold, whatever the gap
-    local heal = { id = 5, charId = 5, level = 5, canUse = {}, items = { w(0x4B, "staff", 1, 20, 500, { 5 }, { staff = true }),
-        w(0x4C, "staff", 1, 20, 500, { 5 }, { staff = true }), { id = 0x65, kind = "other", uses = 1, sell = 2500, use = "seal" },
-        { id = 0x69, kind = "key", uses = 1, sell = 150 } } }
-    check(line(B.sales(100, { seth, heal }, {}, true)), "", "sales: staves, seals and keys are never sold for a weapon")
-    -- money first: a gem covers the gap and no weapon goes
-    local gem = { id = 0x74, kind = "money", uses = 1, sell = 10000, ["for"] = { [2] = { opens = {} } } }
-    seth.items[2] = gem
-    check(line(B.sales(100, { seth, franz }, {}, true)), "sell 2:74=10000", "sales: a money item is sold before any weapon")
-end
-test_the_shop_sells_surplus_weapons_for_an_unarmed_unit()
     local function anyoneN(n) return setmetatable({}, { __index = function() return n end }) end
     local keys = { { item = 0x69, price = anyoneN(300), kind = "key", maxUses = 1,
                      opens = { [1] = { chests = true }, [2] = { chests = true } } } }
@@ -2751,6 +2696,84 @@ test_the_shop_sells_surplus_weapons_for_an_unarmed_unit()
         "sales: a convoy gem with no room waits for a bag sale to free a slot")
 end
 test_the_shop_sells_money_for_the_wanted_plan()
+
+-- #764 (vanilla Ch13 of s4003: 170 gold, no money item, a Paladin with a Torch, the convoy's axes
+-- and a Steel Lance spare in a bag): once no money item is left, a weapon is sold for the
+-- weapon of a unit that holds none, in the donor order, and never otherwise. Each case fails on
+-- a Bot.sales that sells money alone.
+local function test_the_shop_sells_surplus_weapons_for_an_unarmed_unit()
+    local function w(id, type, rank, uses, sell, users, o)
+        local f = {}
+        for _, c in ipairs(users or {}) do f[c] = { usable = true } end
+        local it = { kind = "weapon", id = id, type = type, rank = rank, uses = uses, maxUses = 40,
+                     usable = true, sell = sell, ["for"] = f }
+        for k, v in pairs(o or {}) do it[k] = v end
+        return it
+    end
+    local function line(list)
+        local out = {}
+        for _, a in ipairs(list) do
+            out[#out + 1] = string.format("%s %d:%X%s", a.act, a.unit, a.item, a.price and ("=" .. a.price) or "")
+        end
+        return table.concat(out, ", ")
+    end
+    local lance = { item = 0x14, price = setmetatable({}, { __index = function() return 400 end }),
+                    type = "lance", maxUses = 45 }
+    local seth = { id = 2, charId = 2, level = 20, canUse = { [0x14] = true }, items = {
+        { kind = "other", id = 0x70, uses = 5 } } }
+    check(B.armsWanted({ lance }, { seth }, {}), true, "armsWanted: the plan buys a weapon for a unit holding none")
+    local armed = { id = 3, charId = 3, level = 5, canUse = {}, items = { w(0x01, "sword", 1, 35, 100, { 3 }) } }
+    check(B.armsWanted({ lance }, { armed }, {}), false, "armsWanted: not for an armed unit")
+    -- dead stock: an axe nobody can use, in the convoy; one anyone can use stays
+    local dead = w(0x1F, "axe", 1, 20, 150, {}, { usable = nil })
+    local live = w(0x20, "axe", 1, 20, 150, { 3 })
+    check(line(B.sales(230, { seth, armed }, { live, dead }, true)), "take 2:1F, sell 2:1F=150",
+        "sales: a convoy weapon no unit can use is sold for the plan")
+    check(line(B.sales(230, { seth, armed }, { live, dead }, false)), "",
+        "sales: no weapon is sold when no unit lacks one")
+    check(line(B.sales(230, { seth, armed }, { live }, true)), "", "sales: a weapon someone can use is not dead stock")
+    -- a fielded unit's spare: Franz holds a Steel Lance, an Iron Lance and an Iron Sword: the
+    -- copy of a type he keeps (the Iron Lance) is sold, never the Steel Lance or his only sword
+    local franz = { id = 5, charId = 5, level = 5, canUse = {}, items = {
+        w(0x1B, "lance", 2, 30, 240, { 5 }), w(0x14, "lance", 1, 40, 168, { 5 }), w(0x01, "sword", 1, 35, 175, { 5 }) } }
+    check(line(B.sales(100, { seth, franz }, {}, true)), "sell 5:14=168", "sales: a donor's copy is sold, in the donor order")
+    -- a unit's last healthy weapon is never sold
+    local solo = { id = 5, charId = 5, level = 5, canUse = {}, items = { w(0x01, "sword", 1, 35, 175, { 5 }) } }
+    check(line(B.sales(100, { seth, solo }, {}, true)), "", "sales: a unit's last weapon is never sold")
+    -- a staff, a seal and a key are never sold, whatever the gap
+    local heal = { id = 5, charId = 5, level = 5, canUse = {}, items = { w(0x4B, "staff", 1, 20, 500, { 5 }, { staff = true }),
+        w(0x4C, "staff", 1, 20, 500, { 5 }, { staff = true }), { id = 0x65, kind = "other", uses = 1, sell = 2500, use = "seal" },
+        { id = 0x69, kind = "key", uses = 1, sell = 150 } } }
+    check(line(B.sales(100, { seth, heal }, {}, true)), "", "sales: staves, seals and keys are never sold for a weapon")
+    -- money first: a gem covers the gap and no weapon goes
+    local gem = { id = 0x74, kind = "money", uses = 1, sell = 10000, ["for"] = { [2] = { opens = {} } } }
+    seth.items[2] = gem
+    check(line(B.sales(100, { seth, franz }, {}, true)), "sell 2:74=10000", "sales: a money item is sold before any weapon")
+    seth.items[2] = nil
+    -- Seth holds none, Kyle (fielded) an Iron Sword and a Steel Lance that Seth can use, the purse is
+    -- short: the supply's arming step (takeSpares) would hand Seth one for nothing, so he is not
+    -- unarmed for the plan, and no sale strips Kyle of the weapon that would arm him
+    local kyle = { id = 17, charId = 17, level = 8, canUse = {}, items = {
+        w(0x01, "sword", 1, 35, 175, { 2, 17 }), w(0x1B, "lance", 2, 30, 240, { 2, 17 }) } }
+    check(B.armsWanted({ lance }, { seth, kyle }, {}), false, "armsWanted: a unit a spare would arm is not unarmed")
+    check(line(B.sales(400, { seth, kyle }, {}, true)), "", "sales: nothing that would arm an unarmed unit is sold")
+    check(B.armsWanted({ lance }, { seth, solo }, {}), true, "armsWanted: but a unit no spare arms still is")
+    -- an unsellable best spare does not hide the unit's sellable one (no shop buys a Dragonstone's
+    -- kin): Franz's Iron Lance has no price, so his Iron Sword copy is sold
+    local noPrice = { id = 5, charId = 5, level = 5, canUse = {}, items = {
+        w(0x1B, "lance", 2, 30, 240, { 5 }), w(0x14, "lance", 1, 25, nil, { 5 }), w(0x01, "sword", 1, 35, 175, { 5 }),
+        w(0x02, "sword", 1, 30, 150, { 5 }) } }
+    check(line(B.sales(100, { seth, noPrice }, {}, true)), "sell 5:2=150", "sales: an unsellable spare is passed over for a sellable one")
+    -- api.sell's checks: the slot holds the item named, the purse rises by the price asked
+    local p = { unit = 5, item = 0x14, uses = 40, price = 168 }
+    check(B.saleSlotError(franz.items, 1, p), nil, "sale: the slot holds the item named")
+    check(B.saleSlotError(franz.items, 0, p) ~= nil, true, "sale: a slot holding another item is refused")
+    check(B.saleSlotError(franz.items, 7, p) ~= nil, true, "sale: an empty slot is refused")
+    check(B.saleGainError(168, p), nil, "sale: the price asked is the price paid")
+    check(B.saleGainError(84, p) ~= nil, true, "sale: a price that is not the one asked stops the prep")
+    check(B.saleGainError(0, p) ~= nil, true, "sale: no gold paid stops the prep")
+end
+test_the_shop_sells_surplus_weapons_for_an_unarmed_unit()
 
 -- test_arms_is_the_shops_spend_order: Bot.arms is M.shop's own loop over the unarmed, so it
 -- cannot say armed what the shop cannot pay for, nor read a unit holding one item when the shop

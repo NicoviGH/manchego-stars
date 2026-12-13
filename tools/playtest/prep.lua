@@ -860,134 +860,6 @@ local function sellable(it)
     return true
 end
 
--- Whether the wanted plan buys a weapon for a unit holding none (M.armed: a staff holder is
--- armed): the one reason a weapon is sold (M.sales). The plan is M.shop's, priced against a
--- purse without a limit.
-function M.armsWanted(stock, party, short)
-    local unarmed = {}
-    for _, u in ipairs(party) do
-        if not M.armed(u) then unarmed[u.charId] = true end
-    end
-    for _, p in ipairs(M.shop(math.huge, stock, party, short)) do
-        if unarmed[p.unit] and not p.vulnerary and p.why == "essential" then return true end
-    end
-    return false
-end
-
--- A convoy weapon no roster unit can use: dead stock (the game's own `for` read says no for
--- anyone), the surest surplus.
-local function deadStock(it)
-    if it.kind ~= "weapon" or it.staff or (it.sell or 0) <= 0 then return false end
-    for _, f in pairs(it["for"] or {}) do
-        if f.usable then return false end
-    end
-    return true
-end
-
--- M.sales(gap, party, convoy, spareWeapons) -> acts: what to sell for the `gap` of gold the
--- purse lacks. The items are the fielded bags' and the convoy's money items (`sellable`). The
--- smallest sell price that closes the gap alone goes first; when none does, the largest, and the
--- rule runs again on what is left, until the gap closes or nothing is left. A convoy item is
--- taken first by the unit with the most room (the supply's own take), then sold from that bag.
--- Room is modelled exactly: a take uses a slot, and every sale gives one back, so a take and its
--- sale leave a bag as it was, and a convoy item with no room anywhere waits until a sale frees a
--- slot, then is tried again.
--- `spareWeapons` (M.armsWanted: a unit holds no weapon and the plan buys one): once no money item
--- is left, weapons are sold too, one at a time while the gap stays open: the convoy's dead stock
--- (no roster unit can use it), then a fielded unit's spare (`spares`: the donor order, a copy
--- before a lone type, the lowest rank first). Never a unit's last healthy fighting weapon or
--- its top weapon of a type it holds twice, a staff, a seal, a key or any other non-weapon; a
--- weapon with no sell price (`sell`, api.convoy's read) is not offered.
--- acts = { act = "take" | "sell", unit, item, uses, price (sell only), why }. Pure.
-function M.sales(gap, party, convoy, spareWeapons)
-    local blocked = {}
-    local room = {}
-    for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #(u.items or {}) end
-    local acts, lacking = {}, gap
-    -- sells from `list` (entries { it, unit | from = "convoy" }) while the gap is open; `pickOf`
-    -- names the entry to sell next, `resort` puts the list back in order after a sale
-    local function drain(list, pickOf, resort, why)
-        for i, e in ipairs(list) do e.i = i end
-        resort(list)
-        while gap > 0 and #list > 0 do
-            local e = table.remove(list, pickOf(list))
-            if e.from == "convoy" then
-                local at
-                for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
-                    if room[o.u.charId] > 0 then at = o.u break end
-                end
-                if at then
-                    e.unit = at.charId
-                    room[e.unit] = room[e.unit] - 1
-                    acts[#acts + 1] = { act = "take", unit = e.unit, item = e.it.id, uses = e.it.uses,
-                                        why = why.take }
-                else
-                    blocked[#blocked + 1] = e
-                end
-            end
-            if e.unit then
-                acts[#acts + 1] = { act = "sell", unit = e.unit, item = e.it.id, uses = e.it.uses,
-                    price = e.it.sell, why = why.sell .. lacking .. " more than the purse" }
-                gap = gap - e.it.sell
-                room[e.unit] = room[e.unit] + 1
-                -- the freed slot may take a convoy item that found no room before
-                for _, w in ipairs(blocked) do list[#list + 1] = w end
-                blocked = {}
-                resort(list)
-            end
-        end
-        blocked = {}
-    end
-    local money = {}
-    for _, u in ipairs(party) do
-        for _, it in ipairs(u.items or {}) do
-            if sellable(it) then money[#money + 1] = { it = it, unit = u.charId } end
-        end
-    end
-    for _, it in ipairs(convoy or {}) do
-        if sellable(it) then money[#money + 1] = { it = it, from = "convoy" } end
-    end
-    -- a stable order, so equal prices sell the same item each run
-    local function byPrice(a, b)
-        if a.it.sell ~= b.it.sell then return a.it.sell < b.it.sell end
-        return a.i < b.i
-    end
-    drain(money, function(list)
-        for k, e in ipairs(list) do
-            if e.it.sell >= gap then return k end
-        end
-        return #list
-    end, function(list) table.sort(list, byPrice) end,
-        { take = "a money item to sell", sell = "the wanted plan costs " })
-    if gap <= 0 or not spareWeapons then return acts end
-    -- the weapons: the convoy's dead stock first, then the fielded units' spares, each in order
-    local extra = {}
-    for _, it in ipairs(convoy or {}) do
-        if deadStock(it) then extra[#extra + 1] = { it = it, from = "convoy", tier = 0, key = { 0 } } end
-    end
-    for _, u in ipairs(party) do
-        -- one a unit: a second sale would be read against a bag the first already changed
-        local top
-        for _, sp in ipairs(spares(u.items or {})) do
-            if (sp.it.sell or 0) > 0 and (not top or keyBeats(sp.key, top.key)) then top = sp end
-        end
-        if top then
-            extra[#extra + 1] = { it = top.it, unit = u.charId, tier = 1,
-                                  key = { top.key[1], top.key[2], top.key[3], -u.charId } }
-        end
-    end
-    local function byValue(a, b)
-        if a.tier ~= b.tier then return a.tier < b.tier end
-        if a.tier == 1 and keyBeats(a.key, b.key) ~= keyBeats(b.key, a.key) then
-            return keyBeats(a.key, b.key)
-        end
-        return a.i < b.i
-    end
-    drain(extra, function() return 1 end, function(list) table.sort(list, byValue) end,
-        { take = "a weapon no one can use, to sell", sell = "no weapon arms a unit: the plan costs " })
-    return acts
-end
-
 -- ── the convoy gives back (#510 comment 6872948037; the party plan's PR 2) ─────────────────
 -- Every "can this unit use it" is the game's own answer, handed in per unit as an item's
 -- `for[charId] = { usable, promotes, gains }` (harness.lua api.convoy: CanUnitUseWeapon /
@@ -1017,7 +889,7 @@ end
 -- what Bot.fullBag would send (it needs every held item's kind: api.convoy's read, not the
 -- roster's).
 local function ledger(party, convoy, swap, benched)
-    local L = { acts = {}, bags = {}, pool = {}, swap = swap }
+    local L = { acts = {}, bags = {}, pool = {} }
     for _, u in ipairs(party) do L.bags[u.charId] = copyList(u.items) end
     for _, u in ipairs(benched or {}) do L.bags[u.charId] = copyList(u.items) end
     L.pool = copyList(convoy)
@@ -1137,6 +1009,168 @@ local function takeSpares(L, party)
             end
         end
     end
+end
+
+-- Whether the wanted plan buys a weapon for a unit that still holds none after the supply's
+-- arming step (takeSpares over these bags: a spare another unit gives costs nothing, so a unit
+-- it arms is not unarmed, and no sale strips the weapon that would arm it): the one reason a
+-- weapon is sold (M.sales). The plan is M.shop's, priced against a purse without a limit.
+function M.armsWanted(stock, party, short)
+    local L = ledger(party, {}, true)
+    takeSpares(L, party)
+    local after = {}
+    for i, u in ipairs(party) do
+        after[i] = Board.copy(u)
+        after[i].items = L.bags[u.charId]
+    end
+    local unarmed = {}
+    for _, u in ipairs(after) do
+        if not M.armed(u) then unarmed[u.charId] = true end
+    end
+    for _, p in ipairs(M.shop(math.huge, stock, after, short)) do
+        if unarmed[p.unit] and not p.vulnerary and p.why == "essential" then return true end
+    end
+    return false
+end
+
+-- A convoy weapon no roster unit can use: dead stock (the game's own `for` read says no for
+-- anyone), the surest surplus.
+local function deadStock(it)
+    if it.kind ~= "weapon" or it.staff or (it.sell or 0) <= 0 then return false end
+    for _, f in pairs(it["for"] or {}) do
+        if f.usable then return false end
+    end
+    return true
+end
+
+-- M.sales(gap, party, convoy, spareWeapons) -> acts: what to sell for the `gap` of gold the
+-- purse lacks. The items are the fielded bags' and the convoy's money items (`sellable`). The
+-- smallest sell price that closes the gap alone goes first; when none does, the largest, and the
+-- rule runs again on what is left, until the gap closes or nothing is left. A convoy item is
+-- taken first by the unit with the most room (the supply's own take), then sold from that bag.
+-- Room is modelled exactly: a take uses a slot, and every sale gives one back, so a take and its
+-- sale leave a bag as it was, and a convoy item with no room anywhere waits until a sale frees a
+-- slot, then is tried again.
+-- `spareWeapons` (M.armsWanted: a unit holds no weapon and the plan buys one): once no money item
+-- is left, weapons are sold too, one at a time while the gap stays open: the convoy's dead stock
+-- (no roster unit can use it), then a fielded unit's spare (`spares`: the donor order, a copy
+-- before a lone type, the lowest rank first). Never a unit's last healthy fighting weapon or
+-- its top weapon of a type it holds twice, a staff, a seal, a key or any other non-weapon; a
+-- weapon with no sell price (`sell`, api.convoy's read) is not offered.
+-- acts = { act = "take" | "sell", unit, item, uses, price (sell only), why }. Pure.
+function M.sales(gap, party, convoy, spareWeapons)
+    local blocked = {}
+    local room = {}
+    for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #(u.items or {}) end
+    local acts, lacking = {}, gap
+    -- sells from `list` (entries { it, unit | from = "convoy" }) while the gap is open; `pickOf`
+    -- names the entry to sell next, `resort` puts the list back in order after a sale
+    local function drain(list, pickOf, resort, why)
+        for i, e in ipairs(list) do e.i = i end
+        resort(list)
+        while gap > 0 and #list > 0 do
+            local e = table.remove(list, pickOf(list))
+            if e.from == "convoy" then
+                local at
+                for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                    if room[o.u.charId] > 0 then at = o.u break end
+                end
+                if at then
+                    e.unit = at.charId
+                    room[e.unit] = room[e.unit] - 1
+                    acts[#acts + 1] = { act = "take", unit = e.unit, item = e.it.id, uses = e.it.uses,
+                                        why = why.take }
+                else
+                    blocked[#blocked + 1] = e
+                end
+            end
+            if e.unit then
+                acts[#acts + 1] = { act = "sell", unit = e.unit, item = e.it.id, uses = e.it.uses,
+                    price = e.it.sell, why = why.sell .. lacking .. " more than the purse" }
+                gap = gap - e.it.sell
+                room[e.unit] = room[e.unit] + 1
+                -- the freed slot may take a convoy item that found no room before
+                for _, w in ipairs(blocked) do list[#list + 1] = w end
+                blocked = {}
+                resort(list)
+            end
+        end
+        blocked = {}
+    end
+    local money = {}
+    for _, u in ipairs(party) do
+        for _, it in ipairs(u.items or {}) do
+            if sellable(it) then money[#money + 1] = { it = it, unit = u.charId } end
+        end
+    end
+    for _, it in ipairs(convoy or {}) do
+        if sellable(it) then money[#money + 1] = { it = it, from = "convoy" } end
+    end
+    -- a stable order, so equal prices sell the same item each run
+    local function byPrice(a, b)
+        if a.it.sell ~= b.it.sell then return a.it.sell < b.it.sell end
+        return a.i < b.i
+    end
+    drain(money, function(list)
+        for k, e in ipairs(list) do
+            if e.it.sell >= gap then return k end
+        end
+        return #list
+    end, function(list) table.sort(list, byPrice) end,
+        { take = "a money item to sell", sell = "the wanted plan costs " })
+    if gap <= 0 or not spareWeapons then return acts end
+    -- the weapons: the convoy's dead stock first, then the fielded units' spares, each in order
+    local extra = {}
+    -- a spare a unit holding none can use is never sold: it would arm that unit for nothing
+    local function arms(it)
+        for _, u in ipairs(party) do
+            if countOf(u.items or {}, fighting) == 0 and usableFor(it, u.charId) then return true end
+        end
+        return false
+    end
+    for _, it in ipairs(convoy or {}) do
+        if deadStock(it) then extra[#extra + 1] = { it = it, from = "convoy", tier = 0, key = { 0 } } end
+    end
+    for _, u in ipairs(party) do
+        -- one a unit: a second sale would be read against a bag the first already changed
+        local top
+        for _, sp in ipairs(spares(u.items or {})) do
+            if (sp.it.sell or 0) > 0 and not arms(sp.it) and (not top or keyBeats(sp.key, top.key)) then
+                top = sp
+            end
+        end
+        if top then
+            extra[#extra + 1] = { it = top.it, unit = u.charId, tier = 1,
+                                  key = { top.key[1], top.key[2], top.key[3], -u.charId } }
+        end
+    end
+    local function byValue(a, b)
+        if a.tier ~= b.tier then return a.tier < b.tier end
+        if a.tier == 1 and keyBeats(a.key, b.key) ~= keyBeats(b.key, a.key) then
+            return keyBeats(a.key, b.key)
+        end
+        return a.i < b.i
+    end
+    drain(extra, function() return 1 end, function(list) table.sort(list, byValue) end,
+        { take = "a weapon no one can use, to sell", sell = "no weapon arms a unit: the plan costs " })
+    return acts
+end
+
+-- The checks api.sell makes, pure so they can be tested off the emulator. The item at the slot
+-- the hand will sell must be the one named (id and uses), read from the bag just before the
+-- price is asked; and the purse must rise by exactly the price Bot.sales read for it (the game's
+-- GetItemSellPrice), or the sale stops the prep with the mismatch said. nil: all is as named.
+function M.saleSlotError(items, row, p)
+    local held = items[row + 1]
+    if held and held.id == p.item and held.uses == p.uses then return nil end
+    return string.format("slot %d of 0x%02X holds %s, not item 0x%X at %s uses", row, p.unit,
+        held and string.format("0x%X at %s uses", held.id, tostring(held.uses)) or "nothing",
+        p.item, tostring(p.uses))
+end
+
+function M.saleGainError(gained, p)
+    if p.price == nil or gained == p.price then return nil end
+    return string.format("selling item 0x%X paid %d, not the %s asked", p.item, gained, tostring(p.price))
 end
 
 -- The chest tiles a chapter's demands count (`locks`: the tiles a key may still be needed for,

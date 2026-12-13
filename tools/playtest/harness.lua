@@ -4685,6 +4685,12 @@ end
 -- can-use, a seal's or booster's use, the uses and which item is the Vulnerary: the key,
 -- passive and heal kinds, two sandbox terrain reads and a heal read for every item, are
 -- Bot.fullBag's alone (api.convoy reads them for the bags the supply may swap from).
+-- What a shop pays for an item (`value` = id | uses << 8): GetItemSellPrice, nil when the game
+-- buys none (IsItemSellable). The one reader: a money item's facts and a weapon's both ask it.
+INSPECT.sellPrice = function(call, value)
+    return call(SYM.IsItemSellable, { value }) ~= 0 and call(SYM.GetItemSellPrice, { value }) or nil
+end
+
 INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     local K = INSPECT.BAG
     local f = INSPECT.itemFacts(item.id)
@@ -4720,8 +4726,7 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     elseif ru8(data + K.ITEM_USE_EFFECT) == 0 then
         f.kind = "money"
         -- what a shop pays (Bot.sales): the game's own answer, nil when it buys none (IA_UNSELLABLE)
-        f.sell = call(SYM.IsItemSellable, { value }) ~= 0
-            and call(SYM.GetItemSellPrice, { value }) or nil
+        f.sell = INSPECT.sellPrice(call, value)
     else
         f.kind = "other"
     end
@@ -5531,7 +5536,16 @@ INSPECT.campaignApi = function(game, Campaign)
         if not row then
             return nil, string.format("no open shop, unit or item for %d:%d", p.unit, p.item)
         end
-        return shopVisit(SHOP_MODES.sell, s.shop, u, row)
+        -- the item the hand will sell is the one named, and the purse rises by the price asked:
+        -- a wrong slot or a price that is not the game's stops the prep, never a silent sale
+        local bad = BOT.saleSlotError(BOARD.items(u.addr), row, p)
+        if bad then return nil, bad end
+        local before = gold()
+        local ok, why = shopVisit(SHOP_MODES.sell, s.shop, u, row)
+        if not ok then return nil, why end
+        bad = BOT.saleGainError(gold() - before, p)
+        if bad then return nil, bad end
+        return true
     end
 
     -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster (a
@@ -5600,8 +5614,7 @@ INSPECT.campaignApi = function(game, Campaign)
                 local key = string.format("%d:%d", it.id, it.uses or -1)
                 if sellMemo[key] == nil then
                     local value = it.id | (it.uses << 8)
-                    sellMemo[key] = call(SYM.IsItemSellable, { value }) ~= 0
-                        and call(SYM.GetItemSellPrice, { value }) or false
+                    sellMemo[key] = INSPECT.sellPrice(call, value) or false
                 end
                 return sellMemo[key] or nil
             end
