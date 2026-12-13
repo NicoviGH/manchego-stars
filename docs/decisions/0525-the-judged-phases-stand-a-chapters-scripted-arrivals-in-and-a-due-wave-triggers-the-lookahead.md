@@ -50,12 +50,17 @@ lookahead's second); a wave further out is read when its turn comes nearer.
   wave where it lands; its reading counts in the rank as every second phase does (ADR 0470).
 
 **Estimates, said where they are made.**
-- Inherited from ADRs 0446 and 0456: a script's guards are not evaluated (a hard-mode-only load
-  reads in normal mode too), a stand-in's stats are one draw of the RNG, a single spawn is not built.
-- A repeating turn event (no completion flag, a turn range) is read at its first offering only.
-  Vanilla Ch13's east-edge event (turns 5 to 9, loading on odd turns through `CHECK_TURNS`) is read
-  on turn 5; its turn 7 and turn 9 loads are not. Reading every offering without evaluating the
-  guard would put waves on turns 6 and 8 that never come.
+- Inherited from ADRs 0446 and 0456: a stand-in's stats are one draw of the RNG, a single spawn is
+  not built.
+- Script guards are read where the game's values are known (amended in review, same PR):
+  `M.scriptEffects` with a `ctx` (turn, hard mode, the controller option) evaluates SVAL, the
+  slot ops, CHECK_TURNS, CHECK_HARD, CHECK_TUTORIAL and the branches on known slots (eventscr.c
+  Event06, Event0C, Event19), and the turn scan walks an event with no completion flag again on
+  every later turn it is offered (flag 0 is never set: eventinfo.c StartEventFromInfo,
+  CheckChapterFlag). Vanilla Ch13's east wave (turns 5 to 9, odd turns only through
+  `CHECK_TURNS`/`SAND`/`BEQ`) is now read on turns 5, 7 and 9 and not on 6 and 8, and a hard-mode
+  load only in hard mode. A branch on a slot the read does not know (a unit count, a flag) is
+  walked linearly, as before; any other command leaves slot C unknown.
 - A load tile a unit holds: the stand-in takes the first free tile of the 3x3 around it in
   `AdjustNewUnitPosition`'s order, without that function's movement-map check.
 - Arrivals not loaded by a turn event (an area, a death, a talk) are not read: their trigger is

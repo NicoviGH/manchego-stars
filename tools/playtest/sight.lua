@@ -1870,7 +1870,13 @@ end
 -- talkPrice's slot 4 do, so a script CALLed twice is walked twice and the total is bounded
 -- instead). walkScript returns (stopped, truncated): `truncated` is true when the budget ended a
 -- walk. The scripts being walked are a stack that guards a loop. Branches are not
--- evaluated: every command the bytes reach linearly is visited. `visit(at, cmd, sub, script)`:
+-- evaluated unless `opts.jump(at, cmd, sub)` is given (scriptEffects' guard read, ADR 0525): asked
+-- at each GOTO and branch, its label means the jump is taken (the commands up to that LABEL
+-- later in the same script are skipped, never visited), false that it is not (its label is not
+-- wanted), nil that it is not known (the linear walk, as with no jump). A taken jump to a label
+-- already behind (a loop) ends that script's walk; one ahead is skipped to past an END, as the
+-- game's GOTO finds it. Otherwise every command the bytes reach
+-- linearly is visited. `visit(at, cmd, sub, script)`:
 -- `script` is the address of the script the command is in (labels are local to it). Pure over mem.
 -- Every ENQUEUE_CALL is followed, whatever its subcommand: an enqueued paid script reads as paid,
 -- which only withholds a free-talker demand, never adds a wrong one.
@@ -1886,18 +1892,34 @@ function M.walkScript(mem, script, visit, opts)
     local function walk(from)
         if from >> ROM_SHIFT ~= ROM_REGION or stack[from] then return false end
         stack[from] = true
-        local at, reached, wanted, stopped = from, {}, {}, false
+        local at, reached, wanted, stopped, skipTo = from, {}, {}, false, nil
         for _ = 1, M.EV_SCRIPT_LIMIT do
             local head = mem.u16(at)
             local cmd, len = head >> 8, (head >> 4) & 0xF
             if len == 0 then break end
             if left <= 0 then truncated = true; break end
             left = left - 1
+            if skipTo then
+                -- a taken jump: nothing runs until its label
+                -- (a label already behind is a loop back: the walk ends there)
+                if skipTo and reached[skipTo] then break end
+                if cmd == EV_CMD_LABEL then
+                    reached[mem.u16(at + 2)] = true
+                    if mem.u16(at + 2) == skipTo then skipTo = nil end
+                end
+                at = at + len * 2
+                goto continue
+            end
             if visit(at, cmd, head & 0xF, from) then stopped = true; break end
             if cmd == EV_CMD_LABEL then
                 reached[mem.u16(at + 2)] = true
             elseif cmd == EV_CMD_GOTO or cmd == EV_CMD_BRANCH then
-                wanted[mem.u16(at + 2)] = true
+                local j = opts.jump and opts.jump(at, cmd, head & 0xF)
+                if j then
+                    skipTo = j
+                elseif j == nil then
+                    wanted[mem.u16(at + 2)] = true
+                end
             elseif cmd == EV_CMD_CALL or cmd == EV_CMD_ENQUEUE_CALL then
                 if walk(mem.u32(at + 4)) then stopped = true; break end
             elseif cmd == EV_CMD_END then
@@ -1908,6 +1930,7 @@ function M.walkScript(mem, script, visit, opts)
                 if not ahead then break end
             end
             at = at + len * 2
+            ::continue::
         end
         stack[from] = nil
         return stopped
@@ -1931,9 +1954,9 @@ end
 -- whether it loads an enemy (`red`: allegiance 2, the bits 1-2 of +3), for s.arrivalUnits.
 -- Slot 2 is tracked by the walk through its CALLs (SVAL slot 2 then CALL(EventScr_LoadReinforce),
 -- LOAD1(1, -1)). A unit the script loads AND removes (a cutscene cast) is no removal of the
--- field's: the removal is dropped. An ESTIMATE: the script's guards (CHECK_ALIVE,
--- CHECK_ALLEGIANCE, a flag) are not evaluated, so a removal that only holds for a unit in some
--- state reads as always; a REDA walks a loaded unit off the tile read; LOAD_PRECONF's
+-- field's: the removal is dropped. An ESTIMATE: with no `ctx` (below) no guard is evaluated, and
+-- with one only those on known values are (CHECK_ALIVE, CHECK_ALLEGIANCE, a flag are not), so a
+-- removal that only holds for a unit in some state reads as always; a REDA walks a loaded unit off the tile read; LOAD_PRECONF's
 -- SETCOUNT and SETCHANCE (eventscript.h:451-453) are not read, so an array is loaded whole. The
 -- walk is bounded to M.EV_WALK_BUDGET commands in all: a read the budget cut short has
 -- `truncated = true` and is an estimate of less than the script does. Pure over mem.
@@ -1946,9 +1969,94 @@ local MAP_COORD_LIMIT = 64   -- x and y are 6-bit fields in a UnitDefinition; a 
 -- green, 2 red (LoadUnit's switch, bmunit.c:586)
 local UDEF_RED = 2
 function M.udefAllegiance(byte3) return (byte3 >> 1) & 3 end
-function M.scriptEffects(mem, script)
+
+-- (the encodings countGates and scriptEffects' guard read share)
+local EV_CMD_CHECKVARIOUS, EVSUB_CHECK_OTHERS, EV_CMD_SLOT_OPS, EVSUB_SADD = 0x19, 5, 0x06, 0
+local EV_CMD_GIVEITEM, EVSUB_GIVEITEMTO, EVENT_SLOT_C, EVENT_SLOT_3 = 0x37, 0, 0xC, 3
+-- The event engine's slot arithmetic on known values (eventscr.c Event06_SlotOperation; slots are
+-- u32, gEventSlots): sub 0-9 SADD SSUB SMUL SDIV SMOD SAND SORR SXOR SLSL SLSR -> the u32, or nil
+-- (an unknown sub, a division by 0). Pure.
+local U32 = 0xFFFFFFFF
+local SLOT_OPS = {
+    [0] = function(a, b) return a + b end, [1] = function(a, b) return a - b end,
+    [2] = function(a, b) return a * b end,
+    [3] = function(a, b) return b ~= 0 and a // b or nil end,
+    [4] = function(a, b) return b ~= 0 and a % b or nil end,
+    [5] = function(a, b) return a & b end, [6] = function(a, b) return a | b end,
+    [7] = function(a, b) return a ~ b end,
+    [8] = function(a, b) return b < 32 and a << b or 0 end,
+    [9] = function(a, b) return b < 32 and a >> b or 0 end,
+}
+function M.slotOp(sub, a, b)
+    local f = SLOT_OPS[sub]
+    local v = f and f(a, b)
+    return v and (v & U32) or nil
+end
+-- Whether a branch is taken on slot values v1, v2 (Event0C_Branch: each read as an int, sub 0-5
+-- BEQ BNE BGE BGT BLE BLT) -> true, false, or nil for an unknown sub. Pure.
+local BRANCH_TESTS = {
+    [0] = function(a, b) return a == b end, [1] = function(a, b) return a ~= b end,
+    [2] = function(a, b) return a >= b end, [3] = function(a, b) return a > b end,
+    [4] = function(a, b) return a <= b end, [5] = function(a, b) return a < b end,
+}
+local function asInt(v) return v >= 0x80000000 and v - 0x100000000 or v end
+function M.branchTaken(sub, v1, v2)
+    local f = BRANCH_TESTS[sub]
+    if not f then return nil end
+    return f(asInt(v1), asInt(v2))
+end
+-- What a CHECKVARIOUS sub writes to slot C on a known game (Event19_Checks): the turn
+-- (CHECK_TURNS 3), the hard flag (CHECK_HARD 2), the tutorial (CHECK_TUTORIAL 7: not the
+-- controller option and not hard). `ctx` = { turn, hard, controller }. -> the value, or nil for
+-- a check the read does not know (the unit counts, the mode, the gold...). Pure.
+local EVSUB_CHECK_HARD, EVSUB_CHECK_TURNS, EVSUB_CHECK_TUTORIAL = 2, 3, 7
+function M.checkValue(sub, ctx)
+    if sub == EVSUB_CHECK_TURNS then return ctx.turn end
+    if ctx.hard == nil then return nil end
+    if sub == EVSUB_CHECK_HARD then return ctx.hard and 1 or 0 end
+    if sub == EVSUB_CHECK_TUTORIAL and ctx.controller ~= nil then
+        return (ctx.controller or ctx.hard) and 0 or 1
+    end
+    return nil
+end
+
+-- `ctx` (optional, ADR 0525): the game the script would run on, { turn, hard, controller }. With
+-- it the script's guards are read as the game reads them where their values are known: slots set
+-- by SVAL, the slot ops (M.slotOp) and the checks M.checkValue knows, and a branch on two known
+-- slots taken or not (M.branchTaken), a GOTO always (M.walkScript's jump). Any other command may
+-- write slot C, so it leaves slot C unknown; a queue op leaves every slot unknown. A branch on an
+-- unknown slot is walked linearly, as with no ctx: vanilla Ch13's east wave (CHECK_TURNS, SAND
+-- with 1, BEQ) loads on odd turns only, and EventScr_LoadReinforceHardMode only in hard mode.
+local EV_CMD_QUEUE_OPS = 0x07
+function M.scriptEffects(mem, script, ctx)
     local loads, removed, slot2 = {}, {}, 0
+    local known = { [0] = 0 }
+    local function guard(at, cmd, sub)
+        if cmd == EV_CMD_SVAL then
+            known[mem.u16(at + 2)] = mem.u32(at + 4)
+        elseif cmd == EV_CMD_SLOT_OPS then
+            local arg = mem.u16(at + 2)
+            local a, b = known[(arg >> 4) & 0xF], known[(arg >> 8) & 0xF]
+            known[arg & 0xF] = a and b and M.slotOp(sub, a, b) or nil
+        elseif cmd == EV_CMD_CHECKVARIOUS then
+            known[EVENT_SLOT_C] = M.checkValue(sub, ctx)
+        elseif cmd == EV_CMD_QUEUE_OPS then
+            known = { [0] = 0 }
+        elseif cmd ~= EV_CMD_BRANCH and cmd ~= EV_CMD_GOTO and cmd ~= EV_CMD_LABEL
+                and cmd ~= EV_CMD_CALL and cmd ~= EV_CMD_END then
+            known[EVENT_SLOT_C] = nil
+        end
+    end
+    local function jump(at, cmd, sub)
+        if cmd == EV_CMD_GOTO then return mem.u16(at + 2) end
+        local v1, v2 = known[mem.u16(at + 4)], known[mem.u16(at + 6)]
+        if v1 == nil or v2 == nil then return nil end
+        local taken = M.branchTaken(sub, v1, v2)
+        if taken == nil then return nil end
+        return taken and mem.u16(at + 2) or false
+    end
     local _, truncated = M.walkScript(mem, script, function(at, cmd, sub)
+        if ctx then guard(at, cmd, sub) end
         if cmd == EV_CMD_SVAL then
             if mem.u16(at + 2) == EVENT_SLOT_2 then slot2 = mem.u32(at + 4) end
         elseif cmd == EV_CMD_LOADUNIT and sub <= 2 then
@@ -1975,7 +2083,7 @@ function M.scriptEffects(mem, script)
             if pid > 0 and pid < 0x100 then removed[#removed + 1] = pid end
         end
         return false
-    end, { budget = M.EV_WALK_BUDGET })
+    end, { budget = M.EV_WALK_BUDGET, jump = ctx and jump or nil })
     local cast = {}
     for _, l in ipairs(loads) do cast[l.charId] = true end
     local removals = {}
@@ -2042,8 +2150,6 @@ end
 -- gate standing). Slot C holds the count only until another command runs: CHECK_MODE,
 -- CHECK_ALIVE and the other checks write it too. A gift whose item slot 3 does not name (set by
 -- other than an SVAL) is a gate with no `item`. Pure over mem.
-local EV_CMD_CHECKVARIOUS, EVSUB_CHECK_OTHERS, EV_CMD_SLOT_OPS, EVSUB_SADD = 0x19, 5, 0x06, 0
-local EV_CMD_GIVEITEM, EVSUB_GIVEITEMTO, EVENT_SLOT_C, EVENT_SLOT_3 = 0x37, 0, 0xC, 3
 -- per branch sub (EVSUBCMD_BGE 2, BGT 3, BLE 4, BLT 5), the fewest greens that do NOT take it:
 -- `count` the count's side (1 = s1, 2 = s2) and n the constant
 local GATE_MIN = {
@@ -2078,7 +2184,7 @@ function M.countGates(mem, script)
             local arg = mem.u16(at + 2)
             local a, b = value((arg >> 4) & 0xF), value((arg >> 8) & 0xF)
             local sum
-            if a and b and a.const and b.const then sum = { const = a.const + b.const }
+            if a and b and a.const and b.const then sum = { const = M.slotOp(EVSUB_SADD, a.const, b.const) }
             elseif a and a.count and b and b.const == 0 then sum = a
             elseif b and b.count and a and a.const == 0 then sum = b end
             slots[arg & 0xF] = sum
@@ -2738,6 +2844,15 @@ function M.arrivalsDue(arrivals, turn)
         end
     end
     return first, second
+end
+-- Whether the turn scan walks a turn event offered on turn `t` again (ADR 0525): the first time
+-- it is offered, and again on each later turn it is offered when it has no completion flag
+-- (`flag` 0, EventInfo +08): the game sets an event's flag when it runs (eventinfo.c
+-- StartEventFromInfo), so a flagged event runs once, and flag 0 is never set (CheckChapterFlag),
+-- so one with none runs on every turn of its range. `last` is the turn
+-- it was last walked on, nil for never. Pure.
+function M.walksAgain(last, flag, t)
+    return last == nil or (flag == 0 and last ~= t)
 end
 -- Where a stand-in lands: its load tile, or when a unit holds it the first free tile of the 3x3
 -- around it, in the order the game's AdjustNewUnitPosition (muctrl.c) scans them. An ESTIMATE:
@@ -6762,9 +6877,11 @@ function M.new(outer)
     -- What the chapter's turn events do to the recruits, read once from the built ROM's scripts
     -- (#724): { arrivals = { { charId, x, y, turn, boardTurn } }, removals = { [charId] =
     -- boardTurn } }. Each turn event the game offers on turns 1..M.SCRIPT_HORIZON (turnScripts,
-    -- the game's own turn/phase/flag check, each script at the first phase it is offered) has its
-    -- bytes walked (M.scriptEffects: no event is run, nothing is written but the sandbox's turn
-    -- and phase, which it puts back). `boardTurn` is the first player turn its effect is on the
+    -- the game's own turn/phase/flag check, each script at the first phase it is offered, and a
+    -- script with no completion flag again on each later turn it is offered: M.walksAgain) has
+    -- its bytes walked with that turn's guards read (M.scriptEffects' ctx, ADR 0525: no event is
+    -- run, nothing is written but the sandbox's turn and phase, which it puts back); a repeat
+    -- that loads nothing adds nothing. `boardTurn` is the first player turn its effect is on the
     -- board: the turn itself for a blue-phase event, the next for a green or red one; `turn` is
     -- the same, as botrun's arrivals_seen reads an arrival no enemy was seen acting on (the
     -- board of the next player phase). `truncated` is set when a script's walk hit the budget. A
@@ -6772,7 +6889,7 @@ function M.new(outer)
     -- unit's earliest arrival is dropped (a cast loaded in one event and removed in a later one
     -- is no removal of a unit that was on the field). About 3 x the horizon game calls once a
     -- run, i.e. each attempt (cached in this sight), none a turn.
-    -- An estimate where scriptEffects' is: guards are not evaluated, a load tile is not where a
+    -- An estimate where scriptEffects' is: a guard on an unknown value is not evaluated, a load tile is not where a
     -- REDA leaves the unit. The flags the scan reads are those of its first call (the chapter's
     -- first plan), so an event a later flag opens is not in it. A read made inside a sandbox (a
     -- decision's batch) may see flags that sandbox set, so it is returned but not kept.
@@ -6781,20 +6898,29 @@ function M.new(outer)
         if scripted then return scripted end
         local read = sandbox(function(call, info)
             local events, done = {}, {}
+            -- the game the guards read (M.scriptEffects' ctx): types.h PlaySt chapterStateBits
+            -- +0x14 PLAY_FLAG_HARD 0x40, config +0x40 controller bit 21 (harness's liveDifficulty)
+            local hard = (mem.u8(S.gPlaySt + 0x14) & 0x40) ~= 0
+            local controller = ((mem.u32(S.gPlaySt + 0x40) >> 21) & 1) == 1
             for t = 1, M.SCRIPT_HORIZON do
                 for _, phase in ipairs(M.PHASES) do
-                    local fresh = {}
-                    for script in pairs(M.turnScripts(api, call, info, t, phase)) do
-                        if not done[script] then fresh[#fresh + 1] = script end
+                    local fresh, flags = {}, M.turnScripts(api, call, info, t, phase)
+                    for script, flag in pairs(flags) do
+                        if M.walksAgain(done[script], flag, t) then fresh[#fresh + 1] = script end
                     end
                     table.sort(fresh)   -- pairs() order is no order: a run must replay
                     for _, script in ipairs(fresh) do
-                        done[script] = true
-                        local fx = M.scriptEffects(mem, script)
+                        local again = done[script] ~= nil
+                        done[script] = t
+                        local fx = M.scriptEffects(mem, script,
+                                                   { turn = t, hard = hard, controller = controller })
                         local boardTurn = phase == M.PHASES[1] and t or t + 1
-                        events[#events + 1] = { turn = boardTurn, boardTurn = boardTurn, eventTurn = t,
-                                                phase = phase, loads = fx.loads, removals = fx.removals,
-                                                truncated = fx.truncated }
+                        -- a repeat that loads nothing this turn (its guard held) adds nothing
+                        if not again or #fx.loads > 0 then
+                            events[#events + 1] = { turn = boardTurn, boardTurn = boardTurn,
+                                                    eventTurn = t, phase = phase, loads = fx.loads,
+                                                    removals = fx.removals, truncated = fx.truncated }
+                        end
                     end
                 end
             end

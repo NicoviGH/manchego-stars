@@ -2093,6 +2093,47 @@ do
           "5 4 8123400 true", "foldScripted: an arrival's event turn, definition and side")
 end
 
+-- scriptEffects' guard read (ADR 0525): vanilla Ch13's east wave (EventScr_089F5A90: CHECK_TURNS,
+-- SVAL 1 = 1, SAND C = C & 1, BEQ past the loads on C == 0) loads on odd turns only, and
+-- EventScr_LoadReinforceHardMode's (CHECK_HARD, BEQ past on 0) in hard mode only. With no ctx, or
+-- a check the read does not know, the loads stand as before. The scan walks a repeating event
+-- (no completion flag) again on each later turn it is offered, a flagged one once.
+do
+    local m = fakeMem()
+    local EV, HARD, LOADER, ARR = 0x08007000, 0x08007100, 0x08007200, 0x08007300
+    m.w8(ARR, 0x80); m.w16(ARR + 4, 23 | (11 << 6))
+    m.w16(LOADER, 0x2C40); m.w16(LOADER + 2, 1); m.w32(LOADER + 4, 0xFFFFFFFF); m.w16(LOADER + 8, 0x0120)
+    local at
+    local function put(...) for _, h in ipairs({ ... }) do m.w16(at, h); at = at + 2 end end
+    local function loads(script, ctx) return #Sight.scriptEffects(m, script, ctx).loads end
+    at = EV
+    put(0x1923, 0)                              -- CHECK_TURNS -> slot C
+    put(0x0540, 1); m.w32(at, 1); at = at + 4   -- SVAL slot 1 = 1
+    put(0x0625, 0xC | (0xC << 4) | (1 << 8))    -- SAND C = C & 1
+    put(0x0C40, 0, 0xC, 0)                      -- BEQ label 0 when C == slot 0
+    put(0x0540, 2); m.w32(at, ARR); at = at + 4 -- SVAL slot 2 = the array
+    put(0x0A40, 0); m.w32(at, LOADER); at = at + 4
+    put(0x0820, 0)                              -- LABEL 0
+    put(0x0120)
+    check(loads(EV, { turn = 7 }) .. "/" .. loads(EV, { turn = 6 }) .. "/" .. loads(EV), "1/0/1",
+          "scriptEffects: a turn guard loads on odd turns only; with no ctx, as before")
+    at = HARD
+    put(0x1922, 0)                              -- CHECK_HARD -> slot C
+    put(0x0C40, 0, 0xC, 0)
+    put(0x0540, 2); m.w32(at, ARR); at = at + 4
+    put(0x0A40, 0); m.w32(at, LOADER); at = at + 4
+    put(0x0820, 0)
+    put(0x0120)
+    check(loads(HARD, { turn = 9, hard = false }) .. "/" .. loads(HARD, { turn = 9, hard = true })
+          .. "/" .. loads(HARD, { turn = 9 }), "0/1/1",
+          "scriptEffects: a hard-mode load only in hard mode; the mode unknown, as before")
+    check(Sight.slotOp(1, 0, 1) .. " " .. tostring(Sight.branchTaken(5, 0xFFFFFFFF, 0)), "4294967295 true",
+          "slotOp and branchTaken: u32 slots, compared as ints")
+    check(tostring(Sight.walksAgain(nil, 7, 5)) .. tostring(Sight.walksAgain(5, 0, 7))
+          .. tostring(Sight.walksAgain(5, 7, 7)) .. tostring(Sight.walksAgain(7, 0, 7)),
+          "truetruefalsefalse", "walksAgain: first offer; a flagless repeat each later turn; a flagged one once")
+end
+
 -- arrivalsDue (#764, ADR 0525): on player turn 4, a red-phase event of turn 4 acts in the next
 -- enemy phase; a green one of turn 4 and a blue or red one of turn 5 land before the phase after;
 -- a blue one of turn 4 has run (its units are on the board), a green one of turn 5 lands after
