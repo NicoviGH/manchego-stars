@@ -98,6 +98,10 @@ DEAD_CONCEPTS = [
     # legLive's, as on main at a9775797
     r'\bthe enemies stand\s+(?:--\s+)?where they stand now\b',
     r"\beach stop's\s+(?:--\s+)?strikes as routeLoss reads them\b",
+    # retired by ADR 0525 (#764): the judged phases stand a chapter's scripted arrivals in, and a
+    # wave due before the phase after triggers the lookahead (ADR 0389's dropped trigger is back)
+    r'\bno arrival is placed\b',
+    r'\bNo arrival trigger: the second phase\b',
     # retired by ADR 0521 (#764): a dated goal's chance (and so its forfeit) leaves out a taker the
     # jobs refuse (Goals.list's `refused`); ADR 0520's "still counts" no longer holds
     r'\bforfeit read still counts a taker whose job\b',

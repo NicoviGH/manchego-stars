@@ -2816,6 +2816,29 @@ do
     check(n, 1, "bait loop: once")
 end
 
+-- ADR 0525: each turn-event guard the scan could not read is in the record, once an attempt, as a
+-- guard_unread anomaly naming the event and the condition.
+do
+    local g = fakeGame { units = standoff(), turnsLeft = 4 }
+    local mk = g.api.sight
+    g.api.sight = function()
+        local s = mk()
+        s.scriptedUnits = function()
+            return { arrivals = {}, removals = {}, unread = {
+                { script = 0x08007400, at = 0x08007404, eventTurn = 3, phase = "blue",
+                  cond = "BEQ slot C (CHECKVARIOUS sub 4), slot 0 = 0" } } }
+        end
+        return s
+    end
+    Botrun.run(g.api)
+    local got = {}
+    for _, a in ipairs(recordOf(g).anomalies) do
+        if a.kind == "guard_unread" then got[#got + 1] = string.format("%d %X %s", a.turn, a.script, a.cond) end
+    end
+    check(table.concat(got, "|"), "3 8007400 BEQ slot C (CHECKVARIOUS sub 4), slot 0 = 0",
+          "guard_unread: each unread guard in the record, once an attempt")
+end
+
 -- test_the_record_sums_the_lookahead (T064, FR-018): each decision's lookahead cost is summed
 -- into rec.lookahead, and the planner is told the attempt's calls left (Planner.LOOK_ATTEMPT
 -- less those spent).

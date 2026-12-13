@@ -734,8 +734,12 @@ def taught_line(r):
 
 
 def anomaly_detail(a):
-    """What an anomaly says beyond its kind and turn: a taught_miss's case, the experience the
-    plan read and what the battle gave (ADR 0414)."""
+    """What an anomaly says beyond its kind and turn: a guard_unread's event and the condition the
+    scan could not read (ADR 0525); a taught_miss's case, the experience the plan read and what the
+    battle gave (ADR 0414)."""
+    if a['kind'] == 'guard_unread':
+        return ' (%s-phase event 0x%X, branch at 0x%X: %s)' % (a.get('phase'), a.get('script') or 0,
+                                                              a.get('at') or 0, a.get('cond'))
     if a['kind'] == 'taught_miss':
         return ' (0x%02X %s: read %s, battle gave %s)' % (a.get('charId') or 0, a.get('case'),
                                                          a.get('read'), a.get('gave'))

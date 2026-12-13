@@ -60,7 +60,8 @@
 --      best plan is mended: each unit it may lose tries its other acts (a green one, the acts
 --      of the player units that could save it; a recruit, the acts of the units it strikes), the
 --      rest of the plan kept, and those are judged too. At an irreversible transition (M.triggers:
---      a door opened or a wall struck, a first step into a seen boss's reach) the best M.FINAL
+--      a door opened or a wall struck, a first step into a seen boss's reach, a scripted wave
+--      landing before the phase after within reach of our units, ADR 0525) the best M.FINAL
 --      plans each meet a second enemy phase, our army's reply played between
 --      (sight.nextPhase): all of them or none, within M.LOOK_DECISION calls a decision and
 --      opts.budget.attempt left of M.LOOK_ATTEMPT, else skipped and tagged. Each protected
@@ -1296,13 +1297,37 @@ end
 -- ("bait", #641: its worth is the next turn's kill, which only the second phase reads, and
 -- reads as a win only where that kill ends the chapter (endsIn: not a Seize map's holder); vanilla
 -- E_20's Ephraim, charId 0x0F, baited Morva from inside her danger zone, so no "boss" fired and
--- the bait ranked on progress alone). No arrival trigger: the second phase
--- cannot place the wave yet, so it would learn nothing about it (ADR 0389, Nicolas
--- 2026-11-03). `enemies` are the ones in sight and those a retry remembers (Bot.candidates'
+-- the bait ranked on progress alone); a scripted arrival that lands before the second phase
+-- ("arrival", ADR 0525: sight.arrivalsDue's second) within its MOV + reach of a tile a finalist
+-- leaves one of our units or a green on (Manhattan, no terrain: it over-reads, as a trigger
+-- may). The second phase places the wave where the game lands it (sight.nextPhase), which ADR
+-- 0389 dropped this trigger for lacking; the next phase's own arrivals are in the judged phase
+-- already. `enemies` are the ones in sight and those a retry remembers (Bot.candidates'
 -- ctx.threats, ADR 0399): a remembered boss in fog is a boss whose reach a unit steps into.
 -- -> the kinds, sorted, or nil.
 function M.triggers(fin, byId, enemies, sight)
     local hit = {}
+    local due = sight.arrivalsDue and select(2, sight.arrivalsDue()) or {}
+    if #due > 0 then
+        for _, st in ipairs(fin) do
+            local at = {}
+            for id, u in pairs(byId) do
+                if u.onField and not u.dead and (u.faction == "blue" or u.faction == "green") then
+                    at[id] = { x = u.x, y = u.y }
+                end
+            end
+            for _, a in ipairs(st.acts) do
+                if at[a.unitId] and a.move then at[a.unitId] = endTile(a) end
+            end
+            for _, t in pairs(at) do
+                for _, w in ipairs(due) do
+                    if Board.distance(w.x, w.y, t.x, t.y) <= (w.mov or 0) + (w.reach or 0) then
+                        hit.arrival = true
+                    end
+                end
+            end
+        end
+    end
     local bosses = {}
     for _, e in ipairs(enemies or {}) do
         if e.isBoss and sight.threat then bosses[#bosses + 1] = sight.threat(e) end

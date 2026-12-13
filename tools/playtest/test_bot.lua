@@ -14159,7 +14159,8 @@ end
 -- ── The lookahead (PR-E: FR-017, FR-018) ──────────────────────────────────────────────────
 
 -- test_lookahead_triggers (T057): a door opened or a wall struck, and a step into the reach of a
--- boss in sight or remembered, from outside it; nothing else (no arrival trigger: ADR 0389).
+-- boss in sight or remembered, from outside it; nothing else here (a due arrival's trigger has
+-- its own test, ADR 0525).
 do
     local A = blue(0x01, 0, 0, 0)
     local K = red(0x81, 5, 0, { isBoss = true, minRange = 1, maxRange = 1 })
@@ -14228,6 +14229,63 @@ local function looksAhead(boss, replyPhase, holdHit)
         replyPhase = replyPhase,
     }
     return boardOf(A, X, K), sightOf(o), gifted("careful", 1000)
+end
+
+-- test_a_due_wave_moves_a_unit_from_where_it_lands (#764, ADR 0525): A holds at (0,0) or steps to
+-- (1,0), where the next enemy phase chips it, so on that phase alone the hold leads. A scripted
+-- wave lands at (0,1) before the phase after (sight.arrivalsDue's second) and kills A where it
+-- holds (o.nextPhase, the second phase the sight stands the wave in). The wave triggers the
+-- lookahead, the hold reads the death, and A steps away. One beyond its MOV + reach of every
+-- tile A may end on triggers nothing, and the hold goes as before.
+do
+    local function waveBoard(due)
+        local A = blue(0x01, 0, 0, 0, { minRange = false })
+        local X = red(0x81, 0, 9, { minRange = false })
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+            -- both tiles as far from the march's goal: progress ties, as the rank's order puts
+            -- it before a second phase's death (ADR 0470)
+            turnsTo = function() return 2 end,
+            enemyPhase = function(plan)
+                for _, b in ipairs(plan.blues) do
+                    if b.x == 1 then
+                        return { { target = b.unit.id, takenHit = 30, takenDmg = 3, takenHits = 1,
+                                   takenCrit = 0 } }
+                    end
+                end
+                return {}
+            end,
+            nextPhase = function(plan)
+                for _, b in ipairs(plan.blues) do
+                    if b.x == 0 then
+                        return { { target = b.unit.id, takenHit = 100, takenDmg = 99, takenHits = 1,
+                                   takenCrit = 0 } }
+                    end
+                end
+                return {}
+            end,
+        }
+        local sight = sightOf(o)
+        sight.arrivalsDue = function() return {}, due end
+        return boardOf(A, X), sight, gifted("careful", 1000)
+    end
+    local board, sight, st = waveBoard({ { x = 0, y = 1, mov = 5, reach = 1 } })
+    local a, plan = Planner.plan(B, board, sight, st)
+    check(plan.lookahead.trigger and table.concat(plan.lookahead.trigger, ","), "arrival",
+          "due wave: a wave landing before the phase after triggers the lookahead")
+    local hold
+    for _, c in ipairs(plan.considered) do
+        if c.acts[1] == "1>wait@0,0>nil" then hold = c end
+    end
+    check(hold and hold.extended and hold.rank.max_die > 0.5, true,
+          "due wave: the plan that leaves A where the wave lands reads its death")
+    check(at(a), "1,0", "due wave: A steps out of the wave's way")
+    board, sight, st = waveBoard({ { x = 30, y = 30, mov = 5, reach = 1 } })
+    a, plan = Planner.plan(B, board, sight, st)
+    check(plan.lookahead.trigger, nil, "due wave: one out of reach of every tile triggers nothing")
+    check(at(a), "0,0", "due wave control: with no second phase read, the hold leads")
+    board, sight, st = waveBoard({})
+    check(at(Planner.plan(B, board, sight, st)), "0,0", "due wave control: no wave, the hold leads")
 end
 
 -- test_a_retry_reads_a_unit_it_lost_two_phases_ahead (#764): with no trigger a chapter's

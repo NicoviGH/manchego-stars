@@ -2093,6 +2093,200 @@ do
           "5 4 8123400 true", "foldScripted: an arrival's event turn, definition and side")
 end
 
+-- scriptEffects' guard read (ADR 0525): vanilla Ch13's east wave (EventScr_089F5A90: CHECK_TURNS,
+-- SVAL 1 = 1, SAND C = C & 1, BEQ past the loads on C == 0) loads on odd turns only, and
+-- EventScr_LoadReinforceHardMode's (CHECK_HARD, BEQ past on 0) in hard mode only. With no ctx, or
+-- a check the read does not know, the loads stand as before. The scan walks a repeating event
+-- (no completion flag) again on each later turn it is offered, a flagged one once.
+do
+    local m = fakeMem()
+    local EV, HARD, LOADER, ARR = 0x08007000, 0x08007100, 0x08007200, 0x08007300
+    m.w8(ARR, 0x80); m.w16(ARR + 4, 23 | (11 << 6))
+    m.w16(LOADER, 0x2C40); m.w16(LOADER + 2, 1); m.w32(LOADER + 4, 0xFFFFFFFF); m.w16(LOADER + 8, 0x0120)
+    local at
+    local function put(...) for _, h in ipairs({ ... }) do m.w16(at, h); at = at + 2 end end
+    local function loads(script, ctx) return #Sight.scriptEffects(m, script, ctx).loads end
+    at = EV
+    put(0x1923, 0)                              -- CHECK_TURNS -> slot C
+    put(0x0540, 1); m.w32(at, 1); at = at + 4   -- SVAL slot 1 = 1
+    put(0x0625, 0xC | (0xC << 4) | (1 << 8))    -- SAND C = C & 1
+    put(0x0C40, 0, 0xC, 0)                      -- BEQ label 0 when C == slot 0
+    put(0x0540, 2); m.w32(at, ARR); at = at + 4 -- SVAL slot 2 = the array
+    put(0x0A40, 0); m.w32(at, LOADER); at = at + 4
+    put(0x0820, 0)                              -- LABEL 0
+    put(0x0120)
+    check(loads(EV, { turn = 7 }) .. "/" .. loads(EV, { turn = 6 }) .. "/" .. loads(EV), "1/0/1",
+          "scriptEffects: a turn guard loads on odd turns only; with no ctx, as before")
+    at = HARD
+    put(0x1922, 0)                              -- CHECK_HARD -> slot C
+    put(0x0C40, 0, 0xC, 0)
+    put(0x0540, 2); m.w32(at, ARR); at = at + 4
+    put(0x0A40, 0); m.w32(at, LOADER); at = at + 4
+    put(0x0820, 0)
+    put(0x0120)
+    check(loads(HARD, { turn = 9, hard = false }) .. "/" .. loads(HARD, { turn = 9, hard = true })
+          .. "/" .. loads(HARD, { turn = 9 }), "0/1/1",
+          "scriptEffects: a hard-mode load only in hard mode; the mode unknown, as before")
+    check(Sight.slotOp(1, 0, 1) .. " " .. tostring(Sight.branchTaken(5, 0xFFFFFFFF, 0)), "4294967295 true",
+          "slotOp and branchTaken: u32 slots, compared as ints")
+    check(tostring(Sight.walksAgain(nil, 7, 5)) .. tostring(Sight.walksAgain(5, 0, 7))
+          .. tostring(Sight.walksAgain(5, 7, 7)) .. tostring(Sight.walksAgain(7, 0, 7)),
+          "truetruefalsefalse", "walksAgain: first offer; a flagless repeat each later turn; a flagged one once")
+    -- a guard on a check the read does not know (CHECK_ENEMIES) is walked as before and named in
+    -- `unread`, with what left its slot unknown; the fold keeps it once per branch
+    local ENM = 0x08007400
+    at = ENM
+    put(0x1924, 0)                              -- CHECK_ENEMIES -> slot C, not read
+    put(0x0C40, 0, 0xC, 0)
+    put(0x0540, 2); m.w32(at, ARR); at = at + 4
+    put(0x0A40, 0); m.w32(at, LOADER); at = at + 4
+    put(0x0820, 0)
+    put(0x0120)
+    local fx = Sight.scriptEffects(m, ENM, { turn = 3 })
+    local u = fx.unread[1]
+    check(#fx.loads .. " " .. #fx.unread .. " " .. string.format("%X %X ", u.script, u.at) .. u.cond,
+          "1 1 8007400 8007404 BEQ slot C (CHECKVARIOUS sub 4), slot 0 = 0",
+          "scriptEffects: an unread guard is walked as before and named, with its condition")
+    check(#Sight.scriptEffects(m, EV, { turn = 7 }).unread, 0, "scriptEffects: a read guard is not in unread")
+    local folded = Sight.foldScripted({
+        { turn = 3, boardTurn = 3, eventTurn = 3, phase = Sight.PHASES[1], loads = {}, removals = {}, unread = fx.unread },
+        { turn = 4, boardTurn = 4, eventTurn = 4, phase = Sight.PHASES[1], loads = {}, removals = {}, unread = fx.unread } })
+    check(#folded.unread .. " " .. folded.unread[1].eventTurn, "1 3",
+          "foldScripted: each unread branch once, at the first turn it was walked")
+    -- a repeat walk is kept when it loads or removes, dropped when its guard held
+    check(tostring(Sight.keepsWalk(false, { loads = {}, removals = {} }))
+          .. tostring(Sight.keepsWalk(true, { loads = {}, removals = { 0x40 } }))
+          .. tostring(Sight.keepsWalk(true, { loads = { {} }, removals = {} }))
+          .. tostring(Sight.keepsWalk(true, { loads = {}, removals = {} })),
+          "truetruetruefalse", "keepsWalk: a first walk; a repeat that removes or loads; not one that does neither")
+end
+
+-- walkScript's budget counts the commands walked, never the ones a taken jump skips: a GOTO over
+-- 20 commands, then a load, under a budget of 4, reaches the load and is not truncated
+do
+    local m = fakeMem()
+    local SCR = 0x08007800
+    local at = SCR
+    local function put(...) for _, h in ipairs({ ... }) do m.w16(at, h); at = at + 2 end end
+    put(0x0920, 5)                              -- GOTO 5
+    for _ = 1, 20 do put(0x0D20, 0) end         -- skipped
+    put(0x0820, 5)                              -- LABEL 5
+    put(0x3320, 0x40)                           -- the command after the label
+    put(0x0120)
+    local hit = false
+    local _, truncated = Sight.walkScript(m, SCR, function(_, cmd)
+        if cmd == 0x33 then hit = true end
+        return false
+    end, { budget = 4, jump = function(a) return m.u16(a + 2) end })
+    check(tostring(hit) .. " " .. tostring(truncated), "true false",
+          "walkScript: a taken jump's skip costs no budget")
+end
+
+-- arrivalsDue (#764, ADR 0525): on player turn 4, a red-phase event of turn 4 acts in the next
+-- enemy phase; a green one of turn 4 and a blue or red one of turn 5 land before the phase after;
+-- a blue one of turn 4 has run (its units are on the board), a green one of turn 5 lands after
+-- both phases, and turn 3's and 6's are none. The fold keeps each event's phase.
+do
+    local BLUE, GREEN, RED = Sight.PHASES[1], Sight.PHASES[2], Sight.PHASES[3]
+    local list = {}
+    for _, e in ipairs({ { 3, RED }, { 4, BLUE }, { 4, RED }, { 4, GREEN }, { 5, BLUE }, { 5, RED },
+                         { 5, GREEN }, { 6, BLUE } }) do
+        list[#list + 1] = { eventTurn = e[1], phase = e[2], name = e[1] .. ":" .. e[2] }
+    end
+    local first, second = Sight.arrivalsDue(list, 4)
+    local function names(l)
+        local out = {}
+        for _, a in ipairs(l) do out[#out + 1] = a.name end
+        return table.concat(out, ",")
+    end
+    check(names(first), "4:" .. RED, "arrivalsDue: a red-phase event of this turn acts in the next phase")
+    check(names(second), "4:" .. GREEN .. ",5:" .. BLUE .. ",5:" .. RED,
+          "arrivalsDue: green this turn, blue and red the next, land before the phase after")
+    check(select("#", Sight.arrivalsDue(nil, 4)), 2, "arrivalsDue: no arrivals, two empty lists")
+    local f = Sight.foldScripted({ { turn = 5, boardTurn = 5, eventTurn = 5, phase = BLUE,
+                                     loads = { { charId = 0x80, x = 1, y = 1 } }, removals = {} } })
+    check(f.arrivals[1].phase, BLUE, "foldScripted: an arrival keeps its event's phase")
+end
+
+-- arrivalTile (ADR 0525): a stand-in lands on its load tile; held, on the first free tile of the
+-- 3x3 around it in AdjustNewUnitPosition's order (the row above first, left to right), never off
+-- the map; with the 3x3 full, nowhere.
+do
+    local held = {}
+    local io = { grid = function(x, y) return held[x .. "," .. y] or 0 end }
+    local function tile(x, y)
+        local tx, ty = Sight.arrivalTile(io, x, y, 10, 10, Board)
+        return tx and (tx .. "," .. ty) or "none"
+    end
+    check(tile(3, 3), "3,3", "arrivalTile: a free load tile is its own")
+    held["3,3"] = 1
+    check(tile(3, 3), "2,2", "arrivalTile: held, the first free tile of the row above")
+    held["0,0"] = 1
+    check(tile(0, 0), "1,0", "arrivalTile: at the corner, never off the map")
+    for dy = -1, 1 do for dx = -1, 1 do held[(3 + dx) .. "," .. (3 + dy)] = 1 end end
+    check(tile(3, 3), "none", "arrivalTile: the 3x3 full, nowhere")
+end
+
+-- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot
+-- (the one BuildAiUnitList walks), under that slot's index, on its load tile in the unit map, and
+-- plays in the phase without asking the memory (M.plays); a second one on the same tile lands on
+-- the first free tile of the 3x3, in the next free slot. Its record is a stand-in, never an
+-- `arrival` (a board unit's arrival turn, which Board.memoryKey and M.ghostOf read). The journal
+-- empties both slots and cells again. One with no free red slot is not stood.
+do
+    local m = fakeMem()
+    local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
+                  gBmMapSize = 0x03006000, gItemData = 0x08840000 }
+    local B = Board.bind(m, SYM)
+    local ROWS = 0x02100000
+    m.w16(SYM.gBmMapSize, 10); m.w16(SYM.gBmMapSize + 2, 10)
+    m.w32(SYM.gBmMapUnit, ROWS)
+    for y = 0, 9 do m.w32(ROWS + y * 4, ROWS + 0x100 + y * 16) end
+    for k = 0, 0x31 do
+        m.w32(SYM.gUnitLookup + (0x81 + k) * 4, SYM.gUnitArrayRed + k * Board.UNIT_SIZE)
+    end
+    local CHAR = 0x08801000
+    m.w32(SYM.gUnitArrayRed, CHAR)                      -- slot 0x81 holds a unit already
+    local words = {}
+    for k = 1, Board.UNIT_SIZE // 2 do words[k] = 0 end
+    words[1], words[2] = CHAR & 0xFFFF, CHAR >> 16      -- its character
+    local journal = {}
+    local function jw(w, rd)
+        return function(at, v) journal[#journal + 1] = { at, rd(at), w }; w(at, v) end
+    end
+    local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
+                  write32 = jw(m.w32, m.u32) }
+    local function cellAt(x, y) return m.u8(m.u32(ROWS + y * 4) + x) end
+    local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1] },
+                   { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[3] } }
+    local byId = {}
+    local stood = Sight.standArrivals(api, byId, wave)
+    local a, b = stood[1], stood[2]
+    local addr = m.u32(SYM.gUnitLookup + 0x82 * 4)
+    check(string.format("%X %X %X %d,%d %X", a.id, m.u32(addr), m.u8(addr + 0x0B), m.u8(addr + 0x10),
+                        m.u8(addr + 0x11), cellAt(3, 4)), "82 8801000 82 3,4 82",
+          "standArrivals: the first free red slot, its index, the load tile, the unit map")
+    check(string.format("%X %d,%d %X", b.id, b.x, b.y, cellAt(2, 3)), "83 2,3 83",
+          "standArrivals: a held load tile lands it on the first free tile of the 3x3")
+    check(byId[0x82] == a and a.standIn == true and a.arrival == nil, true,
+          "standArrivals: its record joins the phase's units as a stand-in, never an arrival turn")
+    check(Sight.plays(a, function() error("a stand-in asked the memory") end), true,
+          "plays: a stand-in plays in the phase, the memory unasked")
+    check(Sight.plays({ id = 0x90 }, function() return false end, nil, nil), false,
+          "plays: an unseen, unremembered red plays not")
+    for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
+    check(m.u32(addr) .. " " .. cellAt(3, 4) .. " " .. cellAt(2, 3), "0 0 0",
+          "standArrivals: the journal empties the slots and the cells again")
+    -- every red slot held: none is stood
+    for k = 0, 0x31 do m.w32(SYM.gUnitArrayRed + k * Board.UNIT_SIZE, CHAR) end
+    check(#Sight.standArrivals(api, {}, wave), 0, "standArrivals: no free red slot, none stood")
+    -- the second phase's: a blue- or green-phase event's land before the army's reply, a
+    -- red-phase one's after it
+    local before, at = Sight.landsBeforeReply(wave)
+    check(#before .. "/" .. #at .. " " .. tostring(at[1] == wave[2]), "1/1 true",
+          "landsBeforeReply: blue before the reply, red at the second phase's start")
+end
+
 -- arrivalOf / standIn (#713 fix 3, ADR 0456): the unit the game's loader left in a red slot is
 -- read as the board reads a unit, with its MOV and longest weapon reach, and its words; loaded
 -- back into another free slot it is the same unit under that slot's index, and the sandbox's
@@ -4684,7 +4878,7 @@ end
 do
     local stage = sightSrc:match("local function stagePhase%(call, scratch, plan, live%).-\n    end\n")
     local hpThenHeal = "M%.stageRedHp%(api, byId, joined, plan%.reds%)"
-        .. ".-if not live then healFaction%(call, byId, \"red\"%) end"
+        .. ".-if not live then%s+M%.standArrivals%(api, byId, %(s%.arrivalsDue%(%)%)%)%s+healFaction%(call, byId, \"red\"%)"
     check(stage ~= nil and stage:find(hpThenHeal) ~= nil, true,
           "healFaction: the staged phase heals the reds after the plan's HP is written")
     -- a joined recruit's wear is staged under her blue id too (#766 review): the call is given
