@@ -4685,6 +4685,12 @@ end
 -- can-use, a seal's or booster's use, the uses and which item is the Vulnerary: the key,
 -- passive and heal kinds, two sandbox terrain reads and a heal read for every item, are
 -- Bot.fullBag's alone (api.convoy reads them for the bags the supply may swap from).
+-- What a shop pays for an item (`value` = id | uses << 8): GetItemSellPrice, nil when the game
+-- buys none (IsItemSellable). The one reader: a money item's facts and a weapon's both ask it.
+INSPECT.sellPrice = function(call, value)
+    return call(SYM.IsItemSellable, { value }) ~= 0 and call(SYM.GetItemSellPrice, { value }) or nil
+end
+
 INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     local K = INSPECT.BAG
     local f = INSPECT.itemFacts(item.id)
@@ -4720,8 +4726,7 @@ INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     elseif ru8(data + K.ITEM_USE_EFFECT) == 0 then
         f.kind = "money"
         -- what a shop pays (Bot.sales): the game's own answer, nil when it buys none (IA_UNSELLABLE)
-        f.sell = call(SYM.IsItemSellable, { value }) ~= 0
-            and call(SYM.GetItemSellPrice, { value }) or nil
+        f.sell = INSPECT.sellPrice(call, value)
     else
         f.kind = "other"
     end
@@ -4959,7 +4964,7 @@ INSPECT.campaignApi = function(game, Campaign)
     -- What the map asks of a team and how each roster unit answers it, read at the prep screen
     -- by sight.lua (the game's own checks). A demand's `rep` (a board unit) is dropped before it
     -- is returned: the record keeps the demand's id.
-    api.needs = function(roster, arms)
+    api.needs = function(roster, arms, gives)
         local sight = INSPECT.Sight.new(INSPECT.sightApi())
         local demands, byChar = sight.demands(), {}
         for _, u in ipairs(units()) do byChar[u.charId] = u end
@@ -4974,17 +4979,20 @@ INSPECT.campaignApi = function(game, Campaign)
             -- a unit the convoy or the shop will arm is read holding everything it will get
             -- (Bot.arms), since it will hold them when it fights: a convoy item at its uses, a
             -- bought one as the shop makes it
+            -- and without what it hands a unit that has none (Bot.arms' second result): a lance
+            -- given away answers nothing for the one that gave it
             local buy = arms and arms[e.charId]
-            if buy then
+            local lose = gives and gives[e.charId]
+            if buy or lose then
                 local values = INSPECT.gameCalls(function(call)
                     local out = {}
-                    for _, it in ipairs(buy) do
+                    for _, it in ipairs(buy or {}) do
                         out[#out + 1] = it.uses and (it.id | (it.uses << 8))
                             or call(SYM.MakeNewItem, { it.id })
                     end
                     return out
                 end)
-                sight.holding(byChar[e.charId], values, read)
+                sight.holding(byChar[e.charId], values, read, lose)
             else
                 read(byChar[e.charId])
             end
@@ -5528,7 +5536,16 @@ INSPECT.campaignApi = function(game, Campaign)
         if not row then
             return nil, string.format("no open shop, unit or item for %d:%d", p.unit, p.item)
         end
-        return shopVisit(SHOP_MODES.sell, s.shop, u, row)
+        -- the item the hand will sell is the one named, and the purse rises by the price asked:
+        -- a wrong slot or a price that is not the game's stops the prep, never a silent sale
+        local bad = BOT.saleSlotError(BOARD.items(u.addr), row, p)
+        if bad then return nil, bad end
+        local before = gold()
+        local ok, why = shopVisit(SHOP_MODES.sell, s.shop, u, row)
+        if not ok then return nil, why end
+        bad = BOT.saleGainError(gold() - before, p)
+        if bad then return nil, bad end
+        return true
     end
 
     -- The convoy as Bot.supply weighs it, and `roster` as it weighs the bags: convoy, roster (a
@@ -5590,6 +5607,17 @@ INSPECT.campaignApi = function(game, Campaign)
                 forMemo[fkey] = f
                 return f
             end
+            -- what a shop pays for a weapon (GetItemSellPrice, half its cost for the uses left),
+            -- nil when it buys none (IsItemSellable): the game's own answer, the holder's apart
+            local sellMemo = {}
+            local function sellOf(it)
+                local key = string.format("%d:%d", it.id, it.uses or -1)
+                if sellMemo[key] == nil then
+                    local value = it.id | (it.uses << 8)
+                    sellMemo[key] = INSPECT.sellPrice(call, value) or false
+                end
+                return sellMemo[key] or nil
+            end
             local bags = {}
             for i, e in ipairs(roster) do
                 local copy = BOARD.copy(e)
@@ -5600,6 +5628,7 @@ INSPECT.campaignApi = function(game, Campaign)
                         c = BOT.weighed(c, facts(addrOf[e.charId], it, true), f)
                     else
                         c["for"] = f
+                        c.sell = sellOf(it)   -- a weapon may be sold for an unarmed unit's (Bot.sales)
                     end
                     copy.items[j] = c
                 end
@@ -5611,6 +5640,7 @@ INSPECT.campaignApi = function(game, Campaign)
                 f.uses, f.index = c.uses, c.index
                 f.kind = f.kind or "other"
                 f["for"] = forAll(c)
+                if f.kind == "weapon" then f.sell = sellOf(c) end
                 -- a money item (gems, gold bars) is told apart for Bot.sales, which takes it to a
                 -- bag and sells it. The first unit's read is enough: a money item has no use
                 -- effect and no heal, so its kind and price do not depend on the holder; the one

@@ -3130,23 +3130,39 @@ end
 -- bag, inside a sandbox: what the game would say of the unit holding those items (what the
 -- prep shop would sell it), asked of the game itself and put back on return, fn's error
 -- included. `copy` is the board unit with the items listed, so s.answer and s.weapons read it
--- as held. The bag must be packed: the board read (Board.items) and the roster stop at the
--- first empty slot, so an item past a gap is one `u.items` does not list, and a value written
--- after #u.items would land on it. api = M.batching's, sandbox its sandbox.
-function M.holding(api, sandbox, u, values, fn)
+-- as held. `without` (nil: none) lists items { id, uses } the unit has handed over: each takes
+-- one matching item out of the bag first (the bag packed again), so the copy is the unit as it
+-- fights after a spare left it. The bag must be packed: the board read (Board.items) and the
+-- roster stop at the first empty slot, so an item past a gap is one `u.items` does not list, and
+-- a value written after #u.items would land on it. api = M.batching's, sandbox its sandbox.
+function M.holding(api, sandbox, u, values, fn, without)
     local Board = api.Board
     local slot = #u.items
-    if slot + #values > Board.ITEM_COUNT then error("sight.lua: holding: the bag is full", 2) end
     for k = slot, Board.ITEM_COUNT - 1 do
         if api.mem.u16(u.addr + Board.UNIT_ITEMS + k * 2) ~= 0 then
             error("sight.lua: holding: the bag is not packed (an item past slot " .. slot .. ")", 2)
         end
     end
+    local kept = {}
+    for i, it in ipairs(u.items) do kept[i] = it end
+    for _, w in ipairs(without or {}) do
+        local found
+        for i, it in ipairs(kept) do
+            if it.id == w.id and it.uses == w.uses then found = i; break end
+        end
+        if not found then
+            error(string.format("sight.lua: holding: the bag holds no item 0x%X at %s uses", w.id,
+                tostring(w.uses)), 2)
+        end
+        table.remove(kept, found)
+    end
+    if #kept + #values > Board.ITEM_COUNT then error("sight.lua: holding: the bag is full", 2) end
     return sandbox(function()
-        local items = table.move(u.items, 1, slot, 1, {})
-        for k, value in ipairs(values) do
-            api.write16(u.addr + Board.UNIT_ITEMS + (slot + k - 1) * 2, value)
-            items[slot + k] = { id = value & 0xFF, uses = value >> 8 }
+        local items = table.move(kept, 1, #kept, 1, {})
+        for k, value in ipairs(values) do items[#kept + k] = { id = value & 0xFF, uses = value >> 8 } end
+        for k = 1, Board.ITEM_COUNT do
+            local it = items[k]
+            api.write16(u.addr + Board.UNIT_ITEMS + (k - 1) * 2, it and (it.id | (it.uses << 8)) or 0)
         end
         return fn(setmetatable({ items = items }, { __index = u }))
     end)
@@ -4912,7 +4928,7 @@ function M.new(outer)
     end
 
     -- fn(copy) with each of `values` (id | uses << 8) in the first empty slots of `u`'s bag: M.holding.
-    function s.holding(u, values, fn) return M.holding(api, sandbox, u, values, fn) end
+    function s.holding(u, values, fn, without) return M.holding(api, sandbox, u, values, fn, without) end
 
     function s.canSeize(u)
         return mine("seize", u, function() return M.canSeize(api, u, sandbox) end) or false
