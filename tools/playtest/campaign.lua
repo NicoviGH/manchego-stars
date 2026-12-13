@@ -432,12 +432,14 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- frees a slot, so the plan is priced again against the new purse and bags, and sold for
     -- again while it is short; each round sells at least one of the money items there are.
     local stock = api.stock()
-    local gap = Bot.wanted(stock, fielded, short) - gold0
+    -- a skirmish's fighters are also bought a cheap weapon of a type held only costly (ADR 0527)
+    local cheap = unarm and Bot.fighters(fielded, unarm) or nil
+    local gap = Bot.wanted(stock, fielded, short, cheap) - gold0
     while gap > 0 do
         local weighed, stored = fieldedNow(true)
         -- once no money item is left, a weapon is sold too when a unit still holds none and the
         -- plan buys one (the army's surplus, Bot.sales)
-        local sales = Bot.sales(gap, weighed, stored or {}, Bot.armsWanted(stock, weighed, short))
+        local sales = Bot.sales(gap, weighed, stored or {}, Bot.armsWanted(stock, weighed, short, cheap))
         if #sales == 0 then break end
         for _, a in ipairs(sales) do
             local before = api.gold()
@@ -454,10 +456,10 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
             end
         end
         fielded = fieldedNow(false)
-        gap = Bot.wanted(stock, fielded, short) - api.gold()
+        gap = Bot.wanted(stock, fielded, short, cheap) - api.gold()
     end
     local gold1 = api.gold()
-    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short))
+    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap))
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()

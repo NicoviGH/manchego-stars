@@ -4522,9 +4522,9 @@ INSPECT.CAMPAIGN = {
 -- the Silver Card (bmshop.c), the Delphi and Hoplon Shields (IA_NEGATE_FLYING / _CRIT).
 INSPECT.BAG = {
     ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_MIGHT = 0x15, ITEM_HIT = 0x16,
-    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
+    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_COST_PER_USE = 0x1A, ITEM_RANK = 0x1C,
     ITEM_USE_EFFECT = 0x1E,
-    IA_STAFF = 4, BMST_TMP_ITEM = 0x2C,
+    IA_STAFF = 4, IA_UNBREAKABLE = 8, BMST_TMP_ITEM = 0x2C,
     CHAR_NUMBER = 0x04,                         -- CharacterData +04 number (bmunit.h)
     MENU_DISCARD_FIRST = 0x24, MENU_SEND_FIRST = 0x2A,
     -- The engine tests each passive item by id in scattered places (a shield's effect in the
@@ -4656,6 +4656,10 @@ INSPECT.itemFacts = function(id)
         facts.might, facts.hit, facts.crit = ru8(data + K.ITEM_MIGHT), ru8(data + K.ITEM_HIT),
             ru8(data + K.ITEM_CRIT)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
+        -- what a use costs (ItemData costPerUse); 0 for IA_UNBREAKABLE, whose uses never wear
+        -- (GetItemAfterUse): Bot.unarm's and the skirmish shop's price of fighting with it
+        facts.costPerUse = (ru32(data + C.ITEM_ATTRIBUTES) & INSPECT.BAG.IA_UNBREAKABLE) ~= 0 and 0
+            or ru16(data + K.ITEM_COST_PER_USE)
         local eff = ru32(data + K.ITEM_EFFECTIVE)
         facts.effective = eff ~= 0 and eff or nil
     end
@@ -4823,7 +4827,8 @@ INSPECT.campaignApi = function(game, Campaign)
                     local e = INSPECT.itemFacts(it)
                     list[#list + 1] = { item = it, type = e.type, kind = e.kind, vulnerary = e.vulnerary,
                                         maxUses = e.maxUses, shop = shop, staff = e.staff,
-                                        might = e.might, hit = e.hit, crit = e.crit }
+                                        might = e.might, hit = e.hit, crit = e.crit,
+                                        costPerUse = e.costPerUse }
                 end
             end
         end

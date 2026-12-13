@@ -15975,7 +15975,11 @@ end
 do
     local function w(id, uses, o)
         o = o or {}
-        return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true }
+        -- a type of its own per id, a price of 10 a use and a Mt of 5, unless `o` says: the wall's
+        -- gives are by who fights, and the cheap-weapon rule (ADR 0527) needs a same-type pair
+        return { id = id, uses = uses, kind = o.kind or "weapon", staff = o.staff, usable = true,
+                 type = o.type or ("t" .. id), maxUses = o.maxUses or 40, might = o.might or 5,
+                 costPerUse = o.cost or 10 }
     end
     local party = {
         { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },                     -- trainee
@@ -16028,6 +16032,57 @@ do
     local full = {}
     for i = 1, Board.CONVOY_ITEM_COUNT - 1 do full[i] = w(0x01, 1) end
     check(#B.unarm(party, full, { 1 }), 1, "wall: no give past a full convoy")
+    -- ADR 0527: a fighter (a trainee, the armed escort) fights with the cheapest weapon of each type
+    -- it holds, and the costly ones go to the convoy; rearm returns them at the story prep
+    local SILVER, IRON = { type = "lance", cost = 60, maxUses = 30 }, { type = "lance", cost = 8, maxUses = 46 }
+    local cheapParty = {
+        { charId = 1, level = 3, expLevel = 3, items = { w(0x17, 30, SILVER), w(0x14, 40, IRON) } },  -- trainee
+        { charId = 2, level = 9, expLevel = 29, items = { w(0x17, 30, SILVER), w(0x14, 40, IRON) } }, -- escort
+    }
+    local cheapActs = B.unarm(cheapParty, {}, { 1 })
+    said = {}
+    for _, a in ipairs(cheapActs) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "give 1 0x17,give 2 0x17",
+          "cheap: the trainee and the escort each put the Silver Lance away and keep the Iron Lance")
+    local home = B.rearm(cheapActs, { { charId = 1, items = { w(0x14, 40, IRON) } },
+                                       { charId = 2, items = { w(0x14, 40, IRON) } } },
+                         { w(0x17, 30, SILVER), w(0x17, 30, SILVER) })
+    said = {}
+    for _, a in ipairs(home) do said[#said + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+    check(table.concat(said, ","), "take 1 0x17,take 2 0x17", "cheap: the story prep returns the Silver Lances")
+    -- a unit with only the costly weapon of a type keeps it (never left unable to fight)
+    local lonely = { { charId = 1, level = 3, expLevel = 3, items = { w(0x17, 30, SILVER) } },
+                     { charId = 2, level = 9, expLevel = 29, items = { w(0x17, 30, SILVER) } } }
+    check(#B.unarm(lonely, {}, { 1 }), 0, "cheap: a lone Silver Lance is kept")
+    -- a nearly spent cheap weapon is not the only one kept: the next dearer one stays as well
+    local spent = { { charId = 1, level = 3, expLevel = 3,
+                      items = { w(0x17, 30, SILVER), w(0x14, 3, IRON) } } }
+    check(#B.unarm(spent, {}, { 1 }), 0, "cheap: a nearly broken Iron Lance keeps the Silver beside it")
+    -- a weapon that cannot hurt (Mt 0) is no cheap one
+    local blunt = { { charId = 1, level = 3, expLevel = 3,
+                      items = { w(0x17, 30, SILVER), w(0x14, 40, { type = "lance", cost = 8, maxUses = 46, might = 0 }) } } }
+    check(#B.unarm(blunt, {}, { 1 }), 0, "cheap: a Mt 0 weapon does not replace the costly one")
+    -- the escort's spare is a cheap one, never the Silver it gave up
+    local keeperOnly = { { charId = 1, level = 3, expLevel = 3, items = { w(0x01, 40) } },
+                         { charId = 2, level = 9, expLevel = 29, items = { w(0x17, 30, SILVER) } } }
+    local pool = { w(0x17, 30, SILVER), w(0x14, 40, IRON) }
+    for _, it in ipairs(pool) do it["for"] = { [2] = { usable = true } } end
+    local sp = B.unarm(keeperOnly, pool, { 1 })
+    check(#sp == 1 and sp[1].act == "take" and sp[1].item == 0x14, true,
+          "cheap: the escort's spare is the Iron Lance, not the costly one")
+    -- the shop: a fighter holding a type only costly is sold the cheapest weapon of it; the others are not
+    local function stockOf(id, cost, price)
+        return { item = id, type = "lance", kind = "weapon", maxUses = 46, might = 7, costPerUse = cost,
+                 price = { [1] = price, [2] = price } }
+    end
+    local stock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
+    local shopper = { charId = 1, canUse = { [0x14] = true, [0x17] = true },
+                      items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }) } }
+    shopper.items[2].vulnerary = true
+    local bought = B.shop(10000, stock, { shopper }, nil, { [1] = true })
+    check(#bought == 1 and bought[1].item == 0x14, true, "cheap: the shop buys the fighter an Iron Lance")
+    check(#B.shop(10000, stock, { shopper }, nil, nil), 0, "cheap: and nothing for a story prep")
+    check(#B.shop(10000, stock, { shopper }, nil, {}), 0, "cheap: nor for a unit that does not fight")
     -- back: each item the convoy still holds, to its holder
     local after = {
         { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },

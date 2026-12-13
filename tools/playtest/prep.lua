@@ -494,19 +494,58 @@ local function lackedTypes(u, list, usable)
     return out, gap
 end
 
+-- What one use of a weapon costs in gold (ItemData costPerUse; 0 for an unbreakable one: the
+-- harness reads it for every stock, convoy and bag weapon, INSPECT.itemFacts). A weapon
+-- without it raises, so a missing read never passes as "free".
+local function useCost(x)
+    return x.costPerUse or error(string.format("item 0x%X has no costPerUse", x.item or x.id or -1))
+end
+
+-- A weapon is costly to fight a skirmish with from this price per use up (ADR 0527). Read off the
+-- game's own prices: Iron and Slim weapons are 8 to 16 a use, javelins 20 and steel lances 16;
+-- Silver, Killer, Brave and the Steel Sword are 50 and up. A story chapter keeps the costly ones.
+M.COSTLY_USE = 40
+
+-- A weapon a skirmish can put in a fighter's hands as a cheap one: one that fights (`fighting`)
+-- and can hurt. The prep reads no enemy's defense, so "can hurt" is the weapon's own Mt above 0.
+local function cheapPick(it)
+    return fighting(it) and (it.might or 0) > 0
+end
+
 -- What the shop would buy for one unit, in order: a Vulnerary when it holds none, then for each
 -- weapon or staff type among the stock it can use that it is short of (lackedTypes, type names
 -- in order), the cheapest stock item of that type it can use. Bag room and gold are the
 -- caller's.
-local function wants(u, stock)
+local function wants(u, stock, cheap)
     local out = {}
     if not holdsAny(u, function(it) return it.vulnerary end) then
         local s = cheapest(stock, u, function(s) return s.vulnerary end)
         if s then out[#out + 1] = s end
     end
     local usable = function(s) return (u.canUse or {})[s.item] end
+    local lacked = {}
     for _, t in ipairs(lackedTypes(u, stock, usable)) do
+        lacked[t] = true
         out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and s.type == t end)
+    end
+    -- A skirmish fighter (`cheap`, M.fighters) holding a type only in costly weapons (M.COSTLY_USE)
+    -- is sold the cheapest weapon of that type it can use, when that one is not costly (ADR 0527):
+    -- M.unarm then puts the costly ones away. A unit already short of the type bought above.
+    if cheap then
+        local held = {}
+        for _, it in ipairs(u.items) do
+            if cheapPick(it) then
+                held[it.type] = math.min(held[it.type] or math.huge, useCost(it))
+            end
+        end
+        local types = {}
+        for t in pairs(held) do types[#types + 1] = t end
+        table.sort(types)
+        for _, t in ipairs(types) do
+            local s = not lacked[t] and held[t] >= M.COSTLY_USE and cheapest(stock, u, function(s)
+                return usable(s) and s.type == t and (s.might or 0) > 0 end)
+            if s and useCost(s) < M.COSTLY_USE then out[#out + 1] = s end
+        end
     end
     return out
 end
@@ -721,8 +760,9 @@ end
 -- The shop's spend order, the one owner (Bot.arms asks it too, so the two cannot drift): bag
 -- room is FE8's five slots (Board.ITEM_COUNT), spent by every purchase in order; a unit with no
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
--- second value; nil: no keys bought) is bought last.
-function M.shop(gold, stock, party, short)
+-- second value; nil: no keys bought) is bought last. `cheap` (M.fighters; nil: none) is a skirmish's:
+-- the units that fight it are also bought a cheap weapon of a type they hold only costly.
+function M.shop(gold, stock, party, short, cheap)
     local out, room = {}, {}
     local why = "essential"
     for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #u.items end
@@ -736,7 +776,7 @@ function M.shop(gold, stock, party, short)
     -- Vulneraries first, then weapons, within one group of units.
     local function spend(group)
         local list = {}
-        for _, u in ipairs(group) do list[u.charId] = wants(u, stock) end
+        for _, u in ipairs(group) do list[u.charId] = wants(u, stock, cheap and cheap[u.charId]) end
         for _, u in ipairs(group) do
             local w = list[u.charId]
             if w[1] and w[1].vulnerary then
@@ -831,9 +871,9 @@ end
 -- What the wanted plan (M.shop: the essentials and the keys, never the upgrades) costs at the
 -- buyers' own prices, against a purse without a limit. The purse falling short of it is what
 -- M.sales closes.
-function M.wanted(stock, party, short)
+function M.wanted(stock, party, short, cheap)
     local cost = 0
-    for _, p in ipairs(M.shop(math.huge, stock, party, short)) do cost = cost + p.price end
+    for _, p in ipairs(M.shop(math.huge, stock, party, short, cheap)) do cost = cost + p.price end
     return cost
 end
 
@@ -1015,7 +1055,7 @@ end
 -- arming step (takeSpares over these bags: a spare another unit gives costs nothing, so a unit
 -- it arms is not unarmed, and no sale strips the weapon that would arm it): the one reason a
 -- weapon is sold (M.sales). The plan is M.shop's, priced against a purse without a limit.
-function M.armsWanted(stock, party, short)
+function M.armsWanted(stock, party, short, cheap)
     local L = ledger(party, {}, true)
     takeSpares(L, party)
     local after = {}
@@ -1027,7 +1067,7 @@ function M.armsWanted(stock, party, short)
     for _, u in ipairs(after) do
         if not M.armed(u) then unarmed[u.charId] = true end
     end
-    for _, p in ipairs(M.shop(math.huge, stock, after, short)) do
+    for _, p in ipairs(M.shop(math.huge, stock, after, short, cheap)) do
         if unarmed[p.unit] and not p.vulnerary and p.why == "essential" then return true end
     end
     return false
@@ -1310,19 +1350,9 @@ local function unneededKey(it, charId, demands)
     return "a key no lock of this chapter needs"
 end
 
--- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
--- away block and never counter, and the trainees take the kills). The fielded units that are
--- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
--- but the strongest of them (the highest experience level holding a usable weapon), which stays
--- armed: with none armed no try at Ch12's band came back clean (run trs10: 4 and 2 trainees
--- lost), with one it won clean and every trainee gained (run trs9). That one takes a spare: the
--- weapon given up with the most uses it can use (its `for`, api.convoy's read), when it holds
--- fewer than two usable weapons. Its kills are the band's, so its weapon breaks first: Seth's
--- lone Silver Sword broke on turns 2 to 5 and every try after it ended stuck, the spares in
--- the convoy (run tr764g). A staff stays: a heal is no kill, and is no spare. Stops where the
--- convoy is full. -> the give and take acts, in order (each { act, unit, item, uses, why }),
--- and a note when the armed escort's bag had no room for its spare. Pure.
-function M.unarm(party, convoy, trainees)
+-- The one escort a skirmish leaves armed: the highest experience level among the fielded units
+-- that are no trainee and hold a weapon that fights, or nil.
+function M.keeper(party, trainees)
     local isTrainee = {}
     for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
     local keeper, best
@@ -1332,6 +1362,72 @@ function M.unarm(party, convoy, trainees)
             keeper, best = u.charId, level
         end
     end
+    return keeper
+end
+
+-- The units that fight a skirmish with weapons: the fielded trainees and the armed escort
+-- (M.keeper). -> { [charId] = true }, M.shop's `cheap`.
+function M.fighters(party, trainees)
+    local out = {}
+    local keeper = M.keeper(party, trainees)
+    if keeper then out[keeper] = true end
+    for _, id in ipairs(trainees or {}) do out[id] = true end
+    return out
+end
+
+-- The weapons in `bag` a skirmish fighter puts away (ADR 0527): per weapon type it holds, the
+-- fighting weapons that can hurt (cheapPick) in order of what a use costs, then the most uses;
+-- it keeps them from the cheapest up to the first healthy one (a spare when the cheapest is
+-- nearly spent: it is never left without a weapon of the type) and the dearer ones go. A weapon
+-- that cannot hurt (Mt 0), one it cannot use and a staff are not touched. -> { [item] = true }.
+local function costlier(bag)
+    local byType, types = {}, {}
+    for _, it in ipairs(bag) do
+        if cheapPick(it) then
+            if not byType[it.type] then byType[it.type] = {}; types[#types + 1] = it.type end
+            table.insert(byType[it.type], it)
+        end
+    end
+    local away = {}
+    for _, t in ipairs(types) do
+        local list = byType[t]
+        local order = {}
+        for i, it in ipairs(list) do order[i] = { it = it, i = i } end
+        table.sort(order, function(a, b)
+            local ca, cb = useCost(a.it), useCost(b.it)
+            if ca ~= cb then return ca < cb end
+            if a.it.uses ~= b.it.uses then return a.it.uses > b.it.uses end
+            return a.i < b.i
+        end)
+        local kept = false
+        for _, o in ipairs(order) do
+            if kept then away[o.it] = true else kept = healthy(o.it) or false end
+        end
+    end
+    return away
+end
+
+-- A skirmish's wall (docs/research 0010, GF-TRAINQA: strong units with their weapons put
+-- away block and never counter, and the trainees take the kills). The fielded units that are
+-- no trainee (`trainees`: a list of charIds) give every weapon but a staff to the convoy, all
+-- but the strongest of them (M.keeper: the highest experience level holding a usable weapon),
+-- which stays armed: with none armed no try at Ch12's band came back clean (run trs10: 4 and 2
+-- trainees lost), with one it won clean and every trainee gained (run trs9). Every unit that
+-- fights (that one and the trainees) fights with cheap weapons (ADR 0527, `costlier`): per
+-- weapon type it holds, the cheapest that can hurt; the costlier ones of that type go to the
+-- convoy (Silver, Killer and Brave weapons are for the story chapters), and M.rearm returns
+-- them at the next prep. A type held only in a costly weapon keeps it: the shop (M.shop's
+-- `cheap`) buys a cheap one before this, when it has one. That escort takes a spare: the
+-- cheap weapon in the convoy with the most uses it can use (its `for`, api.convoy's read), when
+-- it holds fewer than two usable weapons. Its kills are the band's, so its weapon breaks first:
+-- Seth's lone Silver Sword broke on turns 2 to 5 and every try after it ended stuck, the spares
+-- in the convoy (run tr764g). A staff stays: a heal is no kill, and is no spare. Stops where the
+-- convoy is full. -> the give and take acts, in order (each { act, unit, item, uses, why }),
+-- and a note when the armed escort's bag had no room for its spare. Pure.
+function M.unarm(party, convoy, trainees)
+    local isTrainee = {}
+    for _, id in ipairs(trainees or {}) do isTrainee[id] = true end
+    local keeper = M.keeper(party, trainees)
     local L = ledger(party, convoy)
     for _, u in ipairs(party) do
         if not isTrainee[u.charId] and u.charId ~= keeper then
@@ -1344,15 +1440,24 @@ function M.unarm(party, convoy, trainees)
                     if not L.give(u.charId, k, "the skirmish's wall: no counter") then return L.acts end
                 end
             end
+        elseif isTrainee[u.charId] or u.charId == keeper then
+            -- a fighter's costly weapons (ADR 0527): the convoy keeps them for the story
+            local away = costlier(L.bags[u.charId])
+            for k = #L.bags[u.charId], 1, -1 do
+                if away[L.bags[u.charId][k]] then
+                    if not L.give(u.charId, k, "the skirmish's cheap weapons") then return L.acts end
+                end
+            end
         end
     end
-    -- its weapons that kill: a staff is no spare (a heal is no kill)
+    -- its weapons that kill: a staff is no spare (a heal is no kill). The spare is a cheap one: a
+    -- costly weapon the escort gave up is not taken back (ADR 0527).
     local function held() return countOf(L.bags[keeper] or {}, fighting) end
     local note
     if keeper and held() < 2 then
         local spare
         for i, it in ipairs(L.pool) do
-            if fightingFor(it, keeper)
+            if fightingFor(it, keeper) and (it.might or 0) > 0 and useCost(it) < M.COSTLY_USE
                     and (not spare or it.uses > L.pool[spare].uses) then
                 spare = i
             end
