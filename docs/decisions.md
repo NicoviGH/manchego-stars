@@ -359,7 +359,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0518` | [A run is named by the bot version: the count of main commits that changed the bot](decisions/0518-a-run-is-named-by-the-bot-version-the-count-of-main-commits-that-changed-the-bot.md) | 2026-12-12 | #764 |
 | `0519` | [A tile its known closer takes is kept by a take that leads the closer, and the closer is a release](decisions/0519-a-tile-its-known-closer-takes-is-kept-by-a-take-that-leads-the-closer.md) | 2026-12-12 | #764 #510 |
 | `0520` | [A closer forces the lead only over the cap, a release keeps other dated takers, and forfeits rank within a cap over it](decisions/0520-a-closer-forces-the-lead-only-over-the-cap-a-release-keeps-other-dated-takers-and-forfeits-rank-within-a-cap-over-it.md) | 2026-12-12 | #764 #510 |
-| `0521` | [A dated village or chest reads in time only through the takers the jobs would play](decisions/0521-a-dated-village-or-chest-reads-in-time-only-through-the-takers-the-jobs-would-play.md) | 2026-12-13 | #764 |
+| `0521` | [A dated village, chest or recruit reads in time only through the takers the jobs would play](decisions/0521-a-dated-village-or-chest-reads-in-time-only-through-the-takers-the-jobs-would-play.md) | 2026-12-13 | #764 |
 
 ---
 

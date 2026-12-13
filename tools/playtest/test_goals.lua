@@ -1000,8 +1000,9 @@ do
 end
 
 -- TestJobRefusedTakerIsNotInTime (ADR 0521): a dated village whose only in-time taker the jobs
--- refuse (ctx.jobRefuses) reads 0 while it stands; a taker the jobs play still counts; a plan
--- that moves the refused one reads it again; an undated goal is not gated.
+-- refuse (ctx.jobRefuses) reads 0 while it stands; a taker the jobs play still counts; a refused
+-- taker is read again only where the plan leaves it fewer turns from the goal than it starts with
+-- (not sideways, not farther); an undated goal is not gated; a dated recruit is gated the same way.
 do
     local tile = { x = 4, y = 0, kind = "visit" }
     local sight = fakeSight({ open = { tile }, closings = { ["4,0"] = 3 } })
@@ -1010,18 +1011,44 @@ do
         local ctx = { jobRefuses = function(u) return refused[u.id] == true end }
         return find(Goals.list(board, sight, {}, ctx), "visit:4,0")
     end
-    local pos = { [1] = { x = 0, y = 0, acted = false, alive = 1 },
-                  [2] = { x = 0, y = 1, acted = false, alive = 1 } }
+    local function at(x, y)
+        return { [1] = { x = x, y = y, acted = false, alive = 1 },
+                 [2] = { x = 0, y = 1, acted = false, alive = 1 } }
+    end
     local g = read({ [1] = true, [2] = true })
-    check(Goals.chance(g, pos, G, sight.turnsTo), 0, "refused: no job taker, not in time")
+    check(Goals.chance(g, at(0, 0), G, sight.turnsTo), 0, "refused: no job taker, not in time")
     g = read({ [1] = true })
-    check(Goals.chance(g, pos, G, sight.turnsTo) > 0, true, "refused: a taker the jobs play still counts")
+    check(Goals.chance(g, at(0, 0), G, sight.turnsTo) > 0, true,
+        "refused: a taker the jobs play still counts")
     g = read({ [1] = true, [2] = true })
-    pos[1] = { x = 3, y = 0, acted = false, alive = 1 }
-    check(Goals.chance(g, pos, G, sight.turnsTo) > 0, true, "refused: a plan that walks it there counts")
+    check(Goals.chance(g, at(0, 0), G, sight.turnsTo), 0, "refused: standing, read 0")
+    check(Goals.chance(g, at(0, 1), G, sight.turnsTo), 0, "refused: one tile sideways, read 0")
+    check(Goals.chance(g, { [1] = { x = 0, y = 0, acted = true, alive = 1 } }, G, sight.turnsTo),
+        0, "refused: waiting where it stands, read 0")
+    check(Goals.chance(g, at(0, 5), G, sight.turnsTo), 0, "refused: farther from the goal, read 0")
+    check(Goals.chance(g, at(3, 0), G, sight.turnsTo) > 0, true, "refused: a plan that walks it nearer counts")
+    local far = fakeSight({ open = { { x = 12, y = 0, kind = "visit" } }, closings = { ["12,0"] = 5 } })
+    local only1 = { jobRefuses = function(u) return u.id == 1 end }
+    local gf = find(Goals.list(board, far, {}, only1), "visit:12,0")
+    check(Goals.chance(gf, at(0, 0), G, far.turnsTo) > 0, true, "refused: unrefused partner still counts")
+    check(gf.refused[1], true, "refused: the unit is marked")
     local open = fakeSight({ open = { tile } })
     g = find(Goals.list(board, open, {}, { jobRefuses = function() return true end }), "visit:4,0")
     check(g.refused, nil, "refused: an undated goal is not gated")
+end
+
+-- A dated recruit's goal is gated through the same hook (the Talk job's verdict is Bot's).
+do
+    local sight = fakeSight({ closings = { ["unit:9"] = 4 } })
+    local R = { id = 9, charId = 9, x = 6, y = 0, faction = "green", onField = true, items = {} }
+    local board = { units = { blue(1, 0, 0), R }, turn = 1 }
+    local ctx = { recruitTalkers = { [9] = { 1 } },
+                  jobRefuses = function(_, g) return g.kind == "recruit" end }
+    local g = find(Goals.list(board, sight, {}, ctx), "recruit:9")
+    check(g ~= nil and g.refused ~= nil and g.refused[1], true,
+        "refused: a recruit's refused talker is marked")
+    check(Goals.chance(g, { [1] = { x = 0, y = 0, acted = false, alive = 1 } }, G, sight.turnsTo), 0,
+        "refused: a dated recruit read through refused talkers only is 0")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))
