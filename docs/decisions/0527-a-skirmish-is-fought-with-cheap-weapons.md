@@ -31,7 +31,7 @@ chapter needs. Silver, Killer, Brave and other costly weapons are for the story.
 4. **A fighter holding a type only costly is bought a cheap one** (`wants`, `M.shop`'s `cheap`;
    `campaign.lua` `between`, so a skirmish's prep only). A weapon is costly from
    `M.COSTLY_USE` (40) gold a use up: Iron and Slim weapons cost 8 to 16, a Javelin 20, Silver,
-   Killer, Brave and the Steel Sword 50 and up. The shop buys the cheapest weapon of that type
+   Killer, Brave and the Steel Blade 50 and up (the Steel Sword is 20). The shop buys the cheapest weapon of that type
    the unit can use when it is not costly, in the existing wanted plan (essentials, ADR 0513's
    order: the purse, `Bot.sales`, then the shop). A full bag buys nothing, and the unit keeps
    the costly weapon.
@@ -67,8 +67,8 @@ weapons a wall gave away were not rearmed in 19 to 23 gives a campaign.
 **The replay** (ADR 0430: one, after the review's fixes; tag `chp4`). Campaign `l828-g764-cs-s4003`
 from its Ch9 start (a scout lap): Ch9 won clean, then 6 skirmishes, all won; the first lost units
 8, 13 and 19 on try 1 and 13 on try 2, so it is recorded "skipped". The weapons the six skirmishes
-spent, from the record's `weapon_uses`: 392 + 316 + 362 + 400 + 1,450 + 1,705 gold (524 for the
-first's second try), 4,757 in all. The first four are Iron weapons and a Steel Sword. The fifth and
+spent, from the record's `weapon_uses` (each skirmish's last try): 392 + 316 + 362 + 400 + 1,450 +
+1,705 gold, 4,625 in all; with the first's other try (524) counted too, the six cost 5,149. The first four are Iron weapons and a Steel Sword. The fifth and
 sixth are Seth's Zanbato (84 a use), Heavy Spear (75) and Silver Lance (60): he held no cheap weapon
 of those types, and no shop was open, so the rule kept them (a type held in one weapon only). That is
 where the gold is left; an Iron Lance or Iron Sword in his bag would have cost a tenth of it.

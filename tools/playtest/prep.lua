@@ -1352,8 +1352,6 @@ local function unneededKey(it, charId, demands)
     return "a key no lock of this chapter needs"
 end
 
--- The one escort a skirmish leaves armed: the highest experience level among the fielded units
--- that are no trainee and hold a weapon that fights, or nil.
 -- the note when a give found the convoy full: the fighters' costly weapons stay in the bags
 local CONVOY_FULL = "the convoy is full: the wall is not complete"
 
@@ -1363,6 +1361,8 @@ local function setOf(ids)
     return out
 end
 
+-- The one escort a skirmish leaves armed: the highest experience level among the fielded units
+-- that are no trainee and hold a weapon that fights, or nil.
 function M.keeper(party, trainees)
     local isTrainee = setOf(trainees)
     local keeper, best

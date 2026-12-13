@@ -4666,7 +4666,8 @@ INSPECT.itemFacts = function(id)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
         -- what one use costs: the bot's one price, Sight.usePriceOf, on the game's own two numbers
         -- (GetItemCost = costPerUse x full uses; GetItemMaxUses reads 0xFF for IA_UNBREAKABLE);
-        -- nil when the game gives the item none
+        -- nil when the game gives the item none. Read from ItemData here, not s.itemCost's
+        -- GetItemCost call: a prep's item facts have no map sight; both give the same number
         local uses = (ru32(data + C.ITEM_ATTRIBUTES) & K.IA_UNBREAKABLE) ~= 0
             and INSPECT.loadSight().UNBREAKABLE_USES or facts.maxUses
         facts.usePrice = INSPECT.loadSight().usePriceOf(ru16(data + K.ITEM_COST_PER_USE) * uses, uses)

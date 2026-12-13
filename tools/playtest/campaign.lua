@@ -845,8 +845,9 @@ function M.run(api)
         end
         -- each skirmish's SKIRMISH line: what it did to every unit it fielded, and where the
         -- stop's trainees stand against the level they started the stop at. `outcome` is "won"
-        -- (a try won with no unit lost), "skipped" (the band given up after its SKIRMISH_TRIES,
-        -- whatever the last try did: a try that won with units lost counts too, `why` says so) or
+        -- (a try won with no unit lost), "skipped" (the band given up: after its SKIRMISH_TRIES,
+        -- whatever the last try did, a try that won with units lost counts too; or at once on a
+        -- crashed or timed-out try; `why` says which) or
         -- "unreached" (no way to the band); a `tries` entry holds each try's own outcome.
         function skirmishLine(outcome, why, deploy, rec)
             local fielded = {}
