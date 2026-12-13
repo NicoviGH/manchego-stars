@@ -48,5 +48,13 @@ A skirmish's own uses cannot be read; at the story's 60 gold a kill that is up t
 gold a campaign, an upper bound (a band dies to fewer blows than a story chapter's soldiers). The
 weapons a wall gave away were not rearmed in 19 to 23 gives a campaign.
 
+**The replay** (ADR 0430: one). Campaign `l828-g764-cs-s4003` from its Ch9 start (a scout lap,
+tag `chp2`): Ch9 won clean, then 6 skirmishes, all 6 won in 34/22, 9, 10, 8, 7 and 4 turns, no
+unit lost after the first. The old lap of the same start (a different bot commit, so the dice
+differ) won 5 of 6 and was stuck on the sixth. The Silver Lance (9 uses) went to the convoy on
+the first two skirmishes and came back; Seth fought all six with a cheap weapon (97 kills) and
+the band died to it every time. Skirmish traces are not kept, so the uses spent and the gold
+cannot be read from the replay: the figure above is an estimate from kills.
+
 **Not decided here.** Whether the cheap weapon kills the bands as often (the replay in the PR
 shows one skirmish); a tuned `M.COSTLY_USE`.
