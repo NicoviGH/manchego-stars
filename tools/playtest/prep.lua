@@ -891,7 +891,7 @@ end
 -- what Bot.fullBag would send (it needs every held item's kind: api.convoy's read, not the
 -- roster's).
 local function ledger(party, convoy, swap, benched)
-    local L = { acts = {}, bags = {}, pool = {} }
+    local L = { acts = {}, bags = {}, pool = {}, swap = swap }
     for _, u in ipairs(party) do L.bags[u.charId] = copyList(u.items) end
     for _, u in ipairs(benched or {}) do L.bags[u.charId] = copyList(u.items) end
     L.pool = copyList(convoy)
@@ -964,6 +964,57 @@ local function takeWeapons(L, party)
                 end
             end
             L.take(u.charId, best, "a usable " .. t)
+        end
+    end
+end
+
+-- A spare weapon from another unit's bag, for a unit the convoy and the shop (takeWeapons) left
+-- unarmed (#764, vanilla Ch13 of s4003: the level-20 Paladin's bag held a Torch, the convoy no
+-- sword or lance, and the benched Kyle held an Iron Sword and a Steel Lance, so the pick read
+-- him weaponless and benched him in all 12 attempts). A donor is any other unit in the ledger
+-- (fielded or benched, `L.bags`) that holds two usable weapons (a staff is no weapon here): it
+-- gives one and keeps the other, so no unit is ever left unarmed to arm another. The one the
+-- recipient can use best goes: a duplicate of a type the donor keeps (it costs the donor
+-- nothing) before a type the donor would lose, then the highest rank, then the most uses, then
+-- the first. It goes by the convoy (a give, then a take: the acts the game has). Bot.arms runs
+-- the same step over the same bags, so the pick reads the unit armed as the supply will arm it.
+local function takeSpares(L, party)
+    for _, u in ipairs(party) do
+        if not L.armed(u.charId) and (#L.bags[u.charId] < Board.ITEM_COUNT or L.swap) then
+            local best, bestKey
+            for donor, bag in pairs(L.bags) do
+                local n = 0
+                for _, it in ipairs(bag) do
+                    if usableWeapon(it) and not it.staff then n = n + 1 end
+                end
+                if donor ~= u.charId and n >= 2 then
+                    for k, it in ipairs(bag) do
+                        if usableFor(it, u.charId) and not it.staff then
+                            local same = 0
+                            for _, o in ipairs(bag) do
+                                if o ~= it and o.type == it.type and usableWeapon(o) then same = 1 end
+                            end
+                            local key = { same, it.rank or 0, it.uses }
+                            local better = not best
+                            if best then
+                                for i = 1, 3 do
+                                    if key[i] ~= bestKey[i] then better = key[i] > bestKey[i]; break end
+                                end
+                                -- equal: the lower charId, so the pick never depends on pairs()
+                                if not better and key[1] == bestKey[1] and key[2] == bestKey[2]
+                                        and key[3] == bestKey[3] then
+                                    better = donor < best.donor
+                                end
+                            end
+                            if better then best, bestKey = { donor = donor, k = k }, key end
+                        end
+                    end
+                end
+            end
+            if best and L.give(best.donor, best.k, string.format(
+                    "a spare for 0x%02X, who holds no weapon", u.charId)) then
+                L.take(u.charId, #L.pool, "a spare from 0x" .. string.format("%02X", best.donor))
+            end
         end
     end
 end
@@ -1214,6 +1265,7 @@ function M.supply(party, convoy, benched, demands, most)
     giveBack(party, true)
     giveBack(benched, false)
     takeWeapons(L, party)
+    takeSpares(L, party)
     local short = takeKeys(L, party, demands, most)
     return L.acts, short
 end
@@ -1345,11 +1397,20 @@ function M.arms(gold, stock, roster, convoy)
     for _, u in ipairs(roster) do
         if not M.armed(u) then unarmed[#unarmed + 1] = u end
     end
-    local L = ledger(unarmed, convoy or {}, false)
+    -- every other unit's bag is a donor's (takeSpares): the roster's items carry the game's
+    -- per-unit `for` read (api.convoy's second result), as the supply's do
+    local others = {}
+    for _, u in ipairs(roster) do
+        if M.armed(u) then others[#others + 1] = u end
+    end
+    local L = ledger(unarmed, convoy or {}, false, others)
     takeWeapons(L, unarmed)
+    takeSpares(L, unarmed)
     for _, a in ipairs(L.acts) do
-        out[a.unit] = out[a.unit] or {}
-        table.insert(out[a.unit], { id = a.item, uses = a.uses })
+        if a.act == "take" then
+            out[a.unit] = out[a.unit] or {}
+            table.insert(out[a.unit], { id = a.item, uses = a.uses })
+        end
     end
     local after = {}
     for i, u in ipairs(unarmed) do

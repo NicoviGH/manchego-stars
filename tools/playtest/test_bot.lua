@@ -2846,6 +2846,51 @@ local function test_shop_budgets_at_the_buyers_price()
 end
 test_shop_budgets_at_the_buyers_price()
 
+-- #764 (vanilla Ch13 of s4003): the level-20 Paladin held a Torch, the convoy no sword or lance,
+-- and the benched Kyle held an Iron Sword and a Steel Lance, so he was read weaponless and
+-- benched in all 12 attempts. A spare from another unit's bag arms him, in the supply and in
+-- the pick's read (Bot.arms), and no unit's last weapon is ever taken. Fails without takeSpares.
+local function test_a_spare_from_another_bag_arms_the_unarmed()
+    local function w(id, type, rank, uses, users)
+        local f = {}
+        for _, c in ipairs(users) do f[c] = { usable = true } end
+        return { kind = "weapon", id = id, type = type, rank = rank, uses = uses, maxUses = 40,
+                 usable = true, ["for"] = f }
+    end
+    local seth = unitOf(2, 2, 20, { items = { { kind = "other", id = 0x70, uses = 1,
+                                                ["for"] = {} } } })
+    local function bagOf(...) return { ... } end
+    local users = { 2, 17, 5 }
+    local sword = w(0x01, "sword", 1, 35, users)
+    local lance = w(0x1B, "lance", 2, 30, users)
+    local kyle = unitOf(17, 17, 8, { items = bagOf(sword, lance) })
+    local acts = function(l)
+        local out = {}
+        for _, a in ipairs(l) do out[#out + 1] = string.format("%s %d:%X", a.act, a.unit, a.item) end
+        return table.concat(out, ", ")
+    end
+    -- the benched donor gives the better-ranked Steel Lance; it keeps the sword
+    check(acts(B.supply({ seth }, {}, { kyle })), "give 17:1B, take 2:1B",
+        "supply: an unarmed unit takes a spare from a benched bag, the best it can use")
+    -- arms tells the pick the same
+    local got = B.arms(0, {}, { seth, kyle }, {})[2]
+    check(type(got) == "table" and #got == 1 and got[1].id, 0x1B, "arms: the pick reads him armed")
+    -- a fielded unit's only weapon is never taken, nor the last of two types of a lone donor
+    local solo = unitOf(5, 5, 8, { items = bagOf(w(0x01, "sword", 1, 35, users)) })
+    check(acts(B.supply({ seth, solo }, {}, {})), "",
+        "supply: a unit's only weapon is never given away")
+    check(B.arms(0, {}, { seth, solo }, {})[2], nil, "arms: nor read as his")
+    -- a fielded unit with a duplicate of a type gives that one (it costs nothing)
+    local twin = unitOf(5, 5, 8, { items = bagOf(w(0x01, "sword", 1, 35, users),
+                                                 w(0x02, "sword", 1, 20, users)) })
+    check(acts(B.supply({ seth, twin }, {}, {})), "give 5:1, take 2:1",
+        "supply: a fielded unit's duplicate of a type is a spare")
+    -- the convoy first: with a weapon in storage nobody gives
+    check(acts(B.supply({ seth }, { w(0x01, "sword", 1, 35, users) }, { kyle })), "take 2:1",
+        "supply: the convoy's weapon comes before another unit's")
+end
+test_a_spare_from_another_bag_arms_the_unarmed()
+
 -- ── the convoy gives back (the party plan's PR 2; #510 comment 6872948037) ──────────────
 do
     local function lance(uses) return { kind = "weapon", id = 0x14, type = "lance", rank = 1,

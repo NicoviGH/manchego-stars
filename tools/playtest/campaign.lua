@@ -239,6 +239,17 @@ function M.withBot(bots, instrument)
     return out
 end
 
+-- The chapter's (or a skirmish's) api.needs, each unit read holding what the supply and the shop
+-- will give it (Bot.arms): the convoy's weapons and keys, a spare from another unit's bag, the
+-- shop's. api.convoy's second result is the roster's bags with the game's per-unit `for` read,
+-- which the spare needs (a donor's item is judged for the one who would hold it).
+function M.needsArmed(api)
+    local roster0 = api.roster()
+    local convoy0, weighed0 = api.convoy(roster0)
+    return api.needs(roster0, api.Bot.arms(api.gold(), api.stock(), weighed0 or roster0,
+                                           convoy0 or {}))
+end
+
 local function byCharId(roster)
     local out = {}
     for _, u in ipairs(roster) do out[u.charId] = u end
@@ -852,9 +863,7 @@ function M.run(api)
             if cwhy then return nil, "cap: " .. cwhy end
             local need
             if cap then
-                local roster0 = api.roster()
-                need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0,
-                                                   api.convoy(roster0) or {}))
+                need = M.needsArmed(api)
             end
             -- a band that blocks the story walk is beaten, not trained on: the strongest units to
             -- the deploy cap, every weapon in hand, no trainee's kills to leave (runs wm764c/d:
@@ -992,9 +1001,7 @@ function M.run(api)
             -- what the supply is about to fix
             local need
             if cap then
-                local roster0 = api.roster()
-                local convoy0 = api.convoy(roster0)   -- its weapons and keys, each one's read per unit
-                need = api.needs(roster0, Bot.arms(api.gold(), api.stock(), roster0, convoy0 or {}))
+                need = M.needsArmed(api)
             end
             entry.demands = need and need.demands or nil
             -- a player who has met a six-chest chapter expects more: the key reserve (Bot.supply)
