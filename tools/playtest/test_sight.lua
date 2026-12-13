@@ -2093,6 +2093,68 @@ do
           "5 4 8123400 true", "foldScripted: an arrival's event turn, definition and side")
 end
 
+-- arrivalsDue (#764, ADR 0525): on player turn 4, a red-phase event of turn 4 acts in the next
+-- enemy phase; a green one of turn 4 and a blue or red one of turn 5 land before the phase after;
+-- a blue one of turn 4 has run (its units are on the board), a green one of turn 5 lands after
+-- both phases, and turn 3's and 6's are none. The fold keeps each event's phase.
+do
+    local BLUE, GREEN, RED = Sight.PHASES[1], Sight.PHASES[2], Sight.PHASES[3]
+    local list = {}
+    for _, e in ipairs({ { 3, RED }, { 4, BLUE }, { 4, RED }, { 4, GREEN }, { 5, BLUE }, { 5, RED },
+                         { 5, GREEN }, { 6, BLUE } }) do
+        list[#list + 1] = { eventTurn = e[1], phase = e[2], name = e[1] .. ":" .. e[2] }
+    end
+    local first, second = Sight.arrivalsDue(list, 4)
+    local function names(l)
+        local out = {}
+        for _, a in ipairs(l) do out[#out + 1] = a.name end
+        return table.concat(out, ",")
+    end
+    check(names(first), "4:" .. RED, "arrivalsDue: a red-phase event of this turn acts in the next phase")
+    check(names(second), "4:" .. GREEN .. ",5:" .. BLUE .. ",5:" .. RED,
+          "arrivalsDue: green this turn, blue and red the next, land before the phase after")
+    check(select("#", Sight.arrivalsDue(nil, 4)), 2, "arrivalsDue: no arrivals, two empty lists")
+    local f = Sight.foldScripted({ { turn = 5, boardTurn = 5, eventTurn = 5, phase = BLUE,
+                                     loads = { { charId = 0x80, x = 1, y = 1 } }, removals = {} } })
+    check(f.arrivals[1].phase, BLUE, "foldScripted: an arrival keeps its event's phase")
+end
+
+-- arrivalTile (ADR 0525): a stand-in lands on its load tile; held, on the first free tile of the
+-- 3x3 around it in AdjustNewUnitPosition's order (the row above first, left to right), never off
+-- the map; with the 3x3 full, nowhere.
+do
+    local held = {}
+    local io = { grid = function(x, y) return held[x .. "," .. y] or 0 end }
+    local function tile(x, y)
+        local tx, ty = Sight.arrivalTile(io, x, y, 10, 10, Board)
+        return tx and (tx .. "," .. ty) or "none"
+    end
+    check(tile(3, 3), "3,3", "arrivalTile: a free load tile is its own")
+    held["3,3"] = 1
+    check(tile(3, 3), "2,2", "arrivalTile: held, the first free tile of the row above")
+    held["0,0"] = 1
+    check(tile(0, 0), "1,0", "arrivalTile: at the corner, never off the map")
+    for dy = -1, 1 do for dx = -1, 1 do held[(3 + dx) .. "," .. (3 + dy)] = 1 end end
+    check(tile(3, 3), "none", "arrivalTile: the 3x3 full, nowhere")
+end
+
+-- ADR 0525: both judged phases stand the arrivals in where the game lands them. stagePhase (the
+-- next phase's) before the reds' heal, outside a live stage; nextPhase reads the second's before
+-- the turn advances, stands the green and blue ones after its first phase (before the heals and
+-- the army's reply) and the red ones after the reply, before the reds' heal; a stood arrival
+-- decides.
+do
+    local stage = sightSrc:match("local function stagePhase%(call, scratch, plan, live%).-\n    end\n")
+    check(stage ~= nil and stage:find("if e%.arrival then return e end") ~= nil, true,
+          "standArrivals: a stood arrival decides in the phase")
+    local nextPhase = sightSrc:match("function s%.nextPhase%(plan, reply, safe%).-\n    end\n")
+    check(nextPhase ~= nil and nextPhase:find("local _, later = s%.arrivalsDue%(%).-wearing%.base = "
+          .. "wearing%.after%(first%)%s+standArrivals%(byId, beforeReply%)%s+.-healFaction%(call, byId, \"green\"%)") ~= nil
+          and nextPhase:find("armyReply%(call.-standArrivals%(byId, atSecond%)%s+healFaction%(call, byId, \"red\"%)") ~= nil
+          and nextPhase:find("api%.write16%(S%.gPlaySt %+ PLAY_TURN") > nextPhase:find("s%.arrivalsDue%(%)"),
+          true, "standArrivals: the second phase's arrivals land where the game's phases land them")
+end
+
 -- arrivalOf / standIn (#713 fix 3, ADR 0456): the unit the game's loader left in a red slot is
 -- read as the board reads a unit, with its MOV and longest weapon reach, and its words; loaded
 -- back into another free slot it is the same unit under that slot's index, and the sandbox's
@@ -4684,7 +4746,7 @@ end
 do
     local stage = sightSrc:match("local function stagePhase%(call, scratch, plan, live%).-\n    end\n")
     local hpThenHeal = "M%.stageRedHp%(api, byId, joined, plan%.reds%)"
-        .. ".-if not live then healFaction%(call, byId, \"red\"%) end"
+        .. ".-if not live then%s+standArrivals%(byId, %(s%.arrivalsDue%(%)%)%)%s+healFaction%(call, byId, \"red\"%)"
     check(stage ~= nil and stage:find(hpThenHeal) ~= nil, true,
           "healFaction: the staged phase heals the reds after the plan's HP is written")
     -- a joined recruit's wear is staged under her blue id too (#766 review): the call is given

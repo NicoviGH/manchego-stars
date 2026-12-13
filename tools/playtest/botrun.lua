@@ -2101,10 +2101,11 @@ function M.run(api)
             -- so a later first call would miss it (M.timedArrival reads it for every arrival)
             if sight.scriptedUnits then sight.scriptedUnits() end
             -- the arrivals as the game loads them (sight.arrivalUnits, #713 fix 3, ADR 0456), built
-            -- here for the same reason: every plan's fog read asks them, from inside its sandbox.
-            -- Gated on the chapter's fog, not on what the fog hides now: a plan that moves a unit
-            -- away hides tiles this board shows, and its read would then build them in a sandbox
-            if sight.arrivalUnits and sight.fogChapter and sight.fogChapter() then sight.arrivalUnits() end
+            -- here for the same reason: every plan asks them from inside its sandbox, a fog
+            -- chapter's in its fog read, any other's in its judged phases (ADR 0525). Once an
+            -- attempt, on every chapter: a fog read built them whatever the fog hid then, as a
+            -- plan that moves a unit away hides tiles this board shows
+            if sight.arrivalUnits then sight.arrivalUnits() end
             commit, movers = nil, {}
             for _, u in ipairs(board.units) do
                 if u.onField and u.faction == "green" then

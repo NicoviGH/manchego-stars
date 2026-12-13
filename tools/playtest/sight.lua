@@ -287,6 +287,9 @@
 --   scriptedUnits()          the units the chapter's turn events load and remove, read once off
 --                            their script bytes (#724): { arrivals = { { charId, x, y, turn,
 --                            boardTurn } }, removals = { [charId] = boardTurn } }.
+--   arrivalsDue()            first, second: the scripted red arrivals (arrivalUnits') that act in
+--                            the next enemy phase and in the one after it, none in a fog chapter
+--                            (M.arrivalsDue, ADR 0525). enemyPhase and nextPhase stand them in.
 --   cache                    {} for ONE player phase (bot.lua keeps attacks and strikes there).
 --   demands()                what the map asks of a team (M.demandsOf), at the prep screen:
 --                            the board's red units and the chapter's tile commands (read once,
@@ -2151,9 +2154,10 @@ end
 
 -- The turn events' effects (M.scriptEffects of each, in the order the game offers them: `events`
 -- = { { turn, boardTurn, eventTurn, loads, removals, truncated } }) as s.scriptedUnits' answer:
--- { arrivals = { { charId, x, y, turn, boardTurn, eventTurn, def, red } }, removals = { [charId] =
--- boardTurn }, truncated }. `eventTurn` is the turn the event itself runs on (its phase may be
--- the enemy's, so the unit acts on that turn; nil in `events`: the boardTurn); `def` and `red`
+-- { arrivals = { { charId, x, y, turn, boardTurn, eventTurn, phase, def, red } }, removals = {
+-- [charId] = boardTurn }, truncated }. `eventTurn` is the turn the event itself runs on (its phase may be
+-- the enemy's, so the unit acts on that turn; nil in `events`: the boardTurn), `phase` the
+-- faction whose phase start runs it (M.PHASES: M.arrivalsDue reads when it lands); `def` and `red`
 -- are the load's own (M.scriptEffects). A unit's earliest removal is
 -- kept, and a removal at or before the unit's earliest arrival is dropped: a cast loaded in one
 -- event and removed in an earlier or the same one was never a unit of the field. Pure.
@@ -2165,7 +2169,7 @@ function M.foldScripted(events)
             out.arrivals[#out.arrivals + 1] = { charId = l.charId, x = l.x, y = l.y, turn = e.turn,
                                                 boardTurn = e.boardTurn,
                                                 eventTurn = e.eventTurn or e.boardTurn,
-                                                def = l.def, red = l.red }
+                                                phase = e.phase, def = l.def, red = l.red }
             first[l.charId] = math.min(first[l.charId] or e.boardTurn, e.boardTurn)
         end
     end
@@ -2713,6 +2717,36 @@ function M.standIn(api, e)
     for k, v in ipairs(e.words) do api.write16(e.addr + (k - 1) * 2, v) end
     api.write8(e.addr + UNIT_INDEX, e.id)
 end
+
+-- The scripted arrivals (s.arrivalUnits' entries: eventTurn, phase) that act in the enemy phase of
+-- player turn `turn` (`first`) and in the one after it (`second`, the lookahead's), #764 ADR 0525.
+-- The game runs a turn event at its phase's start (bm.c BmMain_ChangePhase: SwitchPhases, then
+-- RunPhaseSwitchEvents), before that phase builds its AI list (cp_order.c CpOrderMain:
+-- BuildAiUnitList), so a unit a red-phase event loads acts in that same phase. The phases run
+-- blue, red, green, so between red phase `turn` and red phase `turn` + 1 come green `turn`, blue
+-- `turn` + 1 and red `turn` + 1 itself. A blue-phase event of `turn` has run already (its units
+-- are on the board), and a green one of `turn` + 1 lands after both phases. Pure.
+function M.arrivalsDue(arrivals, turn)
+    local BLUE, GREEN, RED = M.PHASES[1], M.PHASES[2], M.PHASES[3]
+    local first, second = {}, {}
+    for _, a in ipairs(arrivals or {}) do
+        local t, p = a.eventTurn, a.phase
+        if t == turn and p == RED then
+            first[#first + 1] = a
+        elseif (t == turn and p == GREEN) or (t == turn + 1 and (p == BLUE or p == RED)) then
+            second[#second + 1] = a
+        end
+    end
+    return first, second
+end
+-- Where a stand-in lands: its load tile, or when a unit holds it the first free tile of the 3x3
+-- around it, in the order the game's AdjustNewUnitPosition (muctrl.c) scans them. An ESTIMATE:
+-- that function also asks the movement map, which is not read, so a wall beside the tile can be
+-- chosen. `io.grid(x, y)` is gBmMapUnit's, `Board` the bound reader. -> x, y, or nil when the
+-- 3x3 is full.
+local AROUND = { { 0, 0 }, { -1, -1 }, { 0, -1 }, { 1, -1 }, { -1, 0 }, { 1, 0 }, { -1, 1 },
+                 { 0, 1 }, { 1, 1 } }
+function M.arrivalTile(io, x, y, w, h, Board) return Board.freeBeside(io, x, y, AROUND, w, h) end
 
 -- Inside a sandbox: `u` on (x, y) as the active unit, not yet acted, as the unit menu finds
 -- it after a move: its struct there and gActiveUnit it, and OFF the unit map, the part of
@@ -5025,6 +5059,39 @@ function M.new(outer)
     -- The red slots no unit is loaded in (pCharacterData 0), by id, as memory stands.
     local function freeRed() return M.freeSlots(mem, S, RED_FIRST, RED_LAST) end
 
+    -- s.arrivalUnits' answer once built (declared here for s.arrivalsDue and standArrivals)
+    local arrivalUnits
+    -- The scripted arrivals that act in the next enemy phase and in the one after it
+    -- (M.arrivalsDue on the turn as memory stands), #764 ADR 0525. A chapter with fog has none
+    -- here: its arrivals are the fog read's (Bot.unseenArrivals, ADR 0456), which ADR 0400 keeps
+    -- a tie-break out of the cap. None before botrun built them (s.arrivalUnits, at a phase
+    -- start, outside any sandbox). -> first, second
+    function s.arrivalsDue()
+        if not arrivalUnits or s.fogChapter() then return {}, {} end
+        return M.arrivalsDue(arrivalUnits, mem.u16(S.gPlaySt + PLAY_TURN))
+    end
+    -- Inside a phase's sandbox: each arrival of `list` (s.arrivalsDue's) loaded as the game's
+    -- loader left it (M.standIn) into the first free red slot (GetFreeUnit's, bmunit.c) and stood
+    -- on its tile (M.arrivalTile), so the phase's own AI list (BuildAiUnitList) holds it and it
+    -- decides as any red does. Its record joins `byId`, marked `arrival` (stagePhase's decides
+    -- plays it: it lands in sight, a fog-free chapter's). One with no free slot or tile is not
+    -- stood: the game's loader finds no slot either. Every write is journaled.
+    local function standArrivals(byId, list)
+        local w, h = Board.mapSize()
+        local io = { grid = function(x, y) return grid(mem, S.gBmMapUnit, x, y) end }
+        for _, a in ipairs(list) do
+            local f = freeRed()[1]
+            local x, y = M.arrivalTile(io, a.x, a.y, w, h, Board)
+            if f and x then
+                M.standIn(api, { id = f.id, addr = f.addr, words = a.words })
+                local e = { id = f.id, addr = f.addr, faction = "red", charId = a.charId,
+                            classId = a.classId, level = a.level, x = x, y = y, arrival = true }
+                standOn(e, x, y)
+                byId[f.id] = e
+            end
+        end
+    end
+
     -- Hides every other unit the AI could choose, so its own routine can only pick `u`. Hidden
     -- units keep their gBmMapUnit entries: they still block as they do.
     -- `all` is units(), read before the sandbox stood `u` elsewhere.
@@ -5321,8 +5388,12 @@ function M.new(outer)
         -- after the join, which keeps her HP as it copies the struct: the plan's blows left her
         -- this HP (stageRedHp finds her under her blue id), and she is blue for the heal below
         M.stageRedHp(api, byId, joined, plan.reds)
-        -- the reds' phase begins: a heal tile heals before any acts (a live stage's own start does)
-        if not live then healFaction(call, byId, "red") end
+        -- the reds' phase begins: a red-phase turn event's arrivals land first (ADR 0525), then a
+        -- heal tile heals before any acts (a live stage's own start runs both)
+        if not live then
+            standArrivals(byId, (s.arrivalsDue()))
+            healFaction(call, byId, "red")
+        end
         local wearing = { base = M.stageWear(api, call, S, plan, byId, joined) }
         stageCarry(byId, plan.carry)
         -- a unit dies in the phase (a blow's kill, our counter's, a berserk strike's): a
@@ -5365,6 +5436,7 @@ function M.new(outer)
         local function decides(id)
             local e = byId[id]
             if not e or gone[id] or mem.u8(e.addr + UNIT_HP) == 0 then return false end
+            if e.arrival then return e end   -- a scripted arrival, landed in sight (standArrivals)
             return M.playsAsSeen(Board, mem.u32(e.addr + UNIT_STATE), s.plays(e)) and e
         end
         -- e strikes as it decided: stood on its tile, the target left at its likeliest HP, and
@@ -5668,7 +5740,8 @@ function M.new(outer)
     -- second phase is played as enemyPhase plays one, every way a counter may kill. Only what the
     -- player sees decides, in both: an enemy hidden by fog does not act unless a retry remembers it
     -- (knows(), ADR 0399) or this attempt saw it (a ghost, played from its last-seen tile:
-    -- plays(), ADR 0455), and no arrival is placed (one not yet loaded is no unit to play).
+    -- plays(), ADR 0455). The chapter's scripted arrivals land where the game's phases land them
+    -- (s.arrivalsDue, ADR 0525; none in a fog chapter, whose fog read prices them).
     -- -> as enemyPhase, plus .hp = { [blue or green unit id] = its HP when the second phase
     -- begins, 0 when the first left it dead }
     -- and .moved = the units the first phase moved (enemies, and the player's berserked units,
@@ -5681,6 +5754,15 @@ function M.new(outer)
         return learningAs(false, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, wearing, berserkFirst, cast, pilfer, area,
                   joined, unjoined = stagePhase(call, proc, plan)
+            -- the arrivals that land before the second phase (ADR 0525), read before the turn
+            -- advances: a green-phase event of this turn and a blue-phase one of the next land
+            -- before the army's reply, a red-phase one of the next at the second phase's start
+            local _, later = s.arrivalsDue()
+            local beforeReply, atSecond = {}, {}
+            for _, a in ipairs(later) do
+                local into = a.phase == M.PHASES[3] and atSecond or beforeReply
+                into[#into + 1] = a
+            end
             local moved, fell = {}, {}
             -- the first phase's strikes in order, our berserked units' first (playPhase): each
             -- wears on what the last left (M.tally)
@@ -5738,6 +5820,7 @@ function M.new(outer)
             decideAll(order())
             -- the second phase wears on what the first and the reply left
             wearing.base = wearing.after(first)
+            standArrivals(byId, beforeReply)
             -- the greens' phase and then the player's begin between the two reds' phases: a heal
             -- tile heals each of those units as it does the reds, before the army's reply moves
             -- (and `hp` below); the traps fire between the two, after the greens' phase
@@ -5757,7 +5840,9 @@ function M.new(outer)
             -- plays (s.plays: remembered, a ghost, or in sight at the board read, ADR 0507), and
             -- otherwise not
             M.refresh(api, call, S, byId)
-            -- the second reds' phase begins (after the army's reply, as the game's)
+            -- the second reds' phase begins (after the army's reply, as the game's): its own
+            -- turn event's arrivals land, then the heal
+            standArrivals(byId, atSecond)
             healFaction(call, byId, "red")
             -- our berserked units again, those the next player phase's start leaves berserked
             local out = playPhase(call, proc, byId, berserkFirst, 1, order, decides, strike,
@@ -6708,7 +6793,8 @@ function M.new(outer)
                         local fx = M.scriptEffects(mem, script)
                         local boardTurn = phase == M.PHASES[1] and t or t + 1
                         events[#events + 1] = { turn = boardTurn, boardTurn = boardTurn, eventTurn = t,
-                                                loads = fx.loads, removals = fx.removals, truncated = fx.truncated }
+                                                phase = phase, loads = fx.loads, removals = fx.removals,
+                                                truncated = fx.truncated }
                     end
                 end
             end
@@ -6725,17 +6811,17 @@ function M.new(outer)
     -- REDA tile at once by MoveUnitExt). One arrival at a time on the board as it stands: each
     -- is read (M.arrivalOf) and its slot emptied before the next. All in ONE sandbox at the top
     -- level, which loads the whole state back after (RAM, RNG, the sprites it refreshed).
-    -- -> { { charId, x, y, eventTurn, boardTurn, classId, level, items, mov, reach, words } },
+    -- -> { { charId, x, y, eventTurn, boardTurn, phase, classId, level, items, mov, reach, words } },
     -- x and y where the loader leaves it. An ESTIMATE: its stats are one draw of the game's
     -- RNG (GetAutoleveledStatIncrease, bmbattle.c:1241), not the draw it will make; a single
     -- spawn (LOADSINGLEUNIT) has no definition and is not built, nor a load that finds no free
     -- red slot (the loader would read a NULL unit). Read once a sight, never inside a sandbox
     -- (asserted: a nested one does not undo the loader's writes): botrun reads it at each
-    -- fog chapter's player phase (s.fogChapter), with no plan's sandbox open, whatever the fog
-    -- shows then: a plan's sandbox may hide tiles the phase start saw. Kept for the sight's
+    -- player phase, any chapter (the judged phases stand them in, ADR 0525), with no plan's
+    -- sandbox open, whatever the fog shows then: a plan's sandbox may hide tiles the phase start
+    -- saw. Kept for the sight's
     -- life, one attempt (botrun's play makes a sight each attempt): the levels and items are
     -- that one draw for the whole attempt, an estimate either way.
-    local arrivalUnits
     function s.arrivalUnits()
         if arrivalUnits then return arrivalUnits end
         assert(not open(), "sight.arrivalUnits inside a sandbox: botrun reads it at the phase start")
@@ -6753,7 +6839,7 @@ function M.new(outer)
                     for _, f in ipairs(free) do
                         if mem.u32(f.addr) ~= 0 then
                             local o = M.arrivalOf(mem, S, Board, f.id)
-                            o.eventTurn, o.boardTurn = a.eventTurn, a.boardTurn
+                            o.eventTurn, o.boardTurn, o.phase = a.eventTurn, a.boardTurn, a.phase
                             out[#out + 1] = o
                             api.write32(f.addr, 0)   -- the slot free again for the next
                             call(S.RefreshEntityBmMaps, {})
