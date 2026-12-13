@@ -5309,7 +5309,8 @@ end
 do
     local m = fakeMem()
     local GAME = 0x08001000
-    local S2 = setmetatable({ gBmMapTerrain = 0x2020, sTrapPool = 0x3000 }, { __index = function() return GAME end })
+    local S2 = setmetatable({ gBmMapTerrain = 0x2020, sTrapPool = 0x3000, gUnitLookup = 0x2400 },
+        { __index = function() return GAME end })
     m.w32(0x2020, 0x2100); m.w32(0x2100, 0x2200); m.w8(0x2200 + 1, 19)
     m.w8(0x3000, 1); m.w8(0x3001, 0); m.w8(0x3002, Sight.TRAP_FIRETILE)
     m.w8(0x3006, 1); m.w8(0x3007, 10)
@@ -5354,14 +5355,27 @@ do
     local g = unit(99, "green", 10)
     tick(g)
     check(hp(g) .. " " .. #removed, "20 0", "betweenReds: a green on a heal tile that is a due fire tile is healed first")
-    -- the playout judge's read (tickDead): the same order, from unit ids. Blue id 5 at address 99
-    -- (10 HP, dies), green id 0x45 at 199 (max HP 200, heal 40: 10 + 40 - 10 lives), a hidden blue
-    -- id 6 at 299 is spared. Faction comes from the id, the address from addrOf
-    local addrs = { [5] = 99, [0x45] = 199, [6] = 299 }
+    -- the playout judge's read (tickDead), from raw unit ids through gUnitLookup: the same order.
+    -- Blue id 5 at address 99 (10 HP, dies), green id 0x45 at 199 (max HP 200, heal 40: 10 + 40 - 10
+    -- lives), a hidden blue id 6 at 299 is spared; id 7 has no struct, id 8 no HP, id 9 US_DEAD:
+    -- dead already. Faction comes from the id, the address from the table
+    local function lookup(id, addr) m.w32(0x2400 + id * 4, addr) end
+    lookup(5, 99); lookup(0x45, 199); lookup(6, 299); lookup(7, 0); lookup(8, 399); lookup(9, 499)
     unit(99, "blue", 10); unit(199, "green", 10); unit(299, "blue", 10, Board.US_HIDDEN)
-    local dead = sight.tickDead({ 5, 0x45, 6 }, function(id) return addrs[id] end)
-    check((dead[5] and "5" or "") .. (dead[0x45] and "g" or "") .. (dead[6] and "h" or ""), "5",
-          "tickDead: the blue dies, the green is healed first, the hidden one is spared")
+    unit(399, "blue", 0); unit(499, "blue", 10, Board.US_DEAD)
+    m.w32(99, 1); m.w32(199, 1); m.w32(299, 1); m.w32(399, 1); m.w32(499, 1)
+    m.w32(0, 1); m.w8(0x13, 10)   -- address 0 reads as a live unit: only the id's own 0 says there is none
+    local ids = { 5, 0x45, 6, 7, 8, 9 }
+    local dead = sight.tickDead(ids)
+    local got = {}
+    for _, id in ipairs(ids) do got[#got + 1] = dead[id] and id or "-" end
+    check(table.concat(got, " "), "5 - - 7 8 9",
+          "tickDead: the blue dies, the green is healed first, the hidden one is spared, the dead are dead")
+    m.w8(99 + 0x13, 10)
+    dead = sight.tickDead(ids, true)
+    got = {}
+    for _, id in ipairs(ids) do got[#got + 1] = dead[id] and id or "-" end
+    check(table.concat(got, " "), "- - - 7 8 9", "tickDead: a game that ended ticks nothing")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

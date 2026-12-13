@@ -6509,23 +6509,31 @@ function M.new(outer)
     -- betweenReds on its own, the units as { faction, addr } by id; `remove(o, x, y)` as the phase's
     function s.betweenReds(byId, remove) sandbox(function(call) betweenReds(call, byId, remove) end) end
 
-    -- Which of the units `ids` the game's own order between the reds' phase and the player's leaves
-    -- on 0 HP (betweenReds, the one owner of that order: a green's heal, the traps' tick), read
-    -- where the units stand now; `addrOf(id)` is a unit's address. The playout judge's read, whose
-    -- phase is cut before it. -> { [id] = true }
-    function s.tickDead(ids, addrOf)
-        local byId = {}
+    -- Which of the units `ids` (unit ids) are dead after the game's own order between the reds'
+    -- phase and the player's (betweenReds, the one owner of that order: a green's heal, the
+    -- traps' tick), read where the units stand now through gUnitLookup. One with no struct, no
+    -- HP or US_DEAD is dead already; the rest are ticked. The playout judge's read, whose phase
+    -- is cut before it, given the raw ids (`noTick`: the game ended, so only what is dead already).
+    -- -> { [id] = true }
+    function s.tickDead(ids, noTick)
+        local dead, byId = {}, {}
         for _, id in ipairs(ids) do
-            byId[id] = { id = id, addr = addrOf(id), faction = M.factionOfId(id) }
+            local addr = mem.u32(S.gUnitLookup + id * 4)
+            if addr == 0 or mem.u32(addr) == 0 or mem.u8(addr + UNIT_HP) == 0
+                    or (mem.u32(addr + UNIT_STATE) & Board.US_DEAD) ~= 0 then
+                dead[id] = true
+            else
+                byId[id] = { id = id, addr = addr, faction = M.factionOfId(id) }
+            end
         end
-        return sandbox(function(call)
+        if noTick then return dead end
+        sandbox(function(call)
             betweenReds(call, byId, function() end)
-            local dead = {}
             for id, o in pairs(byId) do
                 if mem.u8(o.addr + UNIT_HP) == 0 then dead[id] = true end
             end
-            return dead
         end)
+        return dead
     end
 
     function s.terrainHeal(u)

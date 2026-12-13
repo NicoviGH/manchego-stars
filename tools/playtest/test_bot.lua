@@ -1091,6 +1091,18 @@ do
     -- of 5 lifts the 3 HP the gas left to 8, which the poison's 3 cannot kill
     local _, healed = lordAt(6, tiles({ 0, 0 }), { ["0,0"] = 3 }, { heal = { [0x01] = 5 } })
     check(healed.protected[1].die, 0, "gas: the terrain heal comes before the poison")
+    -- a green's poison ticks at the greens' phase, past the lookahead's second red phase: the
+    -- same gas hit on a green left on 3 HP reads no death (a blue's reads 1 in 3, above)
+    local G = blue(0x30, 5, 0, 0, { faction = "green", hp = 6, maxhp = 30, minRange = false })
+    local A = blue(0x01, 0, 4, 4, { hp = 20, maxhp = 20 })
+    local gsight = sightOf { reach = { [0x01] = tiles({ 4, 4 }) }, trap = { ["0,0"] = 3 },
+                             enemyPhase = function() return {} end }
+    local _, grec = Planner.plan(B, boardOf(A, G, red(0x81, 9, 9, { hp = 20 })), gsight, style("careful"))
+    local gdie
+    for _, p in ipairs(grec and grec.predict or {}) do
+        if p.id == 0x30 then gdie = p.die end
+    end
+    check(gdie, 0, "gas: a green's poison is not read in the coming phase")
     -- a hit of 6 or more does not poison: 7 HP on a fire tile of 6 is left on 1, alive
     local _, six6 = lordAt(7, tiles({ 0, 0 }), { ["0,0"] = 6 })
     check(six6.protected[1].die, 0, "fire tile: a hit of 6 or more leaves no poison")

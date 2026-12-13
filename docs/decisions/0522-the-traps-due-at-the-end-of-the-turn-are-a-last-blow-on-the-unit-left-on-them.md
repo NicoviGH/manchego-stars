@@ -40,11 +40,13 @@ units stand on none. The sandbox's tick, the playout judge and the planner's blo
   heal, the next phase's blows;
 - `nextPhase` plays the tick between the greens' heal and the player's (`betweenReds`), on every
   faction: a red killed by it is off the board when the army replies, as in the game;
-- the playout judge's phase is cut before the greens' phase, so `sight.tickDead` runs the same
-  `betweenReds` (the greens' heal, then the tick) over the units' ids and reads who is left on 0.
+- the playout judge's phase is cut before the greens' phase, so `sight.tickDead(ids)` takes the raw ids, finds each
+  unit through `gUnitLookup` (none, no HP or US_DEAD: dead already) and runs the same `betweenReds`
+  (the greens' heal, then the tick) over the rest, reading who is left on 0.
 
-A green's poison is read too, though the game ticks it at the greens' next phase (a conservative
-read). Not read: the poison tick in the sandbox and the playout (the planner's `die` has it); the tick
+A green's poison is not read: the game ticks it at the greens' next phase, which follows the
+lookahead's second red phase, its last (the planner's `trapDists` keeps only a green's damage).
+Not read: the poison tick in the sandbox and the playout (the planner's `die` has it); the tick
 after the lookahead's second red phase (past its horizon); map-change traps (type 6) deal no damage.
 
 **Tests.** `test_bot` (due tile avoided against the tie-break; die 1 / chip / not due; gas poison at

@@ -1823,6 +1823,9 @@ function M.plan(Bot, board, sight, style, opts)
     local function trapDists(u, x, y)
         local hit = trapAt(x, y)
         if not hit then return nil end
+        -- a green's poison ticks at the greens' next phase, after the second red phase the
+        -- lookahead reads last: past its horizon, so only the damage is read
+        if u and u.faction == "green" and hit.poison then hit = { dmg = hit.dmg } end
         local heal
         if hit.poison and sight.terrainHeal and u then
             local c = copy(u)
