@@ -476,6 +476,30 @@ do
     check(chanceOn(tile, blue(1, 1, 13)), 0, "leads: Goals.chance reads the window")
     check(chanceOn(tile, blue(2, 1, 13)), G ^ 2, "leads: a taker the closer would not strike keeps it")
 
+    -- Goals.takes, the one test of who may take a tile (Goals.list's takers, Bot's closersOf)
+    do
+        local u = { id = 1 }
+        local village = { kind = "visit", tile = { x = 1, y = 1 } }
+        local chest = { kind = "chest", tile = { x = 2, y = 2 } }
+        local yes = { canExplore = function() return true end }
+        local no = { canExplore = function() return false end }
+        check(Goals.takes(yes, {}, village, u, {}), true, "takes: the game's menu check says yes")
+        check(Goals.takes(no, {}, village, u, {}), false, "takes: a village the check refuses")
+        check(Goals.takes(yes, {}, { hidden = true, users = { [2] = true }, kind = "visit",
+                                     tile = village.tile }, u, {}), false,
+              "takes: a hidden-closed tile, only its users")
+        check(Goals.takes(no, {}, { hidden = true, users = { [1] = true }, kind = "visit",
+                                    tile = village.tile }, u, {}), true,
+              "takes: a hidden-closed tile's user, whatever the check says now")
+        local locked = { canExplore = function() return false end,
+                         locked = function() return "door" end,
+                         keySources = function() return { { id = 0x81 } } end }
+        check(Goals.takes(locked, {}, chest, u, {}), true, "takes: a locked chest whose key an enemy drops")
+        locked.keySources = function() return {} end
+        check(Goals.takes(locked, {}, chest, u, {}), false, "takes: a locked chest with no key to be had")
+        check(Goals.takes(locked, {}, village, u, {}), false, "takes: a lock is a chest's only")
+    end
+
     -- a sight with no read of who may use a tile, or when it closes
     local blind = fakeSight({ open = open })
     blind.closings = nil

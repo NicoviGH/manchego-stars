@@ -3798,38 +3798,52 @@ function M.urgentFirst(releases)
     return releases
 end
 
--- Whether a tile's known closer would strike each of our units taking it on its closing turn
--- (Goals.leads, ADR 0519), read once a decision on this board into ctx.leadOf[goal id > unit
--- id]: the game's own strike read (sight.strike, its AI with only that unit to target), the
--- closer stood beside the tile on the side nearest where the player places it (its move ends on
--- the tile that phase, so it stands within a move of it), the unit on the tile at its HP now. A
--- strike that deals nothing (takenWorst 0: a thief, a weapon that cannot hurt it) is none.
--- Only for a tile that closes after a later phase (closes >= 2: the take now is never late).
--- Not read on a re-listing past a change (opts.only): the planner reads the board's own ctx,
--- and a strike read there would open a sandbox inside the change's.
+-- Whether a tile's known closer would strike each unit that may take it (Goals.takes) on its
+-- closing turn (Goals.leads, ADR 0519), read once a decision on this board into
+-- ctx.leadOf[goal id > unit id]: the game's own strike read (sight.strike, its AI with only that
+-- unit to target), the unit on the tile at its HP now. A unit that may not take the tile is
+-- never its taker, so no strike is read for it. A strike that deals nothing (takenWorst 0: a
+-- thief, a weapon that cannot hurt it) is none. Only for a tile that closes after a later phase
+-- (closes >= 2: the take now is never late). Not read on a re-listing past a change
+-- (opts.only): the planner reads the board's own ctx, and a strike read there would open a
+-- sandbox inside the change's.
 local function closerThreats(ctx)
     ctx.leadOf = {}
     ctx.closerThreat = function(u, g) return g.id ~= nil and ctx.leadOf[g.id .. ">" .. u.id] == true end
     if not (ctx.sight.strike and ctx.sight.explorable) then return end
-    local w, h = ctx.map and ctx.map.w, ctx.map and ctx.map.h
     for _, t in ipairs(openTiles(ctx)) do
         local e = t.closer and t.closes and t.closes >= 2 and boardUnit(ctx, t.closer)
-        if e and not e.dead and Board.placeOf(e, ctx.sight) then
-            local at = Goals.seenAt(e, t.tile, ctx)
-            local from
-            for _, side in ipairs(SIDES) do
-                local x, y = t.x + side[1], t.y + side[2]
-                if x >= 0 and y >= 0 and (not w or x < w) and (not h or y < h)
-                    and (not from or manhattan(x, y, at.x, at.y) < manhattan(from.x, from.y, at.x, at.y)) then
-                    from = { x = x, y = y }
-                end
-            end
-            for _, u in ipairs(from and ctx.blues or {}) do
+        local from = e and not e.dead and Board.placeOf(e, ctx.sight) and M.closerSide(ctx, e, t)
+        for _, u in ipairs(from and ctx.blues or {}) do
+            if Goals.takes(ctx.sight, ctx, t, u, ctx.blues) then
                 local f = ctx.sight.strike(u, e, t.x, t.y, nil, from)
                 ctx.leadOf[t.id .. ">" .. u.id] = f ~= nil and (f.takenWorst or 0) > 0
             end
         end
     end
+end
+
+-- Where closer `e` stands to strike a taker on its tile `t` in its closing phase (its move ends
+-- on the tile, so it stands within a move of it): the side of the tile nearest where the
+-- player places it (Goals.seenAt) that it can stand on: on the map, on its own class's
+-- movement costs (sight.march's open field from the tile: nil where its class never goes, a
+-- wall, water to a walker), and held by no other unit. With no side it can stand on, the tile
+-- it is placed on (its strike from there is whatever the game reads: none out of range).
+function M.closerSide(ctx, e, t)
+    local at = Goals.seenAt(e, t.tile, ctx)
+    local w, h = ctx.map and ctx.map.w, ctx.map and ctx.map.h
+    local field = fieldFor(ctx, t.tile, e, true)
+    local from
+    for _, side in ipairs(SIDES) do
+        local x, y = t.x + side[1], t.y + side[2]
+        local o = ctx.standing[tileKey(x, y)]
+        if x >= 0 and y >= 0 and (not w or x < w) and (not h or y < h)
+            and (not field or field[y] and field[y][x] ~= nil) and (not o or o == e)
+            and (not from or manhattan(x, y, at.x, at.y) < manhattan(from.x, from.y, at.x, at.y)) then
+            from = { x = x, y = y }
+        end
+    end
+    return from or { x = at.x, y = at.y }
 end
 
 -- A Talk as a release (#764, #730): the act turns its recruit blue where she stands, and every

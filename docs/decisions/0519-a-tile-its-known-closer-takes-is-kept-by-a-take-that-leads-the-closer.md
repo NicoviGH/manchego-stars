@@ -19,8 +19,12 @@ window. No new weight is added, and the cap and the rank are unchanged.
      cap's call, not this decision's.
    - So a taker the closer would strike on the tile reads as too late for a take on the closing
      turn. The read is `Bot.closerThreats`, the game's own strike (`sight.strike`, the closer's AI
-     with that unit as its only target), taken once a decision with the closer stood beside the
-     tile, on the side nearest where the player places it. A strike that deals nothing (a thief, a
+     with that unit as its only target), taken once a decision for each unit that may take the
+     tile (`Goals.takes`; no other unit is ever its taker), with the closer stood beside the tile
+     (`Bot.closerSide`): the side nearest where the player places it that its own class can stand
+     on (its march field) and no other unit holds, else the tile it is placed on. With a 10-unit
+     army and two such tiles, two takers each, that is 4 strike reads a decision (20 when every
+     unit was read). A strike that deals nothing (a thief, a
      weapon that cannot hurt that unit) is no threat, so a closer that cannot hurt the taker leaves
      the closing-turn take in time.
    - The take now (`closes` 1) is never late: it is the only take left.

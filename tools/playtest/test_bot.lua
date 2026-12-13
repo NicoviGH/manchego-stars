@@ -7788,6 +7788,13 @@ end
 -- it). The release closes when its tile does, so the stage job serves it before a blocker's
 -- listed ahead of it (urgentFirst; vanilla Ch9 s4007 dl1 turn 3: the units in reach of the
 -- pirate had gone to the blockers).
+-- the unit of id `id` on the board a candidates ctx read
+local function boardUnitOf(ctx, id)
+    for _, u in ipairs(ctx.board.units) do
+        if u.id == id then return u end
+    end
+end
+
 -- the march field to `tile` over boardOf's open 15x10 map: Manhattan
 local function manhattanField(tile)
     local f = {}
@@ -7801,7 +7808,8 @@ do
     local function case(opt)
         opt = opt or {}
         local S = blue(0x02, 1, 0, 0, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
-        local T = blue(0x01, 0, 0, 5, { mov = 5, weapons = { { slot = 0, min = 1, max = 1 } } })
+        local T = blue(0x01, 0, 0, 5, { mov = 5, acted = opt.acted,
+                                        weapons = { { slot = 0, min = 1, max = 1 } } })
         local X = red(0x81, 9, 0, { hp = 20, minRange = false })
         local o = {
             objective = { kind = "rout", boss = opt.boss and 0x81 or nil,
@@ -7811,10 +7819,15 @@ do
             canExplore = { [0x01] = { ["0,9"] = not opt.noTaker and "visit" or nil } },
             closings = { ["0,9"] = 3 }, closers = not opt.unnamed and { ["0,9"] = 0x81 } or nil,
             holders = opt.holders,
-            field = function(tile) return manhattanField(tile) end,
+            field = opt.field or function(tile) return manhattanField(tile) end,
         }
-        local board = boardOf(S, T, X)
-        local _, ctx = B.candidates(board, sightOf(o), gifted("careful", 5000))
+        local board = boardOf(S, T, X, table.unpack(opt.extra or {}))
+        local sight = sightOf(o)
+        local struck = {}
+        local strike = sight.strike
+        sight.strike = function(u, ...) struck[#struck + 1] = u.id; return strike(u, ...) end
+        local _, ctx = B.candidates(board, sight, gifted("careful", 5000))
+        ctx.struck = struck
         local rel
         for _, r in ipairs(ctx.releases or {}) do
             if r.key == "close:" .. 0x81 then rel = r end
@@ -7837,6 +7850,33 @@ do
     local out = { B.redRelease(ctx, { x = 9, y = 0 }, "block:" .. 0x81) }
     B.closersOf(ctx, out)
     check(#out, 1, "closer release: a red a blocker's release sends to is not sent to again")
+    -- a taker that has acted takes nothing this turn: with no other taker, no release
+    check(case({ acted = true }) == nil, true, "closer release: none when the only taker has acted")
+    -- the closer's strike is read only on the tile's takers: T, never S (who may not visit)
+    _, _, _, ctx = case()
+    check(table.concat(ctx.struck, ","), tostring(0x01), "closer threat: read only on a taker")
+    -- where the closer stands to strike the taker on (0,9): the side nearest its tile (9,0)
+    -- that its class stands on and no other unit holds, else its own tile
+    local t = { x = 0, y = 9, tile = { x = 0, y = 9 } }
+    local function side(opt)
+        local _, _, _, c = case(opt)
+        local f = B.closerSide(c, boardUnitOf(c, 0x81), t)
+        return f.x .. "," .. f.y
+    end
+    check(side(), "1,9", "closer side: the open side nearest the closer")
+    local walled = function(tile)
+        local f = manhattanField(tile)
+        f[9][1] = nil
+        return f
+    end
+    check(side({ field = walled }), "0,8", "closer side: never a side its class cannot stand on")
+    check(side({ extra = { blue(0x03, 2, 1, 9) } }), "0,8", "closer side: never a side another unit holds")
+    local shut = function(tile)
+        local f = manhattanField(tile)
+        f[9][1], f[8][0] = nil, nil
+        return f
+    end
+    check(side({ field = shut }), "9,0", "closer side: none to stand on, its own tile")
     -- the stage job's order: a release with a deadline before one without, list order kept
     local late = { key = "block:1" }
     local soon = { key = "close:2", closes = 3 }
