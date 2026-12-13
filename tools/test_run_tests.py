@@ -24,6 +24,8 @@ class Records(unittest.TestCase):
     """A test file run through run_one leaves a record of what it read, listed and globbed."""
 
     def setUp(self):
+        # build/ is gitignored: a fresh checkout (a CI or review worktree) has none yet
+        os.makedirs(os.path.join(REPO, 'build'), exist_ok=True)
         self.tmp = tempfile.mkdtemp(dir=os.path.join(REPO, 'build'))
         self.addCleanup(shutil.rmtree, self.tmp)
         self.traces = tempfile.mkdtemp()

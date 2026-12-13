@@ -2479,9 +2479,11 @@ def check_starts(suite, simdirs, emulator_sha1=None):
     """Why each pinned start cannot be played as pinned, one sentence each ([] = all can): the
     emulator is not the pinned build, the ROM built now is not the one that saved the state
     (`simdirs[game]` is its store, named by its hash), the state is not where the harness
-    loads it from, or its file is gone or changed."""
+    loads it from, or its file is gone or changed. The shops stores (`shops_from`) are checked
+    only when a Manchego Stars start is among them: a vanilla run never reads them."""
+    ours = any(st['game'] == 'ours' for st in suite['starts'])
     out = ['the shops store %s is gone' % p for p in suite['shops_from']
-           if not os.path.isdir(os.path.join(REPO, p))]
+           if ours and not os.path.isdir(os.path.join(REPO, p))]
     emu = suite['emulator']
     got = emulator_sha1 or sha1_file(os.path.join(REPO, emu['binary']))
     if got != emu['sha1']:
@@ -2737,8 +2739,8 @@ def run_suite(suite, envs, simdirs, play, jobs, held_out, instrument, check=chec
     is a new death's witnessed label, or None. `snapshots(envs)` checks the snapshots
     (snapshot_check's lines and failures), handed the envs this run built. Refuses, with the
     reason, a start that no longer matches its pin or a
-    job over `wall_limit_h` (SC-007), before anything runs. `envs()` builds {game: campaign
-    env}. `result`, a dict, is filled with what a freeze keeps."""
+    job over `wall_limit_h` (SC-007), before anything runs. `envs(game)` builds {game: campaign
+    env}; only the games the played starts belong to are built. `result`, a dict, is filled with what a freeze keeps."""
     lines = []
     if only:   # a probe checks and plays the starts it names, so a broken other pin stops none
         named = {spec.partition('/')[0] for spec in only}
@@ -2748,7 +2750,8 @@ def run_suite(suite, envs, simdirs, play, jobs, held_out, instrument, check=chec
         return ['refused: %d pinned starts cannot be played as pinned:' % len(problems)] + \
             ['  ' + p for p in problems]
     try:
-        envs = envs()   # built after the check: campaign_env raises on a missing twin
+        # built after the check: campaign_env raises on a missing twin
+        envs = {g: envs(g)[g] for g in sorted({st['game'] for st in suite['starts']})}
     except FileNotFoundError as err:
         return ['refused: a campaign env cannot be built: %s' % err]
     outs = {g: os.path.join(d, 'runs.jsonl') for g, d in simdirs.items()}
@@ -2966,18 +2969,24 @@ def snapshot_check(suite, envs, instrument, launch=launch, run_root=None, jobs=8
 
 def suite_setup():
     """(suite, simdirs, envs) to play suite starts from, or a refusal: each game plays from its
-    own store, named by the ROM built now. `envs()` builds {game: campaign env}."""
+    own store, named by the ROM built now. `envs(game)` builds {game: campaign env} for that one
+    game, `envs()` for both: a game's env is built only when that game is played, because ours'
+    needs the vanilla campaigns' shop states (`shops_from`), which a vanilla run never reads and
+    may not have kept."""
     import campaign_env
     if os.environ.get('PT_SIMDIR'):
         return ('refused: PT_SIMDIR is set; the suite plays each game from its own store, named '
                 "by the ROM built now (run.sh's simdir)")
     suite = load_suite()
     simdirs = {'vanilla': simdir(True), 'ours': simdir(False)}
+    builders = {'vanilla': lambda: campaign_env.vanilla_env(suite['route']),
+                'ours': lambda: campaign_env.ours_env([os.path.join(REPO, p)
+                                                       for p in suite['shops_from']])}
 
-    def envs():
-        return {'vanilla': campaign_env.vanilla_env(suite['route']),
-                'ours': campaign_env.ours_env([os.path.join(REPO, p)
-                                               for p in suite['shops_from']])}
+    def envs(game=None):
+        if game not in (None, *builders):
+            raise ValueError('montecarlo: no campaign env for game %r' % (game,))
+        return {g: build() for g, build in builders.items() if game in (None, g)}
     return suite, simdirs, envs
 
 
@@ -3151,7 +3160,7 @@ def starts_main(args, pool=None):
     os.makedirs(store, exist_ok=True)
     pool = pool or Pool(jobs=args.jobs, out=os.path.join(store, 'runs.jsonl'))
     # each campaign stops once the last chapter's start is saved: no cell plays past it
-    env = dict(envs()[args.game], last=[last], start_only=last)
+    env = dict(envs(args.game)[args.game], last=[last], start_only=last)
     crashed = 0
     for rec in pool.run(campaign_tasks(env, todo, None, {'cell_starts': True}, vanilla,
                                      STARTS_PREFIX)):
@@ -3423,7 +3432,7 @@ def resume_main(args, pool=None):
         args.tag = default_tag(store, names, version)
     from matrix import ManifestError
     try:
-        tasks = resume_tasks(store, envs()[args.game], names, pins, args.tag, args.chapter,
+        tasks = resume_tasks(store, envs(args.game)[args.game], names, pins, args.tag, args.chapter,
                              args.last, vanilla, args.attempts, args.scout, args.route,
                              seal_at=args.seal_at, start_only=args.start_only)
     except (ValueError, ManifestError, OSError) as err:
@@ -3753,7 +3762,7 @@ def replay_main(args):
         return 1
     suite, simdirs, envs = setup
     try:
-        task = replay_task(rec, suite, envs(), diag, instrument_id())
+        task = replay_task(rec, suite, envs(suite['starts'][0]['game']), diag, instrument_id())
     except ValueError as err:
         print('refused: %s' % err)
         return 1

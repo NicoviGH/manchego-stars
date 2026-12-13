@@ -1710,7 +1710,7 @@ class Suite(unittest.TestCase):
                     assert t['seed'] in self_pins, self_pins
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=(
-                suite, simdirs, lambda: {'vanilla': {'last': [99]}, 'ours': {}})), \
+                suite, simdirs, lambda game=None: {'vanilla': {'last': [99]}, 'ours': {}})), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(mc.starts_main(mock.Mock(game='vanilla', count=3, jobs=2),
                                             Fake()), 0)
@@ -1754,7 +1754,7 @@ class Suite(unittest.TestCase):
                            'why': 'too long'}
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=(
-                suite, simdirs, lambda: {'vanilla': {'last': [99]}, 'ours': {}})), \
+                suite, simdirs, lambda game=None: {'vanilla': {'last': [99]}, 'ours': {}})), \
                 contextlib.redirect_stdout(out):
             self.assertEqual(mc.starts_main(mock.Mock(game='vanilla', count=1, jobs=1),
                                             Fake()), 1)
@@ -1986,7 +1986,7 @@ class Suite(unittest.TestCase):
             def run(self, tasks):
                 yield {'kind': 'campaign', 'campaign': 'a', 'outcome': 'timeout', 'why': 'slow'}
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), contextlib.redirect_stdout(out):
@@ -2028,7 +2028,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), \
                 mock.patch.object(mc, 'bot_version', return_value='unknown') as read, \
@@ -2057,7 +2057,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         reads = iter(['v330', 'v330+edits'])
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool), \
@@ -2082,7 +2082,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         argv = ['resume', '--game', 'vanilla', '--campaigns', 'cs-s4001']
         out = io.StringIO()
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
@@ -2109,7 +2109,7 @@ class Suite(unittest.TestCase):
                 seen.extend(tasks)
                 return iter(())
         setup = ({}, {'ours': store, 'vanilla': store},
-                 lambda: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
+                 lambda game=None: {'ours': {'last': [22]}, 'vanilla': {'last': [22]}})
         argv = ['resume', '--game', 'vanilla', '--tag', 'm1', '--attempts', '2']
         with mock.patch.object(mc, 'suite_setup', return_value=setup), \
                 mock.patch.object(mc, 'Pool', Pool):
@@ -2336,7 +2336,7 @@ class Suite(unittest.TestCase):
     def suite_lines(self, play, held_out=True, jobs=4, **kw):
         """The lines run_suite prints for `play`, with no ROM, env or kept run behind it."""
         return mc.run_suite(self.load(self.suite()),
-                            envs=lambda: {'vanilla': {}, 'ours': {}}, simdirs={}, play=play,
+                            envs=lambda game=None: {'vanilla': {}, 'ours': {}}, simdirs={}, play=play,
                             jobs=jobs, held_out=held_out, instrument='i', check=lambda *a: [],
                             kept={}, **kw)
 
@@ -2405,7 +2405,7 @@ class Suite(unittest.TestCase):
         def check(suite, simdirs):
             checked.extend(st['start_id'] for st in suite['starts'])
             return ['ours-ch02: pinned on another ROM'] if 'ours-ch02' in checked else []
-        lines = mc.run_suite(self.load(self.suite()), envs=lambda: {'vanilla': {}, 'ours': {}},
+        lines = mc.run_suite(self.load(self.suite()), envs=lambda game=None: {'vanilla': {}, 'ours': {}},
                              simdirs={}, play=lambda tasks: iter(()), jobs=1, held_out=False,
                              instrument='i', check=check, kept={}, only=['vanilla-ch3/1001'])
         self.assertEqual(checked, ['vanilla-ch3'])
@@ -2568,12 +2568,137 @@ class Suite(unittest.TestCase):
     def test_a_missing_twin_is_refused_in_words(self):
         suite = self.load(self.suite())
 
-        def envs():
+        def envs(game=None):
             raise FileNotFoundError('7.json: no record of the twin')
         lines = mc.run_suite(suite, envs=envs, simdirs={}, play=None, jobs=1, held_out=True,
                              instrument='i', check=lambda *a: [])
         self.assertEqual(lines, ['refused: a campaign env cannot be built: 7.json: no record '
                                  'of the twin'])
+
+    def test_a_game_builds_its_env_only_when_it_is_played(self):
+        """A vanilla run never reads the shop states Manchego Stars' env is built from
+        (`shops_from`); they may be gone, and a Manchego Stars run then fails loudly, naming the paths."""
+        gone = [os.path.join(tempfile.gettempdir(), 'no-such-shops-%d' % i) for i in (1, 2)]
+        suite = dict(self.load(self.suite()), shops_from=gone)
+        with mock.patch.object(mc, 'load_suite', return_value=suite), \
+                mock.patch.object(mc, 'simdir', return_value='/x/h'):
+            _suite, _dirs, envs = mc.suite_setup()
+        self.assertEqual(list(envs('vanilla')), ['vanilla'])
+        with self.assertRaises(FileNotFoundError) as err:
+            envs('ours')
+        self.assertTrue(all(p in str(err.exception) for p in gone))
+        with self.assertRaises(FileNotFoundError):
+            envs()   # the suite plays both games: it still needs both
+
+    def gone_shops(self, store):
+        """The real suite_setup over a suite whose shops stores are gone and whose game stores
+        are `store`: what a machine that deleted the vanilla campaigns' states runs on."""
+        gone = [os.path.join(tempfile.gettempdir(), 'no-such-shops-%d' % i) for i in (1, 2)]
+        suite = dict(self.load(self.suite()), shops_from=gone)
+        patches = [mock.patch.object(mc, 'load_suite', return_value=suite),
+                   mock.patch.object(mc, 'simdir', return_value=store)]
+        for patch in patches:
+            patch.start()
+            self.addCleanup(patch.stop)
+        return gone
+
+    class Pool:
+        seen = []
+
+        def __init__(self, *a, **k):
+            pass
+
+        def run(self, tasks):
+            type(self).seen.extend(tasks)
+            return iter(())
+
+    def test_a_vanilla_resume_needs_no_shop_states(self):
+        store, _pins = self.resume_store()
+        gone = self.gone_shops(store)
+        self.Pool.seen = []
+        out = io.StringIO()
+        with mock.patch.object(mc, 'Pool', self.Pool), contextlib.redirect_stdout(out):
+            code = mc.main(['resume', '--game', 'vanilla', '--tag', 'm3'])
+        self.assertEqual((code, len(self.Pool.seen)), (0, 1), out.getvalue())
+        out = io.StringIO()
+        with mock.patch.object(mc, 'Pool', self.Pool), contextlib.redirect_stdout(out):
+            code = mc.main(['resume', '--game', 'ours', '--tag', 'm4'])
+        self.assertEqual(code, 1)
+        self.assertTrue(out.getvalue().startswith('refused:') and
+                        all(g in out.getvalue() for g in gone), out.getvalue())
+
+    def test_a_vanilla_starts_needs_no_shop_states(self):
+        store, _pins = self.resume_store()
+        self.gone_shops(store)
+        self.Pool.seen = []
+        out = io.StringIO()
+        suite = dict(mc.load_suite(), seed_sets={'starts': [4002, 4002]})
+        with mock.patch.object(mc, 'load_suite', return_value=suite), \
+                mock.patch.object(mc, 'Pool', self.Pool), contextlib.redirect_stdout(out):
+            code = mc.starts_main(mock.Mock(game='vanilla', count=1, jobs=1), self.Pool())
+        self.assertNotIn('shops', out.getvalue())
+        self.assertEqual(len(self.Pool.seen), 1, out.getvalue())
+        self.assertEqual(code, 0)
+
+    def test_a_vanilla_replay_needs_no_shop_states_and_an_ours_one_does(self):
+        store, _pins = self.resume_store()
+        gone = self.gone_shops(store)
+        sid = {'vanilla': 'vanilla-ch3', 'ours': 'ours-ch02'}
+        real = mc.check_starts
+
+        def shops_only(su, di, emulator_sha1=None):   # the real check, less the files not here
+            return [p for p in real(su, di, emulator_sha1='e' * 40) if 'shops store' in p]
+        ran = []
+        # the third case is a vanilla record that names no game: the replay takes its game from
+        # the suite start, so it still builds the vanilla env alone (envs(None) builds both)
+        for game, named in (('vanilla', True), ('ours', True), ('vanilla', False)):
+            rec = {'trace': 't', 'seed': 1001, 'suite': {'start_id': sid[game], 'set': 'tuning'}}
+            if named:
+                rec['game'] = game
+            ran.clear()
+            out = io.StringIO()
+            with mock.patch.object(mc, 'find_record', return_value=rec), \
+                    mock.patch.object(mc, 'read_trace'), \
+                    mock.patch.object(mc, 'record_events'), \
+                    mock.patch.object(mc, 'replay_diag', return_value={'ref': 1,
+                                                                       'ref_from': 'asked'}), \
+                    mock.patch.object(mc, 'check_starts', side_effect=shops_only), \
+                    mock.patch.object(mc, 'replay_run', side_effect=lambda t, b: ran.append(t)), \
+                    contextlib.redirect_stdout(out):
+                code = mc.replay_main(mock.Mock(runs=os.path.join(store, 'r.jsonl'),
+                                                record=None, trace=None, mode=None, force=None,
+                                                char=None, ref=None))
+            text = out.getvalue()
+            if game == 'ours':
+                self.assertEqual(code, 1)
+                self.assertTrue(all(g in text for g in gone), text)
+            else:
+                self.assertNotIn('shops store', text)
+                self.assertEqual(len(ran), 1, text)
+
+    def test_a_suite_probe_of_a_vanilla_start_needs_no_shop_states(self):
+        store, _pins = self.resume_store()
+        gone = self.gone_shops(store)
+        suite, dirs, envs = mc.suite_setup()
+
+        def shops_only(su, di):   # the real check, less the files these fixtures do not have
+            return [p for p in mc.check_starts(su, di, emulator_sha1=su['emulator']['sha1'])
+                    if 'shops store' in p]
+        seen = []
+        got = mc.run_suite(suite, envs, dirs, play=lambda tasks: seen.extend(tasks) or iter(()),
+                           jobs=1, held_out=False, instrument='i', check=shops_only,
+                           only=['vanilla-ch3/1001'])
+        self.assertFalse(any('refused' in l for l in got), got)
+        got = mc.run_suite(suite, envs, dirs, play=lambda tasks: iter(()), jobs=1, held_out=False,
+                           instrument='i', check=shops_only, only=['ours-ch02/1003'])
+        self.assertTrue(all(g in '\n'.join(got) for g in gone), got)
+
+    def test_an_unknown_game_is_named(self):
+        store, _pins = self.resume_store()
+        self.gone_shops(store)
+        _suite, _dirs, envs = mc.suite_setup()
+        with self.assertRaisesRegex(ValueError, "'scout'"):
+            envs('scout')
 
     def test_a_campaign_end_without_a_bot_record_is_no_result(self):
         def play(tasks):
@@ -2656,7 +2781,7 @@ class Frozen(unittest.TestCase):
                 if r is not None:
                     yield dict(t['stamp'], seed=t['seed'], wall_s=1.0, **r)
         return '\n'.join(mc.run_suite(
-            self.load(self.suite()), envs=lambda: {'vanilla': {}, 'ours': {}}, simdirs={},
+            self.load(self.suite()), envs=lambda game=None: {'vanilla': {}, 'ours': {}}, simdirs={},
             play=play, jobs=4, held_out=held_out, instrument='i', check=lambda *a: [], kept={},
             frozen=frozen, again=again, snapshots=snapshots, result=result, explain=explain))
 
@@ -2755,7 +2880,7 @@ class Frozen(unittest.TestCase):
         def play(tasks):
             played.extend(tasks)
             return iter(())
-        mc.run_suite(self.load(self.suite()), envs=lambda: {'vanilla': {}, 'ours': {}},
+        mc.run_suite(self.load(self.suite()), envs=lambda game=None: {'vanilla': {}, 'ours': {}},
                      simdirs={}, play=play, jobs=1, held_out=False, instrument='i',
                      check=lambda *a: [], kept={}, frozen=self.frozen_all_clean())
         self.assertEqual({t['stamp']['suite']['set'] for t in played}, {'tuning'})
@@ -2888,7 +3013,7 @@ class Frozen(unittest.TestCase):
                 for t in tasks:
                     yield dict(t['stamp'], seed=t['seed'], wall_s=1.0, **self.clean()(0, t))
             text = '\n'.join(mc.run_suite(
-                self.load(inst), envs=lambda: {'vanilla': {}, 'ours': {}}, simdirs={}, play=play,
+                self.load(inst), envs=lambda game=None: {'vanilla': {}, 'ours': {}}, simdirs={}, play=play,
                 jobs=4, held_out=True, instrument='i', check=lambda *a: [], kept={},
                 frozen=self.frozen_all_clean(), snapshots=snap, result=result))
             return text, result
@@ -2966,11 +3091,12 @@ class Frozen(unittest.TestCase):
         inst['snapshots'] = [dict(SNAPSHOT)]
         got = []
         built = {'vanilla': {'v': 1}, 'ours': {'o': 1}}
-        mc.run_suite(self.load(inst), envs=lambda: built, simdirs={},
+        mc.run_suite(self.load(inst), envs=lambda game=None: {game: built[game]} if game else built,
+                     simdirs={},
                      play=lambda tasks: iter(()), jobs=1, held_out=False, instrument='i',
                      check=lambda *a: [], kept={},
                      snapshots=lambda envs: got.append(envs) or ([], []))
-        self.assertIs(got[0], built, 'no second build of every campaign env')
+        self.assertEqual(got[0], built, 'each game built once, for the games the run plays')
 
     def test_two_launches_in_one_second_never_share_a_tag(self):
         tags = []
