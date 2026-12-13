@@ -743,7 +743,7 @@ M.SPLIT_FLOOR = 1 / 64
 M.HIT_PROBES = 4
 function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     floor = floor or M.SPLIT_FLOOR
-    local unsplit, probes, unprobed = 0, 0, 0
+    local unsplit, probes, unprobed = 0, 0, 0   -- probes: played, unprobed: past the budget
     local play, onward
     -- whether a split on chance q is played: the rarer side is at least `floor` of the plan
     local function splits(q, mass) return q > 0 and q < 1 and mass * math.min(q, 1 - q) >= floor end
@@ -829,7 +829,7 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
         if tail then return tail(done, mass) end
         return { { p = 1, strikes = done } }
     end
-    return play(1, done0 or {}, mass0 or 1), unsplit, unprobed
+    return play(1, done0 or {}, mass0 or 1), unsplit, unprobed, probes
 end
 
 -- Whether a phase played on a harder blow (`alt`, phaseWays' outcomes after the `n` strikes up to
@@ -4024,11 +4024,11 @@ function M.chain(done, t, theft)
 end
 -- The phase's result list: the likeliest outcome `top`'s strikes and thefts, every outcome and
 -- the unsplit count riding on it (what enemyPhase returns).
-function M.phaseList(top, outcomes, unsplit, unprobed)
+function M.phaseList(top, outcomes, unsplit, unprobed, probes)
     local out = {}
     for x, t in ipairs(top.strikes) do out[x] = t end
     out.thefts = top.strikes.thefts
-    out.outcomes, out.unsplit, out.unprobed = outcomes, unsplit, unprobed
+    out.outcomes, out.unsplit, out.unprobed, out.probes = outcomes, unsplit, unprobed, probes
     return out
 end
 -- Whether the player's unit `o` (Board.read's) is asleep or berserked once the next player
@@ -5828,25 +5828,26 @@ function M.new(outer)
                 })
             end, sandbox, nil, mass, tail, done0)
         end
-        local outcomes, unsplit, unprobed
+        local outcomes, unsplit, unprobed, probes
         local berserk = berserkFirst(after)
         if #berserk > 0 then
-            local enemy, enemyProbes = 0, 0
-            outcomes, unsplit, unprobed = ways(berserk, mass0, function(done, mass)
-                local o, u, p = ways(order(), mass, nil, done)
-                enemy, enemyProbes = enemy + u, enemyProbes + p
+            local enemy, enemyUnprobed, enemyProbes = 0, 0, 0
+            outcomes, unsplit, unprobed, probes = ways(berserk, mass0, function(done, mass)
+                local o, u, p, n = ways(order(), mass, nil, done)
+                enemy, enemyUnprobed, enemyProbes = enemy + u, enemyUnprobed + p, enemyProbes + n
                 return o
             end)
-            unsplit, unprobed = unsplit + enemy, unprobed + enemyProbes
+            unsplit, unprobed = unsplit + enemy, unprobed + enemyUnprobed
+            probes = probes + enemyProbes
         else
-            outcomes, unsplit, unprobed = ways(order(), mass0)
+            outcomes, unsplit, unprobed, probes = ways(order(), mass0)
         end
         -- the list is the likeliest outcome's strikes; every outcome rides on it
         local top = outcomes[1]
         for _, o in ipairs(outcomes) do
             if o.p > top.p then top = o end
         end
-        return M.phaseList(top, outcomes, unsplit, unprobed)
+        return M.phaseList(top, outcomes, unsplit, unprobed, probes)
     end
 
     function s.enemyPhase(plan)
