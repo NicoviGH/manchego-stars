@@ -268,10 +268,13 @@
 --                            the uses its holder has of that amount: { amount, uses }, or nil
 --                            when it holds none (the planner's wear, ADR 0421, 0495): mends()
 --                            offers none at full HP.
---   trapDamageAt(x, y)       the HP the damaging traps due at the end of this turn (fire, gas,
---                            arrow: M.trapsDue) take off a unit standing on (x, y); 0 off them.
---                            The game fires them after the reds' and greens' phases, so a unit
---                            the plan leaves there takes them before it can move.
+--   trapAt(x, y)             the hit the damaging traps due at the end of this turn (fire, gas,
+--                            arrow: M.trapsDue) deal a unit standing on (x, y): { dmg, poison }
+--                            (M.trapMap), nil off them. The game fires them after the reds' and
+--                            greens' phases, so a unit the plan leaves there takes them before
+--                            it can move. trapStrike(state, hp, x, y): the HP the tick leaves
+--                            it (nil: spared; M.trapStrike, the one rule); trapBlows(hit): its
+--                            blows as the planner reads them.
 --   obstacles()              every obstacle the Attack command can strike, as
 --                            TryAddTrapsToTargetList (bmtarget.c) lists them from the trap pool:
 --                            a TRAP_OBSTACLE's damaged wall at its tile, or the tile below where
@@ -396,26 +399,59 @@ function M.trapsDue(mem, S)
     return out
 end
 
--- The HP the due traps (M.trapsDue) take off a unit standing on (x, y), whoever it is: a fire
--- tile hits its own tile (GenerateFireTileTrapTargets), a gas trap the three tiles past it in
--- its facing (GenerateGasTrapTargets), an arrow trap every tile of its column
--- (GenerateArrowTrapTargets). Each trap that reaches a unit is a hit of its own
--- (TrapDamageDisplay_Next: ApplyHazardHealing(-damage), not held at 1 HP). Pure.
-function M.trapDamageOn(due, x, y)
-    local sum = 0
+-- The damage the due traps (M.trapsDue) do on each tile of a `w` x `h` map: "x,y" -> { dmg, poison },
+-- whoever stands there. A fire tile hits its own tile (GenerateFireTileTrapTargets), a gas trap
+-- the three tiles past it in its facing (GenerateGasTrapTargets), an arrow trap every tile of its
+-- column (GenerateArrowTrapTargets). Each trap that reaches a unit is a hit of its own
+-- (TrapDamageDisplay_Next: ApplyHazardHealing(-damage), not held at 1 HP), so they add up; a hit
+-- of under 6 also leaves the unit poisoned (the same function's UNIT_STATUS_POISON), `poison`.
+-- Pure.
+function M.trapMap(due, w, h)
+    local out = {}
+    local function hit(x, y, dmg)
+        if x < 0 or y < 0 or x >= w or y >= h then return end
+        local k = x .. "," .. y
+        local e = out[k] or { dmg = 0, poison = false }
+        e.dmg, e.poison = e.dmg + dmg, e.poison or dmg < 6
+        out[k] = e
+    end
     for _, t in ipairs(due) do
         if t.kind == M.TRAP_FIRETILE then
-            if t.x == x and t.y == y then sum = sum + t.dmg end
+            hit(t.x, t.y, t.dmg)
         elseif t.kind == M.TRAP_LIGHTARROW then
-            if t.x == x then sum = sum + t.dmg end
+            for y = 0, h - 1 do hit(t.x, y, t.dmg) end
         else
             local step = FACING_STEP[t.facing]
             for n = 1, 3 do
-                if step and t.x + step[1] * n == x and t.y + step[2] * n == y then sum = sum + t.dmg end
+                if step then hit(t.x + step[1] * n, t.y + step[2] * n, t.dmg) end
             end
         end
     end
-    return sum
+    return out
+end
+
+-- The HP a unit (`state`: its +0C word, `hp`) is left on by a tile's trap hit (M.trapMap's entry),
+-- or nil when the tick does not reach it: the one rule for the trap's kill, for the sandbox's
+-- tick, the playout judge and the planner's blow alike. The tick's targets are the units on
+-- gBmMapUnit (GenerateTrapDamageTargets), which RefreshUnitsOnBmMap fills for every faction
+-- but a hidden unit (bmmap.c:535, :555, :578: US_HIDDEN, a rescued unit's too); a dead or
+-- undeployed unit stands on no tile either (Board.terrainHealSkips). 0 is a death. Pure.
+function M.trapStrike(Board, state, hp, hit)
+    if not hit or hp <= 0 or (state & Board.US_HIDDEN) ~= 0 or Board.terrainHealSkips({ state = state }) then
+        return nil
+    end
+    return math.max(0, hp - hit.dmg)
+end
+
+-- A hit's blows as the planner's distributions ({ [damage] = probability }, in the order the
+-- game deals them): the trap's own damage, always landing; then the poison a hit of under 6
+-- leaves, which ticks at the player's phase start (bmtarget.c MakePoisonDamageTargetList:
+-- NextRN_N(3) + 1, so 1 to 3, no floor: a unit left on 3 HP or less may die of it). Pure.
+function M.trapBlows(hit)
+    if not hit then return {} end
+    local out = { { [hit.dmg] = 1 } }
+    if hit.poison then out[2] = { [1] = 1 / 3, [2] = 1 / 3, [3] = 1 / 3 } end
+    return out
 end
 -- bmunit.h: US_IN_BALLISTA, and ballistaIndex at 0x1C (its trap's index in sTrapPool; the
 -- halfword's other byte is movBonus) and pMapSpriteHandle at 0x3C, what M.keepRide keeps
@@ -5181,29 +5217,35 @@ function M.new(outer)
         end
     end
 
-    -- The traps' tick (M.trapsDue) on the player's and the greens' units where they stand now:
-    -- the game fires it after the reds' phase and the greens', before the player's phase begins
-    -- (so before the heal below and the army's reply). A unit off the map (Board.terrainHealSkips,
-    -- hidden) is no target; one it kills is taken off as a kill does. In id order: a death sets
-    -- its carried unit down (M.dieOff), so the order is the replay's too.
+    -- The traps' tick (M.trapsDue) on every unit where it stands now: the game fires it after the
+    -- reds' phase and the greens', before the player's phase begins, so after the greens'
+    -- phase-start heal and before the player's (bm.c: the phase's start heals the active faction,
+    -- then BmMain_UpdateTraps). It hits every faction (the unit map holds them all, M.trapStrike).
+    -- A unit it kills is taken off as a kill is; a red's HP is written as a deciding side's
+    -- (wound). In id order: a death sets its carried unit down (M.dieOff), so the order is the
+    -- replay's too. A poisoned survivor's tick (M.trapBlows) is not played: the planner reads it.
     local function trapTick(byId, remove)
         local ids = {}
-        for id, o in pairs(byId) do
-            if o.faction ~= "red" then ids[#ids + 1] = id end
-        end
+        for id in pairs(byId) do ids[#ids + 1] = id end
         table.sort(ids)
         for _, id in ipairs(ids) do
             local o = byId[id]
-            local state, hp = mem.u32(o.addr + UNIT_STATE), mem.u8(o.addr + UNIT_HP)
-            if hp > 0 and (state & US_HIDDEN) == 0 and not Board.terrainHealSkips({ state = state }) then
-                local x, y = mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y)
-                local dmg = s.trapDamageAt(x, y)
-                if dmg > 0 then
-                    wound(o.addr, math.max(0, hp - dmg), false)
-                    if hp <= dmg then remove(o, x, y) end
-                end
+            local x, y = mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y)
+            local left = s.trapStrike(mem.u32(o.addr + UNIT_STATE), mem.u8(o.addr + UNIT_HP), x, y)
+            if left then
+                wound(o.addr, left, o.faction == "red")
+                if left == 0 then remove(o, x, y) end
             end
         end
+    end
+
+    -- What the game does between two reds' phases, in its order (bm.c: a phase's start heals its
+    -- own faction, the traps fire at the green phase's end): the greens' heal, the traps' tick,
+    -- the player's heal.
+    local function betweenReds(call, byId, remove)
+        healFaction(call, byId, "green")
+        trapTick(byId, remove)
+        healFaction(call, byId, "blue")
     end
 
     -- the enemy phase against a staged plan, inside an open sandbox (enemyPhase, nextPhase):
@@ -5671,10 +5713,8 @@ function M.new(outer)
             wearing.base = wearing.after(first)
             -- the greens' phase and then the player's begin between the two reds' phases: a heal
             -- tile heals each of those units as it does the reds, before the army's reply moves
-            -- (and `hp` below)
-            trapTick(byId, remove)
-            healFaction(call, byId, "green")
-            healFaction(call, byId, "blue")
+            -- (and `hp` below); the traps fire between the two, after the greens' phase
+            betweenReds(call, byId, remove)
             local played = reply and armyReply(call, proc, byId, remove, wearing, safe) or nil
             -- player units and the greens: a green whose death ends the game is protected too
             local hp = {}
@@ -6455,6 +6495,9 @@ function M.new(outer)
     -- healFaction on its own, the units as { faction, addr } by id (the phase's `byId`)
     function s.healFaction(byId, faction) sandbox(function(call) healFaction(call, byId, faction) end) end
 
+    -- betweenReds on its own, the units as { faction, addr } by id; `remove(o, x, y)` as the phase's
+    function s.betweenReds(byId, remove) sandbox(function(call) betweenReds(call, byId, remove) end) end
+
     function s.terrainHeal(u)
         if Board.terrainHealSkips(u) then return 0 end
         local terrain = s.terrain(u.x, u.y)
@@ -6513,10 +6556,14 @@ function M.new(outer)
         return changes[k] or nil
     end
 
-    function s.trapDamageAt(x, y)
-        if not seen.traps then seen.traps = M.trapsDue(mem, S) end
-        return M.trapDamageOn(seen.traps, x, y)
+    -- the trap hit a unit left on (x, y) takes at the end of this turn (M.trapMap's entry), or nil
+    function s.trapAt(x, y)
+        if not seen.traps then seen.traps = M.trapMap(M.trapsDue(mem, S), w, h) end
+        return seen.traps[x .. "," .. y]
     end
+    s.trapBlows = M.trapBlows
+    -- the HP the tick leaves a unit of `state` and `hp` on (x, y) (M.trapStrike), nil when it spares it
+    function s.trapStrike(state, hp, x, y) return M.trapStrike(Board, state, hp, s.trapAt(x, y)) end
 
     function s.obstacles()
         if not seen.obstacles then

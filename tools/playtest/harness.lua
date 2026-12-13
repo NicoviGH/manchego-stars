@@ -1930,11 +1930,10 @@ function INSPECT.playout(sight, plan, seed, ids)
             if addr == 0 or ru32(addr) == 0 or ru8(addr + 0x13) == 0
                     or (ru32(addr + 0x0C) & BOARD.US_DEAD) ~= 0 then
                 out.dead[id] = true
-            elseif not BOARD.terrainHealSkips({ state = ru32(addr + 0x0C) })
-                    and sight.trapDamageAt(ru8(addr + 0x10), ru8(addr + 0x11)) >= ru8(addr + 0x13) then
+            elseif sight.trapStrike(ru32(addr + 0x0C), ru8(addr + 0x13), ru8(addr + 0x10),
+                                    ru8(addr + 0x11)) == 0 then
                 -- the phase is cut where the faction leaves red; the game fires the damaging traps
-                -- after the greens' phase that follows (bm.c BmMain_UpdateTraps), on the tile the
-                -- unit stands on, and ApplyHazardHealing does not hold it at 1 HP
+                -- after the greens' phase that follows (bm.c BmMain_UpdateTraps): sight's one rule
                 out.dead[id] = true
             end
         end

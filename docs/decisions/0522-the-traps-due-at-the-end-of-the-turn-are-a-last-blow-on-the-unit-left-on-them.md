@@ -22,19 +22,30 @@ facing, an arrow trap its whole column), and `ResetCountedDownTraps` sets the co
 interval. `TrapDamageDisplay_Next` applies `ApplyHazardHealing(-damage)`, which `UnitKill`s at 0
 HP: no 1 HP floor. The playout judge's cut phase ends where the faction leaves red, before it.
 
-**What the bot does.** `sight.trapsDue` reads the trap pool once a board (a trap is due while its
-counter is 1), `sight.trapDamageAt(x, y)` sums the damage on a tile. It is one more blow that always
-lands, after the phase's strikes:
-- the planner's `struckIn` appends it to a unit's blows (`hit[].trap`), so a unit left on it at its
-  damage in HP or less reads `die` 1, and one that lives reads the damage as HP taken (the rank's
-  `hp_left`, the wear's `low`);
-- `nextPhase` applies it to the player's and the greens' units before the army's reply;
+**What the bot does.** `sight.trapsDue` reads the pool once a board (a trap is due while its counter is
+1); `sight.trapMap` lays each due trap's hit on its tiles (fire, the three gas tiles, the arrow's
+column; hits on one tile add, one under 6 poisons); `sight.trapAt(x, y)` is the lookup. One rule
+kills (`sight.trapStrike`): the tick reaches every unit on the unit map, which `RefreshUnitsOnBmMap`
+fills for every faction but a hidden unit (bmmap.c:535, a rescued unit's too); dead and undeployed
+units stand on none. The sandbox's tick, the playout judge and the planner's blow all read it.
+- the planner's `struckIn` appends the hit's blows (`sight.trapBlows`: its damage, always landing,
+  then poison's 1 to 3, bmtarget.c `MakePoisonDamageTargetList`, no floor) after the phase's, so a
+  unit left on a due tile at its damage in HP or less reads `die` 1, a gas hit leaving 3 HP or less
+  reads poison's chance, and a unit that lives reads the damage as HP taken (`hp_left`, the wear's
+  `low`, and the wear gate: a unit only a trap chips is worn);
+- an act's standing exposure (`exposureRisk`) holds the same blows on its end tile, so the beam and
+  the screen price the trap as the judge does (vanilla Ch18 T19: both fire-free acts were offered,
+  yet no plan combining them was ever judged, the beam being blind to the tile);
+- the wear's chain puts the trap where the game has it: the phase's blows, the tick, the turn's
+  heal, the next phase's blows;
+- `nextPhase` plays the tick between the greens' heal and the player's (`betweenReds`), on every
+  faction: a red killed by it is off the board when the army replies, as in the game;
 - the playout judge reads a unit dead whose HP the tile's damage reaches, after the phase.
 
-Reds on a trap are not read (the bot judges its own units). Gas also sets the poison status
-(damage under 6): not read. The tick after the lookahead's second red phase is past its horizon.
-Map-change traps (type 6) deal no damage and are untouched. The wear's chain puts the blow after
-its heals, which can read a little lower than the game.
+Not read: the poison tick in the sandbox and the playout (the planner's `die` has it); the tick
+after the lookahead's second red phase (past its horizon); map-change traps (type 6) deal no damage.
 
-**Tests.** `test_bot` (a 6 HP unit held on a due tile reads die 1; 30 HP reads chip; not due reads
-nothing), `test_sight` (`trapsDue`, `trapDamageOn` per kind).
+**Tests.** `test_bot` (due tile avoided against the tie-break; die 1 / chip / not due; gas poison at
+1, 3 and 4 HP; a hit of 6 not poisoning; the beam at width 1; the wear gate; the wear's order;
+a Phantom on a due tile; `secondRead`'s units carry no trap), `test_sight` (`trapsDue`, `trapMap`,
+`trapStrike`, `trapBlows`, and `betweenReds`: kill, chip, red, hidden, rescued, green healed first).

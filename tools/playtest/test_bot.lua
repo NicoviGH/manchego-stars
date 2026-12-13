@@ -459,8 +459,14 @@ local function sightOf(o)
         terrain = o.terrain,
         -- the game's terrain heal (sight.terrainHeal): the HP a unit regains on its tile, by id
         terrainHeal = function(u) return (o.heal or {})[u.id] or 0 end,
-        -- the HP the damaging traps due this turn take off a unit left on a tile (sight.trapDamageAt)
-        trapDamageAt = function(x, y) return (o.trap or {})[x .. "," .. y] or 0 end,
+        -- the hit the damaging traps due this turn deal a unit left on a tile (sight.trapAt):
+        -- o.trap["x,y"] = the damage, or { dmg, poison } (a hit of under 6 poisons, M.trapMap's)
+        trapAt = function(x, y)
+            local h = (o.trap or {})[x .. "," .. y]
+            if type(h) == "number" then h = { dmg = h, poison = h < 6 } end
+            return h
+        end,
+        trapBlows = Sight.trapBlows,
         weapons = weapons,
         -- The game's price per use (sight.usePrice; nil: no price), when the test prices uses
         usePrice = o.usePrice,
@@ -1043,37 +1049,121 @@ do
     check(fresh.calls(), 0, "greedy reads no forecast")
 end
 
--- A damaging trap due at the end of the turn (a fire tile, sight.trapDamageAt) fires after the
--- reds' phase on whoever stands there, and the game does not hold the unit at 1 HP: ending on it
--- at 10 HP or less reads as a death with no enemy near, and chip damage where she lives.
+local function six(p) return math.floor(p * 1e6 + 0.5) / 1e6 end
+
+-- A damaging trap due at the end of the turn (a fire tile, sight.trapAt) fires after the reds'
+-- phase on whoever stands there, and the game does not hold the unit at 1 HP: ending on it at 10
+-- HP or less reads as a death with no enemy near, and chip damage where she lives.
 do
-    local function lordAt(hp, trap)
+    local function lordAt(hp, reach, trap, extra)
         local A = blue(0x01, 0, 0, 0, { hp = hp, maxhp = 30 })
         local E = red(0x81, 9, 9, { hp = 20 })
-        local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) }, trap = trap }
-        return Planner.plan(B, boardOf(A, E), sight, style("careful"))
+        local so = { reach = { [0x01] = reach }, trap = trap }
+        for k, v in pairs(extra or {}) do so[k] = v end
+        return Planner.plan(B, boardOf(A, E), sightOf(so), style("careful"))
     end
-    local a, rec = lordAt(6, { ["0,0"] = 10 })
-    check(rec.protected[1].die, 0, "fire tile: the plan leaves the 6 HP unit off the due tile")
-    check(at(a), "1,0", "fire tile: it steps off to (1,0)")
+    -- the tie-break picks (1,0) with no trap (the plan's tied tiles): the due tile is put there,
+    -- and the unit must take the other one
+    local free, freeRec = lordAt(6, tiles({ 0, 0 }, { 1, 0 }), nil)
+    check(at(free), "1,0", "fire tile: with no trap the tie-break picks (1,0)")
+    local a, rec = lordAt(6, tiles({ 0, 0 }, { 1, 0 }), { ["1,0"] = 10 })
+    check(at(a) .. " " .. rec.protected[1].die, "0,0 0", "fire tile: the 6 HP unit avoids the due tile the tie-break picks")
     -- only the due tile reachable: the death is read, 1 chance
-    local A = blue(0x01, 0, 0, 0, { hp = 6, maxhp = 30 })
-    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, trap = { ["0,0"] = 10 } }
-    local _, only = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    local _, only = lordAt(6, tiles({ 0, 0 }), { ["0,0"] = 10 })
     check(only.protected[1].die, 1, "fire tile: held on the due tile at 6 HP reads die 1")
-    -- 30 HP: chip damage, no death
-    A = blue(0x01, 0, 0, 0, { hp = 30, maxhp = 30 })
-    sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, trap = { ["0,0"] = 10 } }
-    local _, chip = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    -- 30 HP: chip damage, no death, and the HP is taken in the rank
+    local _, chip = lordAt(30, tiles({ 0, 0 }), { ["0,0"] = 10 })
     check(chip.protected[1].die, 0, "fire tile: 30 HP on it reads chip damage, not a death")
-    sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) } }
-    A = blue(0x01, 0, 0, 0, { hp = 30, maxhp = 30 })
-    local _, none = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    local _, none = lordAt(30, tiles({ 0, 0 }), nil)
     check(chip.rank.hp_left < none.rank.hp_left, true, "fire tile: the chip is taken HP in the rank")
-    -- a tile whose trap is not due this turn (sight returns 0): no death
-    A = blue(0x01, 0, 0, 0, { hp = 6, maxhp = 30 })
-    local _, off = Planner.plan(B, boardOf(A, red(0x81, 9, 9, { hp = 20 })), sight, style("careful"))
+    -- a tile whose trap is not due this turn (sight returns nil): no death
+    local _, off = lordAt(6, tiles({ 0, 0 }), nil)
     check(off.protected[1].die, 0, "fire tile: one not due this turn deals nothing")
+    -- gas (3, under 6) poisons: the tick at the player's phase start takes 1 to 3 more with no
+    -- floor, so 3 HP left after the trap dies one time in three (G2), 4 HP left never
+    local _, gas3 = lordAt(6, tiles({ 0, 0 }), { ["0,0"] = 3 })
+    check(six(gas3.protected[1].die), six(1 / 3), "gas: left on 3 HP, poison kills when it rolls 3")
+    local _, gas4 = lordAt(7, tiles({ 0, 0 }), { ["0,0"] = 3 })
+    check(gas4.protected[1].die, 0, "gas: left on 4 HP, poison cannot kill")
+    local _, gasLow = lordAt(4, tiles({ 0, 0 }), { ["0,0"] = 3 })
+    check(six(gasLow.protected[1].die), six(1), "gas: left on 1 HP, poison kills")
+    -- a hit of 6 or more does not poison: 7 HP on a fire tile of 6 is left on 1, alive
+    local _, six6 = lordAt(7, tiles({ 0, 0 }), { ["0,0"] = 6 })
+    check(six6.protected[1].die, 0, "fire tile: a hit of 6 or more leaves no poison")
+end
+
+-- G4 (vanilla Ch18, a3 turn 19): the beam scores an act by its standing exposure, which held no trap,
+-- so it kept the plans that marched onto a fire tile and cut the ones that held off it; no plan
+-- off the fire was ever judged. The act's exposure (exposureRisk) holds the trap's blows now.
+do
+    local function marches(trap, width)
+        local A = blue(0x01, 0, 0, 0, { hp = 6, maxhp = 30, minRange = false })
+        local X = red(0x81, 0, 9, { minRange = false })
+        local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) }, trap = trap,
+            field = function(t)
+                return t.x == 9 and t.y == 0 and { [0] = { [0] = 40, [1] = 20 } } or nil
+            end,
+            explorable = { { x = 9, y = 0, kind = "visit" } },
+            canExplore = { [0x01] = { ["9,0"] = "visit" } } }
+        local beam = Planner.BEAM
+        Planner.BEAM = width or beam
+        local a, rec = Planner.plan(B, boardOf(A, X), sight, gifted("careful", 1000))
+        Planner.BEAM = beam
+        local march
+        for _, c in ipairs(rec.considered or {}) do
+            if c.acts[1] == "1>wait@1,0>nil" then march = c end
+        end
+        return a, rec, march
+    end
+    local a0 = marches(nil)
+    check(at(a0), "1,0", "beam: with no trap the unit marches to (1,0)")
+    local _, _, march1 = marches({ ["1,0"] = 10 })
+    check(march1 and march1.screen.max_die, 1, "beam: the march onto the fire tile reads a sure death in its acts' exposure")
+    -- one partial plan kept: the beam's order is all there is, and it keeps the hold
+    local a1, rec1 = marches({ ["1,0"] = 10 }, 1)
+    check(at(a1) .. " " .. rec1.protected[1].die, "0,0 0", "beam: a width of 1 keeps the plan that holds off the fire tile")
+end
+
+-- D2: the wear is gated on a blow, and a trap is one: a unit a fire tile alone leaves on 4 HP is
+-- read on the later phases (the next phase's blow of 12 then kills it)
+do
+    local function wearOn(trap)
+        local A = blue(0x01, 0, 0, 0, { hp = 14, maxhp = 30, minRange = false })
+        local X = red(0x81, 0, 9, { minRange = false })
+        local second = function() return { { target = 0x01, takenHit = 100, takenDmg = 12, takenHits = 1, takenCrit = 0 } } end
+        local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, enemyPhase = function() return {} end,
+                                nextPhase = second, salve = {}, trap = trap }
+        return Planner.plan(B, boardOf(A, X), sight, gifted("careful", 1000))
+    end
+    local _, chipped = wearOn({ ["0,0"] = 10 })
+    local _, plain = wearOn(nil)
+    check(chipped.rank.wear, 1, "wear: a unit only the trap chips is worn, and the next blow kills it")
+    check(plain.rank.wear, 0, "wear: the same unit with no trap is not worn")
+end
+
+-- G3: the game's order is the phase's blows, the trap tick, the turn's heal, the next phase's
+-- blows. 20 of 20 HP: trap to 10, heal to 18, blow to 6, heal to 14, blow to 2: lives. With the
+-- trap last the heal is lost at max HP and the unit dies
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 20, maxhp = 20, minRange = false })
+    local X = red(0x81, 0, 9, { minRange = false })
+    local second = function() return { { target = 0x01, takenHit = 100, takenDmg = 12, takenHits = 1, takenCrit = 0 } } end
+    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }) }, enemyPhase = function() return {} end,
+                            nextPhase = second, salve = { [0x01] = { amount = 8, uses = 5 } },
+                            trap = { ["0,0"] = 10 } }
+    local _, plan = Planner.plan(B, boardOf(A, X), sight, gifted("careful", 1000))
+    check(plan.rank.wear, 0, "wear order: trap, heal, blow leaves the unit alive")
+end
+
+-- D7: secondRead's units carry no trap (the lookahead's HP is the sandbox's, which holds the
+-- tick already): a struckIn that sees one would count it twice
+do
+    local seen
+    Planner.secondRead({ hp = { [1] = 20 }, outcomes = { { p = 1, strikes = {} } } },
+                       { { id = 1, charId = 1, hp = 5, trap = { dmg = 10 } } },
+                       function(_, units) seen = units; return { [1] = { d = 0, t = 0 } }, 1 end)
+    check(seen and seen[1].trap, nil, "secondRead: its units carry no trap")
+    check(seen and seen[1].hp, 20, "secondRead: and the HP is the sandbox's")
 end
 
 -- test_protected_keeps_its_counter_part (#717, PR #737's review): a protected unit's `die`
@@ -15267,6 +15357,7 @@ do
         local E = red(0x81, 10, 2, { hp = 20, minRange = false })
         local seen = {}
         local sight = sightOf {
+            trap = o.trap,
             summoners = o.summoner ~= false and { [0x01] = true } or nil,
             summon = o.free == false and {} or { [0x01] = { ["2,2"] = { { x = 3, y = 2 }, { x = 2, y = 3 } } } },
             reach = { [0x01] = tiles({ 2, 2 }), [0x02] = tiles({ 8, 2 }) },
@@ -15274,7 +15365,7 @@ do
                 seen[#seen + 1] = #(plan.summons or {})
                 if #(plan.summons or {}) > 0 then
                     local sm = plan.summons[1]
-                    return { { enemy = 0x81, target = PH, takenHit = 100, takenDmg = 9, takenHits = 1,
+                    return { { enemy = 0x81, target = PH, takenHit = o.trap and 0 or 100, takenDmg = 9, takenHits = 1,
                                strikerHp = 20, targetHp = 1 },
                              summoned = { [sm.id] = { id = PH, charId = 0x3E, hp = 1, x = sm.x,
                                                       y = sm.y, level = 10 } } }
@@ -15303,6 +15394,14 @@ do
     check(rec and rec.rank and rec.rank.admitted, true,
           "summon: the Phantom's certain death is under the cap (free)")
     check(rec and rec.rank and rec.rank.max_die, 0, "summon: no unit of ours is read to die")
+    -- D8: a Phantom stood on a due fire tile dies of it (the trap reaches every unit on the map)
+    -- though the enemy's blow on it misses
+    local _, trapped = case({ trap = { ["3,2"] = 10, ["2,3"] = 10 } })
+    local tph
+    for _, p in ipairs(trapped and trapped.predict or {}) do
+        if p.phantom then tph = p end
+    end
+    check(tph and tph.die, 1, "summon: a Phantom on a due fire tile reads dead of it")
     local none = case({ free = false })
     check(none:find("summon", 1, true), nil, "summon: no free tile beside, no Summon")
     none = case({ summoner = false })
