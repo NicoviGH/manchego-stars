@@ -86,14 +86,29 @@ its rule names no unit, chapter or turn.
   lookahead's new calls stay inside its existing budget. On the replay below the arrival trigger
   fired on 10, 4 and 6 of 115, 129 and 145 decisions, and the lookahead made 10, 8 and 10 calls an
   attempt in all.
-- **Replay** `ar1`, vanilla Ch13 from `v332-v330-cs-s4003`, 3 attempts (one game: a lead, not a
-  verdict). Control `sa2` ran on `a9775797` with edits to `campaign.lua` and `prep.lua`, so the army
-  and its prep may differ.
+- **Replays** of vanilla Ch13 from `v332-v330-cs-s4003`, 3 attempts each (one game each: a lead,
+  not a verdict). Control `ac0` is main at `a9775797`, same save. `ar1` is this change without the
+  guard read, `ar2` with it.
 
-| | sa2 deaths (turn) | ar1 deaths (turn, cause) |
-|---|---|---|
-| a1 | 3 (T8, T10, T11) | 6 (T5, T9 x3 incl. one rng_tail, T11 x2) |
-| a2 | 2 (T9, T9) | 1 (T4, over cap) |
-| a3 | 3 (T6, T8, T9) | 0 (recruit 18 missing, so not clean) |
+| attempt | ac0 (control) | ar1 | ar2 |
+|---|---|---|---|
+| a1 | lost T8, 2 deaths (T4, T8) | won, 6 deaths | lost T9, 2 deaths (T5, T9) |
+| a2 | won, 3 deaths (T4, T10, T10) | won, 1 death (T4) | won, 2 deaths (T4, T11) |
+| a3 | won, 2 deaths (T9, T10) | won, 0 deaths | won, 0 deaths |
 
-  8 deaths before, 7 after. Wave turns are T5, T7 and T9; deaths still cluster on them in a1.
+  7 deaths in the control, 7 in `ar1`, 4 in `ar2`. No attempt is clean: recruit 18 is missed in
+  ac0 a1, ac0 a3, ar2 a1 and ar2 a3 alike. In `ar2` the arrival trigger fires on turns 1, 3, 4, 6,
+  8 and 11, so the read now covers the turn-7 and turn-9 east-edge loads, not only turn 5's.
+- **ar1's a1 against ac0's a1.** The two play the same moves through turn 3. They part on turn 4,
+  where neither has a plan under the cap: both fallbacks have the same next-phase excess (0.031),
+  and `ar1`'s arrival read breaks the tie on the two-phase reading (`max_exceed`), moving one unit
+  a tile. Control a1 then loses the chapter on turn 8; `ar1` a1 wins with 6 deaths. Two of those 6
+  killers came from the repeat loads `ar1` did not read (the turn-7 and turn-9 east-edge waves),
+  which the guard read above now covers.
+- **Admission (ADR 0470) against the waves.** In the three `ar1` attempts no death on a wave turn
+  had an admitted plan that left the victim in the arriving wave's reach while another admitted
+  plan did not. In a1 the turns before each wave (4, 6, 8) had no admitted plan at all (each was a
+  fallback); a2 and a3 lost no one on a wave turn. The ranking left nothing for admission to add
+  here. Only an arrival from a red-phase event acts in the very next enemy phase, and that one is
+  in the judged phase, so in admission, already. Vanilla has a few such events (Prologue, Ch1, Ch7,
+  Ch10, Ch12b, Ch14a, Ch15a, Ch20); Ch13's are all player-phase.
