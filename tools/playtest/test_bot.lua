@@ -11247,12 +11247,50 @@ do
         reach = { [0x01] = tiles({ 0, 0 }, { 4, 4 }) },
         unseen = { { x = 6, y = 4 } },
         garrison = { { id = 0x82, charId = 0x82, x = 6, y = 4, mov = 1, reach = 1 } },
-        fogStrike = function() return { takenDist = { [0] = 0.5, [99] = 0.5 } } end,
         enemyPhase = function() return {} end,
     }
+    o.fogStrike = function() return { takenDist = { [0] = 0.5, [99] = 0.5 } } end
+    -- every death the planner asks of the fog read on (4,4): the wait there, not the seize
+    local read, asked = B.fogRead, 0
+    B.fogRead = function(...)
+        local f = read(...)
+        local die = f.die
+        f.die = function(u, x, y, hp)
+            if x == 4 and y == 4 then asked = asked + 1 end
+            return die(u, x, y, hp)
+        end
+        return f
+    end
     local a, plan = Planner.plan(B, boardOf(L, G), sightOf(o), style("careful"))
+    B.fogRead = read
     check(a and a.act, "seize", "fog: a plan that wins meets no fog, the lord seizes")
     check(plan and plan.rank.max_die, 0, "fog: and its death reads none")
+    -- a read that cannot change a death is not asked (#843's cost): the seize wins for certain,
+    -- so only the wait on (4,4) asks
+    check(asked, 1, "fog: the winning plan asks the fog read nothing")
+end
+
+-- test_a_unit_that_dies_for_certain_asks_no_fog_strike (#843's cost): the enemy phase kills A
+-- wherever it stands, so the fog cannot change its death: the phase leaves it no HP, and the fog
+-- read reads none there (its `hp <= 0`), so the hidden placed red beside it is asked no strike.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local X = red(0x81, 9, 9, { minRange = false })
+    local G = red(0x82, 2, 0, { minRange = false, fogged = true })
+    local asked = 0
+    local o = {
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+        unseen = { { x = 2, y = 0 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 2, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function() asked = asked + 1 return { takenDist = { [99] = 1 } } end,
+        enemyPhase = function()
+            return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 99, takenHits = 1,
+                       strikerHp = 20 } }
+        end,
+    }
+    local _, plan = Planner.plan(B, boardOf(A, X, G), sightOf(o), style("careful"))
+    check(plan and plan.rank.max_die, 1, "fog: A dies for certain without the fog")
+    check(asked, 0, "fog: so no fog strike is asked")
 end
 
 -- test_a_placed_reds_strike_is_asked_by_level_and_ai (PR #843 review): two placed reds of one
@@ -11389,6 +11427,34 @@ do
     local calm = Planner.calmOf(s, { enemies = {}, threats = {} }, fog)
     check(calm(1, 0), false, "calm: a tile only a hidden placed red reaches is not calm")
     check(calm(9, 9), true, "calm: a tile no red reaches is")
+end
+
+-- test_the_fog_reads_strikes_through_the_phase_memo (#843's cost): a placed red's strike is kept
+-- in the phase's cache (sight.cache) on the strike memo's exact key (strikeKey: every unit the
+-- AI can read, with its tile). The same board planned again asks the game nothing; a neighbour
+-- that moved is a board the strike can tell apart, so it is asked again.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x82, 2, 0, { minRange = false, fogged = true })
+    local asked = 0
+    local o = {
+        cache = {},
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 5, 5 }) },
+        unseen = { { x = 2, y = 0 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 2, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function() asked = asked + 1 return { takenDist = { [0] = 1 } } end,
+        enemyPhase = function() return {} end,
+    }
+    local sight = sightOf(o)
+    local function plan(bx, by)
+        local N = blue(0x02, 0, bx, by, { minRange = false })
+        Planner.plan(B, boardOf(A, N, G), sight, style("careful"))
+        return asked
+    end
+    local first = plan(5, 5)
+    check(first > 0, true, "phase memo: the first plan asks the strike")
+    check(plan(5, 5), first, "phase memo: the same board asks nothing more")
+    check(plan(5, 6) > first, true, "phase memo: a moved neighbour asks again")
 end
 
 -- test_the_fog_key_ranks_nowhere (#510 PR A step 4; ADR 0529): the fog read orders plans

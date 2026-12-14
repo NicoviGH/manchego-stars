@@ -691,7 +691,7 @@ function M.present(dist, chance)
     return out
 end
 
-function M.fogRead(board, sight, seen)
+function M.fogRead(board, sight, seen, ask)
     local unseen = sight.unseen and sight.unseen() or {}
     local memo = {}
     -- the unit on each tile, hidden ones too (board.lua reads every unit's tile)
@@ -729,7 +729,7 @@ function M.fogRead(board, sight, seen)
         if not p.kit then k = k .. "<" .. from.x .. "," .. from.y end
         local f = memo[k]
         if not f then
-            f = sight.strike(u, p.e, x, y, nil, from)
+            f = (ask or sight.strike)(u, p.e, x, y, nil, from)
             memo[k] = f
         end
         return f.takenDist
@@ -762,6 +762,9 @@ function M.fogRead(board, sight, seen)
     return { die = die, reaches = reaches, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
 
+-- the phase's strike memo (defined below, with its exact key: strikeKey)
+local strike
+
 -- `opts`: botrun's memory of the run (M.candidates' opts), nil for none; the context keeps what
 -- every reader of it shares: `neverSeen`, the tiles never seen this attempt (objectiveTile's fog
 -- march)
@@ -781,7 +784,11 @@ local function context(board, sight, opts)
     -- the fog read (M.fogRead), built when first asked: ctx.seen is M.candidates' opts.seen
     local fog
     ctx.fogRead = function()
-        fog = fog or M.fogRead(board, sight, ctx.seen)
+        -- its strikes through the phase's memo (strike, strikeKey): a later decision on a board
+        -- the strike cannot tell apart asks the game nothing (#843's cost)
+        fog = fog or M.fogRead(board, sight, ctx.seen, function(u, e, x, y, slot, from)
+            return strike(ctx, u, e, x, y, slot, from)
+        end)
         return fog
     end
     for _, u in ipairs(board.units) do
@@ -932,7 +939,7 @@ local function attack(ctx, u, e, x, y, slot)
 end
 -- `from` (optional, { x, y }): `e` stood there first (sight.strike's own `from`), as a way's
 -- holder that struck a stop before reads from where that strike left it (legLive).
-local function strike(ctx, u, e, x, y, slot, from)
+function strike(ctx, u, e, x, y, slot, from)
     local ask = function() return ctx.sight.strike(u, e, x, y, slot, from) end
     local k = strikeKey(ctx, u, e, x, y, slot) .. (from and ("<" .. tileKey(from.x, from.y)) or "")
     -- PT_STRIKECHECK=1 only (sight.strikeCheck is the run's log, nil otherwise): a memo hit

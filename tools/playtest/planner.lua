@@ -3488,8 +3488,13 @@ function M.plan(Bot, board, sight, style, opts)
         -- reaches it: M.outranks runs inside table.sort, and a sandbox call there yields
         -- across a C call (every scout-ch6 run crashed so, review of #598)
         st.fogBy, st.fogSum = {}, 0
-        -- the fog read of unit `u` on (x, y) at `hp`, paid into the plan's sum
+        -- whether the plan ends the chapter (a plan that wins meets no enemy phase)
+        local won = winOf(st, fell)
+        -- the fog read of unit `u` on (x, y) at `hp`, paid into the plan's sum. None is asked
+        -- where the plan wins for certain: its fog is paid at 0, and a strike is a game read
+        -- (#843's cost). A unit the phase leaves no HP is read none by the fog read itself
         local function addFog(u, x, y, hp)
+            if won >= 1 then return end
             local f = fogDie(u, x, y, hp)
             if f > 0 then st.fogBy[u.id], st.fogSum = f, st.fogSum + f end
         end
@@ -3668,7 +3673,6 @@ function M.plan(Bot, board, sight, style, opts)
         -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
         st.trainedProgress = M.skirmishProgress(W, style, st.trained)
         gain = gain + st.trainedProgress
-        local won = winOf(st, fell)
         -- the fog read's unseen strikes on each unit, on the ways the plan does not end the
         -- chapter: a plan that wins this turn meets no enemy phase (ADR 0529). The one owner of
         -- the fog's part of a death: greenDie, protect() and the mend's risky units read it

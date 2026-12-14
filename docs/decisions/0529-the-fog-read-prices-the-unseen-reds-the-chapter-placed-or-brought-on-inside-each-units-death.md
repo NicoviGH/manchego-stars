@@ -45,7 +45,7 @@ turn 1. And the read could not have mattered anyway: it ranked after `value`, la
    acts in turn 1's enemy phase, so before turn T's it has moved T − 1 times
    (`Bot.GARRISON_TURN`). On turn 1 it stands on its placement tile; later it may be on any
    unseen tile its moves reach from there, each alike, and strikes from the nearest one in its
-   own MOV + reach (its MOV, its longest weapon range: `Sight.reachOf`), counted by the share of
+   own MOV + reach (its MOV, its longest weapon range: `Board.itemsReach`), counted by the share of
    those tiles in reach (`arrivalRegion`, `arrivalFrom`, `present`). No fixed reach: each red
    reaches as far as it does.
 3. **Where it counts.** In each unit's death: `1 − (1 − phase)(1 − fog)` (`protect` in
@@ -137,7 +137,11 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
     the tile with less fog is played;
   - `capMax` reads stage 3 without the fog;
   - `stage3_admits` counts such a plan;
-  - a tile only a hidden placed red reaches is not calm.
+  - a tile only a hidden placed red reaches is not calm;
+  - the fog read's strikes go through the phase's memo: the same board asks nothing more, a
+    moved neighbour asks again;
+  - a plan that wins for certain asks the fog read nothing.
+- A guard, already true before the cuts: a unit the phase kills for certain asks no fog strike.
 - More tests, from the review of #843, each failing with its change reverted: a plan that wins
   meets no fog; placed reds of another level or AI are asked apart; the mend mends a plan over
   the cap for its fog alone. Three guard tests fail when the rule they guard is removed: with no
@@ -207,8 +211,33 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
   - **Memoisation tried, not kept:**
     - Keeping each death per unit, tile and HP for the decision changed no game and saved
       under 1 s of 730.
-    - Keeping the kit strikes for the phase instead of the decision cut them by 24% (5,133),
-      but changed the games (the strike was reused after the units beside the tile moved).
-      A cache that changes play is not a cache.
-  - **The cost stays.** It is the strikes this decision adds, one per kit, tile and unit, and
-    each is a real game read. It adds about 0.6 s to each decision of about 8 s.
+    - Keeping the kit strikes for the phase, keyed by kit, tile and unit, cut them by 24%
+      (5,133). But it changed the games: a strike was reused after the units beside the tile
+      had moved.
+  - **Two exact cuts, kept** (the re-review's):
+    - **The phase's strike memo.** The fog read asks its strikes through the bot's own strike
+      memo (`strike`), on its exact key (`strikeKey`): the target and the striker with their
+      HP, level and items, the tile, `from`, the map, every unit not red, and the reds the
+      striker's AI reads, each with its tile. A board the strike cannot tell apart asks the
+      game nothing; a neighbour that moved asks again.
+    - **No read on a plan that wins for certain.** Its fog is paid at 0, so no fog death is
+      asked for it. A unit the phase leaves no HP already read none (the read's `hp <= 0`),
+      and a red with no chance to reach the tile was already asked no strike.
+    - **Same games.** The same 3 attempts played the same plans, acts, phases and deaths,
+      turn by turn, as the run before the cuts (151, 151 and 118 decisions).
+    - **No time saved.** Each run emulated the same frames (652,257, 554,317 and 430,879),
+      so neither cut spared a strike here. Every decision follows a unit's move, which changes
+      the exact key. A winning plan's tile is also read by the plans that do not win, which
+      share the decision's memo.
+  - **Re-timed** with the same harness, cuts in (`uptime` load 6.5 to 6.4):
+
+    | | planning CPU | per decision | main first | branch first |
+    |---|---|---|---|---|
+    | branch | 326.8 s | 9.90 s | 177.2 s | 149.6 s |
+    | main | 301.0 s | 9.12 s | 169.3 s | 131.7 s |
+
+    The ratio is 1.086 (1.047 and 1.136 by order; median 1.057), the same 8% as before the
+    cuts.
+  - **Accepted: the read the deaths showed missing.** The residual is the strikes this
+    decision adds, one per kit, tile and unit, and each is a real game read. That is about
+    0.6 s on a decision of about 8 s.
