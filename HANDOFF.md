@@ -13,26 +13,26 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-14; main is 30f61004 + HANDOFF commits)
+## Next session starts here (2026-12-14 evening; main is 30f61004 + HANDOFF commits)
 
-**The primary checkout is on main.** The stale `feat/764-playout-judge` is kept locally; its research docs
-are already on main.
+**The primary checkout is on main.** The stale `feat/764-playout-judge` is kept locally.
 
-**Do next: a fresh lap of vanilla FE8 (Eirika route) from the Prologue on the current bot.** Run
-all four campaigns (s4002, s4003, s4005, s4007), as in records 0026/0027. Use
-`montecarlo.py resume --game vanilla --campaigns cs-s4002,... --chapter 0 --scout --route 1 --tag <new>`,
-and check `resume --help` for the attempt cap. When it starts, re-create the hourly dashboard
-cron; it is off until a lap runs. Then:
-- **Compare chapter by chapter** against the judge-on lap (`r9j`/`r9y`/`r9v`, record 0026) and
-  the army-growth lap (`l828-g764-cs-s400N`, PR #824).
-- **Compare recruit by recruit** against the army-growth lap, which got every recruit up to Ch19.
-  Root-cause and fix any recruit it got that the new lap misses. Nicolas, 2026-12-14: no unit's
-  death is bought for a recruit (ADR 0533), but the goal stays fully clean. The bold cap (0.15)
-  still allows risk.
-- **Re-measure the deaths to unseen killers** (fog #843, pile-ons #846, waves #839/#844), and
-  watch Ch9 (record index 10 on s4003) and the fog chapters' turns and fallback turns.
-- **Watch skirmish weapon gold.** ADR 0534's lever left: the escort swings 15 to 22 times a
-  skirmish, taking kills a trainee could take (#693 comment 7712677492).
+**Do next: R9, a retry learns from its own failed jobs (#849, plan in its linked comment).**
+The fresh lap (v344, all four campaigns from the Prologue) showed Ch9 stuck on s4003 and s4007
+(12 attempts each, none clean), as v330-v332 were. It is not a regression: every lap misses the
+same goals there, and a retry never changes its setup (team identical in 558 of 558 retried pairs;
+41% of a failure repeats on the next try). Build #849's PRs in its order, then restart the lap.
+
+**Lap v344 is PAUSED (SIGSTOP), not stopped:** montecarlo pid 85883 and mgba pids 86066-86071,
+pool `/tmp/playtest-campaign@pool-85883-62cbd312-{0..3}` (s4002 at Ch11, s4005 at Ch10, s4003 and
+s4007 just past Ch9). It plays the old bot: once R9 lands, kill it and resume from each campaign's
+Ch9 start (index 10) on the new bot. Its Ch9 traces are saved in the session scratchpad
+(`/private/tmp/claude-501/s/826582590254/ch9/`). The laps dashboard (artifact "FE8 bot laps")
+shows v344; its builder is `/private/tmp/claude-501/s/822470954528/scratchpad/lapview.py`.
+
+**Still owed from the lap's reading** once it runs on the new bot: chapter-by-chapter and
+recruit-by-recruit against the army-growth lap (`l828-g764-cs-s400N`, PR #824); deaths to unseen
+killers (fog #843, pile-ons #846, waves #839/#844); skirmish weapon gold (#693).
 
 **Merged since 2026-12-05 (all part of #764; each ADR has its replay):**
 - #834-#839: closers and releases, dated takers, trap blows, a job's way per stop, a spare
