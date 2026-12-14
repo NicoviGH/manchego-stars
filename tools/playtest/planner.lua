@@ -86,8 +86,8 @@
 -- (bot.lua's action shape) or nil when no unit can act, and the plan's record { score, acts
 -- (an attack act carries `die`: its counter's chance to kill the attacker),
 -- expect, enemies, judged, predict (each blue and green unit's phase; `green` marks one, `fog`
--- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead; already in
--- its `die`, ADR 0529); and
+-- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead; its
+-- protected entry's `die` holds it, this entry's `die` is the phase's alone, ADR 0529); and
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
 -- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
 -- player units it strikes, sorted),
@@ -3639,6 +3639,12 @@ function M.plan(Bot, board, sight, style, opts)
         -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
         st.trainedProgress = M.skirmishProgress(W, style, st.trained)
         gain = gain + st.trainedProgress
+        local won = winOf(st, fell)
+        -- the fog read's unseen strikes on each unit, on the ways the plan does not end the
+        -- chapter: a plan that wins this turn meets no enemy phase (ADR 0529). The one owner of
+        -- the fog's part of a death: greenDie, protect() and the mend's risky units read it
+        st.fogPaid = {}
+        for id, f in pairs(st.fogBy) do st.fogPaid[id] = f * (1 - won) end
         local greenDie = 0
         for _, g in ipairs(greens) do
             -- a game-over green is admission's, not here. A recruit's death is a forfeit too, and
@@ -3648,10 +3654,9 @@ function M.plan(Bot, board, sight, style, opts)
             -- The forfeit ranks first, so this only breaks ties among plans that forfeit alike
             -- with the fog read's unseen strikes on it (ADR 0529), as a player unit's
             if not gameOver[g.charId] and M.greenPaid(st, g, gated) then
-                greenDie = greenDie + M.either(die[g.id] or 0, st.fogBy[g.id] or 0)
+                greenDie = greenDie + M.either(die[g.id] or 0, st.fogPaid[g.id] or 0)
             end
         end
-        local won = winOf(st, fell)
         local rank = { admitted = true, forfeits = #st.forfeited, fell_recruit = fellRecruit, complete = won,
                        progress = gain, green_die = greenDie, value = judged, game_over = 0,
                        max_exceed = 0, sum_exceed = 0, max_die = 0, sum_die = 0, hp_left = 0,
@@ -3673,8 +3678,9 @@ function M.plan(Bot, board, sight, style, opts)
         -- order and botrun's grading read it. Its own part is kept (`fog`) for the record.
         local function protect(u, hp)
             local o = st.fought[u.id] and st.fought[u.id].die or 0
-            local fog = st.fogBy[u.id] or 0
-            local d, branches = M.either((die[u.id] or 0) + o, fog), {}
+            local fog = st.fogPaid[u.id] or 0
+            -- the phase's and the counter's, summed, are a chance: at most 1 before the fog joins
+            local d, branches = M.either(math.min(1, (die[u.id] or 0) + o), fog), {}
             for i = 1, #ways do
                 local p = wayP[i] or 0
                 if p > 0 then
@@ -4388,10 +4394,17 @@ function M.plan(Bot, board, sight, style, opts)
             end
             return out
         end
-        -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid)
+        -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid). A unit's
+        -- death is the one the cap reads: a protected unit's (Board.capDie, the fog in it, ADR
+        -- 0529), a paid green's the phase's with its fog; a plan over the cap for its fog alone
+        -- has its fogged unit try its other acts
+        local capped = {}
+        for _, pr in ipairs(base.protected or {}) do capped[pr.id] = Board.capDie(pr) end
         for _, p in ipairs(base.predict) do
-            if p.die > 0 and not p.phantom
+            local d = capped[p.id] or M.either(p.die, (base.fogPaid or {})[p.id] or 0)
+            if d > 0 and not p.phantom
                     and not (p.green and not M.greenPaid(base, p, gated)) then
+                if d ~= p.die then p = setmetatable({ die = d }, { __index = p }) end
                 risky[#risky + 1] = p
             end
         end

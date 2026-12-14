@@ -11236,6 +11236,119 @@ do
           "fog read: a placed red out of reach reads none")
 end
 
+-- test_the_fog_is_none_on_a_plan_that_wins (PR #843 review): a plan that ends the chapter this
+-- turn meets no enemy phase, so the fog read on it is none, in the cap as in the record. The lord
+-- seizes (4,4), beside a placed red that kills it half the time; careful still seizes.
+do
+    local L = blue(0x01, 0, 0, 0, { charId = 0x0F, minRange = false })
+    local G = red(0x82, 6, 4, { minRange = false, fogged = true })
+    local o = {
+        objective = { kind = "seize", tile = { x = 4, y = 4 }, lord = 0x0F },
+        reach = { [0x01] = tiles({ 0, 0 }, { 4, 4 }) },
+        unseen = { { x = 6, y = 4 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 6, y = 4, mov = 1, reach = 1 } },
+        fogStrike = function() return { takenDist = { [0] = 0.5, [99] = 0.5 } } end,
+        enemyPhase = function() return {} end,
+    }
+    local a, plan = Planner.plan(B, boardOf(L, G), sightOf(o), style("careful"))
+    check(a and a.act, "seize", "fog: a plan that wins meets no fog, the lord seizes")
+    check(plan and plan.rank.max_die, 0, "fog: and its death reads none")
+end
+
+-- test_a_placed_reds_strike_is_asked_by_level_and_ai (PR #843 review): two placed reds of one
+-- class and items but another level, or another AI (one holds its tile, one roams), strike
+-- unlike: each is asked; the same level and AI share one strike.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local asked = 0
+    local function read(l2, ai2)
+        asked = 0
+        local G1 = red(0x84, 3, 0, { minRange = false, fogged = true, classId = 5, level = 3 })
+        local G2 = red(0x85, 4, 0, { minRange = false, fogged = true, classId = 5, level = l2 })
+        local s = sightOf({
+            unseen = { { x = 3, y = 0 }, { x = 4, y = 0 } },
+            garrison = { { id = 0x84, charId = 0x84, x = 3, y = 0, mov = 1, reach = 3, ai = "0/0/0" },
+                         { id = 0x85, charId = 0x85, x = 4, y = 0, mov = 1, reach = 3, ai = ai2 } },
+            fogStrike = function() asked = asked + 1; return { takenDist = { [0] = 1 } } end,
+        })
+        B.fogRead(boardOf(A, G1, G2), s, {}).die(A, 0, 0, 20)
+        return asked
+    end
+    check(read(3, "0/0/0"), 1, "kit: one level and AI, one strike")
+    check(read(9, "0/0/0"), 2, "kit: another level is asked")
+    check(read(3, "0/3/0"), 2, "kit: another AI is asked")
+end
+
+-- test_planner_mends_a_plan_over_the_cap_for_its_fog (PR #843 review): A's Vulnerary at (1,0) is
+-- its best act by its own score, and the beam (BEAM = 1) keeps only that; a placed red no one has
+-- seen reaches (1,0), not (0,0). The phase reads no death there, the fog does: the mend reads the
+-- capped death, tries A's other acts and holds at (0,0).
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false, hp = 10, maxhp = 20 })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local o = {
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+        field = function() return { [0] = { [0] = 40, [1] = 20 } } end,
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 1 } },
+        fogStrike = function() return { takenDist = { [99] = 1 } } end,
+        enemyPhase = function() return {} end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    local a, plan = Planner.plan(B, boardOf(A, G), sightOf(o), style("careful"))
+    Planner.BEAM = beam
+    check(at(a) .. " " .. tostring(plan and plan.kind), "0,0 mend",
+          "mend: a plan over the cap for its fog alone is mended")
+end
+
+-- test_the_fog_read_is_none_without_fog (PR #843 review): with no tile hidden (a chapter with no
+-- fog: sight.unseen gives none) placed reds and arrivals read nothing and none is asked.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x81, 2, 0, { minRange = false })
+    local asked = 0
+    local s = sightOf({
+        unseen = {},
+        garrison = { { id = 0x81, charId = 0x81, x = 2, y = 0, mov = 5, reach = 2 } },
+        arrivals = { { charId = 0xA0, x = 1, y = 1, eventTurn = 1, boardTurn = 2, mov = 5, reach = 1,
+                       words = { 0 } } },
+        fogStrike = function() asked = asked + 1; return { takenDist = { [99] = 1 } } end,
+    })
+    check(B.fogRead(boardOf(A, G), s, nil).die(A, 0, 0, 20), 0, "no fog: the read is none")
+    check(asked, 0, "no fog: no strike asked")
+end
+
+-- test_the_fog_read_skips_a_red_seen_hidden_again_dead_or_in_sight (PR #843 review): a placed
+-- red counts once, only while no one has seen it: one seen and gone back into the fog is the
+-- judged phase's ghost (ADR 0455), one killed is none, and one in sight now (botrun's `seen`, or
+-- with none the board's unfogged reds) is the judged phase's.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local asked = {}
+    local function read(G, seen)
+        asked = {}
+        local s = sightOf({
+            unseen = { { x = 2, y = 0 } },
+            garrison = { { id = 0x81, charId = 0x81, x = 2, y = 0, mov = 1, reach = 2 } },
+            fogStrike = function(u, e) asked[#asked + 1] = e.id; return { takenDist = { [99] = 1 } } end,
+        })
+        return B.fogRead(boardOf(A, G), s, seen).die(A, 0, 0, 20)
+    end
+    check(read(red(0x81, 2, 0, { minRange = false, fogged = true }), {}), 1,
+          "unseen: a placed red no one has seen is read")
+    check(#asked, 1, "unseen: once")
+    check(read(red(0x81, 2, 0, { minRange = false, fogged = true }), { [0x81] = 0x81 }), 0,
+          "unseen: one seen then hidden again is the ghost's, not read")
+    local D = red(0x81, 2, 0, { minRange = false, fogged = true })
+    D.dead = true
+    check(read(D, {}), 0,
+          "unseen: a dead one is none")
+    check(read(red(0x81, 2, 0, { minRange = false }), nil), 0,
+          "unseen: one in sight (no sightings given) is none")
+    check(#asked, 0, "unseen: and none of those is asked")
+end
+
 -- test_the_fog_key_ranks_nowhere (#510 PR A step 4; ADR 0529): the fog read orders plans
 -- through each unit's death (admission, the over-cap order), never as a key of its own.
 do

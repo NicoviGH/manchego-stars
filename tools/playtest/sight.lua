@@ -5107,15 +5107,20 @@ function M.new(outer)
     -- The reds the chapter placed before the attempt's first player phase (botrun's turn-0
     -- stamps, each with the tile it stood on then: the chapter's own unit placements, #764 ADR
     -- 0529), still in their slot under the same character: { { id, charId, classId, x, y (the
-    -- placement tile, never where it stands now), mov (its MOV), reach (Board.itemsReach) } }. The fog
-    -- read prices the ones no one has seen (Bot.fogRead).
+    -- placement tile, never where it stands now), mov (its MOV), reach (Board.itemsReach), ai } }.
+    -- The fog read prices the ones no one has seen (Bot.fogRead).
     function s.garrison()
         local out = {}
         for _, u in ipairs(units()) do
             local a = arrivals[u.id]
             if u.faction == "red" and a and a.turn == 0 and a.x and a.charId == u.charId then
+                -- its AI (the struct's ai_config, ai1, ai2): a red that holds its tile and one
+                -- that roams strike alike from no tile (Bot.fogRead's kit)
+                local ai = string.format("%d/%d/%d", mem.u16(u.addr + UNIT_AI_CONFIG),
+                                         mem.u8(u.addr + UNIT_AI1), mem.u8(u.addr + UNIT_AI2))
                 out[#out + 1] = { id = u.id, charId = u.charId, classId = u.classId, x = a.x,
-                                  y = a.y, mov = movOf(u), reach = Board.itemsReach(u.items) }
+                                  y = a.y, mov = movOf(u), reach = Board.itemsReach(u.items),
+                                  ai = ai }
             end
         end
         return out

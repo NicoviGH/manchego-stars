@@ -52,6 +52,11 @@ turn 1. And the read could not have mattered anyway: it ranked after `value`, la
    `Planner.plan`), so both admission stages, the over-cap order, `max_die`, `sum_die` and
    botrun's grading read it; a paid green's fog joins `green_die` the same way. `fog` is no
    rank key any more (`M.outranks`); it is recorded on the rank and each protected entry.
+   - **Only where the chapter goes on:** the fog is scaled by `1 − won` (`st.fogPaid`, the one
+     owner protect, `green_die` and the mend read). A plan that wins this turn meets no enemy
+     phase.
+   - **The mend reads it:** its units at risk are read on the capped death (`Board.capDie`), so
+     a plan over the cap for its fog alone has the fogged unit try its other acts.
 
 **Why admission, not ranking (the data).** Of the 49 deaths, 41 had at least one plan the
 planner admitted that left the victim farther from the killer than the killer's own strike
@@ -71,9 +76,11 @@ chapters, and turns with no progress.
 - Inherited from ADR 0456: Manhattan reach with no terrain (it over-reads), the tiles of the
   region taken alike, the arrivals' stats one draw of the RNG, and the read using which
   unseen tiles a hidden unit holds (`held`).
-- A placed red's strike is asked once per kit (class and items) and tile, from the first of
-  its reds' tiles asked: its level and the tile it strikes from may differ (cost: one AI
-  decision a kit, not a red).
+- A placed red's strike is asked once per kit and tile, from the first of its reds' tiles
+  asked. The kit is what the strike reads: class, items, level and AI (`ai_config`, `ai1`,
+  `ai2`, so a red that holds its tile and one that roams are asked apart). The tile it strikes
+  from, and stats beyond its level's draw, may differ. The cost is one AI decision a kit, not a
+  red.
 - The fog's strikes are read on the HP the phase is expected to leave and joined to it as
   independent, and against the board as it stands, not as the plan leaves it (a unit the plan
   moves to block a path does not block it here).
@@ -106,4 +113,32 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
   the unit's tile; a green meets it; the fog is no rank key; botrun tells the sight each start
   red's tile, never an arrival's; the sight keeps it across a re-told stamp and drops it for an
   arrival in the slot.
-- Timing and the replay: PR body.
+- More tests, from the review of #843, each failing with its change reverted: a plan that wins
+  meets no fog; placed reds of another level or AI are asked apart; the mend mends a plan over
+  the cap for its fog alone. Three guard tests fail when the rule they guard is removed: with no
+  tile hidden the read is none; a red seen and hidden again, a dead one and one in sight are not
+  read.
+- **Cost in real play.** Vanilla index 61 from `l828-g764-cs-s4005`, `attempts --attempts 3
+  --jobs 3`, run back to back. Branch `fp2` started at load 29.5 and ended at 7.5 (`uptime`);
+  main `fp2c` (0aa89309) started at 7.1 and ended at 14.3.
+
+  | | user+sys CPU | decisions | CPU s a decision, per attempt | turn 1 (same board, 9 decisions) |
+  |---|---|---|---|---|
+  | branch | 774 s | 553 | 1.71, 0.95, 1.59 | 26,965 frames |
+  | main | 787 s | 449 | 2.23, 1.19, 1.80 | 28,192 frames |
+
+  It is not slower a decision. The kit memo holds the strikes to one a kit and tile.
+- **The same games' play** (one start, a lead):
+
+  | | a1 | a2 | a3 |
+  |---|---|---|---|
+  | branch | won, 14 turns, chest skipped | **clean**, 23 turns | **clean**, 14 turns |
+  | main | won, 11 turns, chest never offered | won, 16 turns, chest closed | **clean**, 14 turns |
+
+  - No deaths on either side.
+  - The branch had 14 fallback decisions (0, 5, 9) and main none. In every one, each unit over
+    the cap was over it for the fog alone: its death without the fog was under the cap. This is
+    ADR 0400's risk, measured. The fallback still plays the least excess, the fog in it, so no
+    unit died and two of three attempts cleared clean.
+  - It cost a2 nine turns. Whether a fog-only excess should fall to stage 2 (the cap without
+    the fog) rather than the fallback is left open for the next lap's numbers.

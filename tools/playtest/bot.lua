@@ -555,9 +555,9 @@ end
 -- enemies in sight. The planner reads it into each unit's death, so admission prices it (ADR 0529).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
 -- unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
--- memoised for the decision: a placed red's by its kit (class and items), one strike a kit and
--- tile, from the first of its reds' tiles asked (an estimate: its level, and the tile it strikes
--- from, may differ).
+-- memoised for the decision: a placed red's by its kit (class, items, level, AI), one strike a
+-- kit and tile, from the first of its reds' tiles asked (an estimate: the tile it strikes from,
+-- and stats past its level's draw, may differ).
 -- A sight's odds (sight.odds), or none where a sight carries no odds (a test's bare board).
 local function oddsOf(sight) return sight.odds or function() return 0 end end
 
@@ -573,7 +573,8 @@ end
 -- The reds of `placed` (sight.garrison's: the chapter placed each before turn 1) a player has not
 -- seen (#764, ADR 0529): each still in its slot under its character, on the field, unseen
 -- (unseenRed). As an arrival of M.unseenArrivals: { a = { charId, x, y (its placement tile),
--- eventTurn (M.GARRISON_TURN), mov, reach, kit }, unit }, `kit` its class and items.
+-- eventTurn (M.GARRISON_TURN), mov, reach, kit }, unit }, `kit` what its strike reads: its
+-- class, items, level and AI.
 function M.unseenGarrison(placed, board, seen, knows)
     local byId = {}
     for _, u in ipairs(board.units) do byId[u.id] = u end
@@ -586,7 +587,11 @@ function M.unseenGarrison(placed, board, seen, knows)
             out[#out + 1] = { unit = u, a = { charId = g.charId, x = g.x, y = g.y,
                                               eventTurn = M.GARRISON_TURN, mov = g.mov,
                                               reach = g.reach,
-                                              kit = tostring(u.classId) .. ":" .. table.concat(ids, ",") } }
+                                              -- what its strike reads: its class, items,
+                                              -- level (its stats) and AI (sight.garrison's)
+                                              kit = string.format("%s:%s:L%s:%s", tostring(u.classId),
+                                                                  table.concat(ids, ","),
+                                                                  tostring(u.level), tostring(g.ai)) } }
         end
     end
     return out
