@@ -952,36 +952,45 @@ function M.shop(gold, stock, party, short, cheap, stocking)
             end
         end
         table.sort(types)
-        local unbuyable = {}   -- the stock items no unit could buy now (gold or room): not asked again
+        -- the fighters a type covers: the escort and the first `limit` of the others
+        local entries = {}
         for _, t in ipairs(types) do
             local trainees = 0
             for _, o in ipairs(owed[t]) do
                 local escort = o.f.charId == stocking.escort
                 if escort or trainees < stocking.limit then
                     if not escort then trainees = trainees + 1 end
-                    local need = o.need
-                    while need > 0 do
-                        local waiting = cheapestCopy(pool, o.f.charId, t)
-                        if waiting then
-                            need = need - pool[waiting].uses
-                            table.remove(pool, waiting)
-                        elseif space > 0 and not unbuyable[o.s.item] then
-                            local bought
-                            for _, r in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
-                                local before = #out
-                                buy(r.u, o.s)
-                                if #out > before then
-                                    out[#out].convoy, out[#out].uses = true, o.s.maxUses
-                                    space, bought = space - 1, true
-                                    break
-                                end
+                    entries[#entries + 1] = o
+                end
+            end
+        end
+        -- One copy to each owed fighter in turn, then the next copy to each still short: a stop's
+        -- gold covers every fighter's first copy before any second one, so no type is starved by the
+        -- name order (the replay's three Anima Fires, 1,680 gold, left no Iron Lance).
+        local unbuyable = {}   -- the stock items no unit could buy now (gold or room): not asked again
+        local progress = true
+        while progress do
+            progress = false
+            for _, o in ipairs(entries) do
+                if o.need > 0 then
+                    local waiting = cheapestCopy(pool, o.f.charId, o.s.type)
+                    if waiting then
+                        o.need = o.need - pool[waiting].uses
+                        table.remove(pool, waiting)
+                        progress = true
+                    elseif space > 0 and not unbuyable[o.s.item] then
+                        local bought
+                        for _, r in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                            local before = #out
+                            buy(r.u, o.s)
+                            if #out > before then
+                                out[#out].convoy, out[#out].uses = true, o.s.maxUses
+                                space, bought = space - 1, true
+                                break
                             end
-                            unbuyable[o.s.item] = not bought or nil
-                            if not bought then break end
-                            need = need - o.s.maxUses
-                        else
-                            break
                         end
+                        unbuyable[o.s.item] = not bought or nil
+                        if bought then o.need = o.need - o.s.maxUses; progress = true end
                     end
                 end
             end

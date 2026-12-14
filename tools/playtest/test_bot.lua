@@ -16571,6 +16571,22 @@ do
           "wear: a copy in the convoy counts its uses toward it")
     check(#B.shop(10000, wide, { escortLance }, nil, nil, stocking({ escortLance }, { fullCopy }, 1, nil, 120)), 1,
           "wear: a copy in the convoy covers its uses, the rest of a wear of 120 is bought")
+    do
+        -- a short purse covers every fighter's first copy before any second one: two types, gold for two copies
+        local SWORD = { type = "sword", cost = 60, maxUses = 30 }
+        local twoTypes = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800),
+                           { item = 0x01, type = "sword", kind = "weapon", maxUses = 46, might = 5, usePrice = 8,
+                             price = { [1] = 368, [2] = 368 } }, { item = 0x02, type = "sword", kind = "weapon", maxUses = 30,
+                             might = 12, usePrice = 60, price = { [1] = 1800, [2] = 1800 } } }
+        local lancer = { charId = 1, canUse = { [0x14] = true, [0x17] = true },
+                         items = { w(0x17, 30, SILVER) } }
+        local swordsman = { charId = 2, canUse = { [0x01] = true, [0x02] = true }, items = { w(0x02, 30, SWORD) } }
+        local mixed = B.shop(368 * 2, twoTypes, { lancer, swordsman }, nil, nil, stocking({ lancer, swordsman }, nil, nil, nil, 78))
+        local kinds = {}
+        for _, p in ipairs(mixed) do kinds[#kinds + 1] = p.item end
+        table.sort(kinds)
+    check(table.concat(kinds, ","), "1,20", "wear: a short purse buys each fighter's first copy before a second (one lance, one sword)")
+    end
     -- the skirmish prep takes a fresh copy once the held cheap one is spent (so the dear weapon goes)
     local spentLance = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
                          items = { w(0x14, 4, IRON), w(0x17, 30, SILVER) } }
