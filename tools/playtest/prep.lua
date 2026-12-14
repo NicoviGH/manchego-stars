@@ -416,6 +416,20 @@ local function fighting(it)
     return usableWeapon(it) and not it.staff
 end
 
+-- the item as `charId` would hold it: its facts for that unit on top
+local function forUnit(it, charId) return (it["for"] or {})[charId] or {} end
+
+-- A convoy weapon (or staff) `charId` can use with uses left (its `for`: api.convoy)
+local function usableFor(it, charId)
+    return it.kind == "weapon" and forUnit(it, charId).usable and (it.uses or 0) > 0
+end
+
+-- A convoy weapon `charId` can use that fights (a usable weapon, no staff): `fighting`'s test
+-- for an item judged by its `for` read, not its holder's.
+local function fightingFor(it, charId)
+    return usableFor(it, charId) and not it.staff
+end
+
 -- How many of `bag`'s items satisfy `want`.
 local function countOf(bag, want)
     local n = 0
@@ -514,25 +528,32 @@ local function cheapPick(it)
     return fighting(it) and (it.might or 0) > 0
 end
 
--- The cheap weapons a skirmish fighter is sold (ADR 0527): for each weapon type `u` holds only in
--- costly weapons (M.COSTLY_USE a use up) and is not `lacked` (bought above as an essential), the
--- cheapest weapon of that type in the stock it can use, when that one is not costly. The one
--- owner of that rule: a skirmish's prep (`wants`) and the story prep that stocks for the next
--- skirmish (M.shop's `stocking`) both read it.
-local function cheapWants(u, stock, lacked)
-    local out = {}
-    local usable = function(s) return (u.canUse or {})[s.item] end
+-- The weapon types a bag holds only in costly weapons (M.COSTLY_USE a use up), in name order: the
+-- ones a skirmish fighter is owed a cheap weapon of (ADR 0527). The one owner of that test.
+local function costlyOnly(items)
     local held = {}
-    for _, it in ipairs(u.items) do
+    for _, it in ipairs(items) do
         if cheapPick(it) then
             held[it.type] = math.min(held[it.type] or math.huge, useCost(it))
         end
     end
     local types = {}
-    for t in pairs(held) do types[#types + 1] = t end
+    for t, cost in pairs(held) do
+        if cost >= M.COSTLY_USE then types[#types + 1] = t end
+    end
     table.sort(types)
-    for _, t in ipairs(types) do
-        local s = not lacked[t] and held[t] >= M.COSTLY_USE and cheapest(stock, u, function(s)
+    return types
+end
+
+-- The cheap weapons a skirmish fighter is sold (ADR 0527): for each type `u` holds only costly
+-- (costlyOnly) and is not `lacked` (bought above as an essential), the cheapest weapon of that
+-- type in the stock it can use, when that one is not costly. A skirmish's prep (`wants`) and the
+-- story prep that stocks the convoy for the next skirmish (M.shop's `stocking`) both read it.
+local function cheapWants(u, stock, lacked)
+    local out = {}
+    local usable = function(s) return (u.canUse or {})[s.item] end
+    for _, t in ipairs(costlyOnly(u.items)) do
+        local s = not lacked[t] and cheapest(stock, u, function(s)
             return usable(s) and s.type == t and (s.might or 0) > 0 end)
         if s and useCost(s) < M.COSTLY_USE then out[#out + 1] = s end
     end
@@ -776,10 +797,10 @@ end
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
 -- second value; nil: no keys bought) is bought after the arms. `cheap` (M.fighters; nil: none) is a
 -- skirmish's: the units that fight it are also bought a cheap weapon of a type they hold only
--- costly. `stocking` (M.fighters of the carried trainees; nil: none) is a story prep's, when a
--- skirmish may follow it: those units are bought the same cheap weapons last of all, after the
--- keys, with the gold and the bag room the rest left (ADR 0533). M.wanted
--- and M.armsWanted never pass it, so no sale is made to pay for it.
+-- costly. `stocking` ({ fighters = units, convoy = items }; nil: none) is a story prep's, when a
+-- skirmish may follow it: the convoy is stocked last of all, after the keys, with the gold and
+-- the bag room the rest left (ADR 0533). M.wanted and M.armsWanted never pass it, so no sale
+-- is made to pay for it.
 function M.shop(gold, stock, party, short, cheap, stocking)
     local out, room = {}, {}
     local why = "essential"
@@ -847,11 +868,37 @@ function M.shop(gold, stock, party, short, cheap, stocking)
             want = want - math.max(1, bought.maxUses or 1)
         end
     end
-    why = "stock"
-    for _, u in ipairs(party) do
-        if (stocking or {})[u.charId] then
-            for _, s in ipairs(cheapWants(u, stock, {})) do
-                buy(u, s)
+    -- The convoy's stock (ADR 0533): each fighter of the skirmish that may follow (`stocking.fighters`,
+    -- fielded or benched) holding a type only costly is owed one cheap weapon of it, from the
+    -- convoy when a cheap copy of the type waits there that it can use (one copy, one fighter),
+    -- else bought. A buy is made by the fielded unit with the most room and marked `convoy`: the
+    -- harness gives it to the convoy, where the skirmish's prep (M.unarm) hands it to its fighter.
+    if stocking then
+        why = "stock"
+        local pool = {}
+        for _, it in ipairs(stocking.convoy) do
+            if cheapPick(it) and useCost(it) < M.COSTLY_USE then pool[#pool + 1] = it end
+        end
+        local space = Board.CONVOY_ITEM_COUNT - #stocking.convoy
+        for _, f in ipairs(stocking.fighters) do
+            for _, s in ipairs(cheapWants(f, stock, {})) do
+                local waiting
+                for k, it in ipairs(pool) do
+                    if it.type == s.type and fightingFor(it, f.charId) then waiting = k break end
+                end
+                if waiting then
+                    table.remove(pool, waiting)
+                elseif space > 0 then
+                    for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                        local before = #out
+                        buy(o.u, s)
+                        if #out > before then
+                            out[#out].convoy, out[#out].uses = true, s.maxUses
+                            space = space - 1
+                            break
+                        end
+                    end
+                end
             end
         end
     end
@@ -932,9 +979,6 @@ end
 -- CanUnitUseStaff, CanUnitUsePromotionItem, CanUnitUseStatGainItem). A bag item's top-level
 -- usable / promotes / gains are its holder's.
 
--- the item as `charId` would hold it: its facts for that unit on top
-local function forUnit(it, charId) return (it["for"] or {})[charId] or {} end
-
 -- how many kinds of lock (chests, doors) `it` opens for `charId`: the game's read (`opens`)
 local function lockKinds(it, charId)
     local n = 0
@@ -1001,17 +1045,6 @@ local function unarmedFirst(party, armed)
     local a, b = splitArmed(party, armed)
     for _, u in ipairs(b) do a[#a + 1] = u end
     return a
-end
-
--- A convoy weapon (or staff) `charId` can use with uses left (its `for`: api.convoy)
-local function usableFor(it, charId)
-    return it.kind == "weapon" and forUnit(it, charId).usable and (it.uses or 0) > 0
-end
-
--- A convoy weapon `charId` can use that fights (a usable weapon, no staff): `fighting`'s test
--- for an item judged by its `for` read, not its holder's.
-local function fightingFor(it, charId)
-    return usableFor(it, charId) and not it.staff
 end
 
 -- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
@@ -1407,6 +1440,33 @@ function M.fighters(party, trainees)
     if keeper then out[keeper] = true end
     for _, id in ipairs(trainees or {}) do out[id] = true end
     return out
+end
+
+-- The cheap weapons the convoy holds for the skirmish's fighters (ADR 0533, stocked at the story
+-- prep before): each fighter (M.fighters' units) holding a type only costly takes the cheapest
+-- cheap weapon of it that it can use, most uses first. Before M.unarm, so the strike read it
+-- takes sees the weapon in the bag; a full bag swaps through M.fullBag as the supply's takes do.
+-- -> acts, the supply's shape. Pure.
+function M.fetch(party, convoy, trainees)
+    local want = M.fighters(party, trainees)
+    local L = ledger(party, convoy, true)
+    for _, u in ipairs(party) do
+        if want[u.charId] then
+            for _, t in ipairs(costlyOnly(L.bags[u.charId])) do
+                local best
+                for i, it in ipairs(L.pool) do
+                    if it.type == t and cheapPick(it) and useCost(it) < M.COSTLY_USE
+                            and fightingFor(it, u.charId)
+                            and (not best or useCost(it) < useCost(L.pool[best])
+                                or (useCost(it) == useCost(L.pool[best]) and it.uses > L.pool[best].uses)) then
+                        best = i
+                    end
+                end
+                if best then L.take(u.charId, best, "the skirmish's cheap weapon, stocked in the convoy") end
+            end
+        end
+    end
+    return L.acts
 end
 
 -- The weapons in `bag` a skirmish fighter puts away (ADR 0527): per weapon type it holds, the

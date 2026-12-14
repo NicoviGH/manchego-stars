@@ -437,6 +437,13 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
                 team.buys[#team.buys + 1] = p
                 team.shop.bought[#team.shop.bought + 1] = { item = p.item,
                     price = before - api.gold(), listed = p.price, for_charId = p.unit, why = p.why }
+                -- a stocked weapon goes on to the convoy, for the skirmish's fighter (ADR 0533); a
+                -- convoy that refuses it leaves it in the buyer's bag
+                if p.convoy then
+                    local give = { act = "give", unit = p.unit, item = p.item, uses = p.uses,
+                                   why = "stocked for the skirmish" }
+                    if api.give(give) then team.supply[#team.supply + 1] = give end
+                end
             end
         end
         return true
@@ -450,14 +457,24 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     local stock = api.stock()
     -- a skirmish's fighters are also bought a cheap weapon of a type held only costly (ADR 0527)
     local cheap = unarm and Bot.fighters(fielded, unarm) or nil
-    -- A story prep a skirmish may follow stocks it (ADR 0533): the stop after the chapter fights
-    -- when the carried team has a trainee (M.skirmishTrainees), with the trainees and the armed
-    -- escort (Bot.fighters), so those of them fielded here are bought the cheap weapons last of
-    -- all. A story chapter's shop may be the last open one before the band or the tower floor.
+    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0533): the stop after the
+    -- chapter fights when the carried team has a trainee (M.skirmishTrainees), with the trainees
+    -- (benched ones too) and the armed escort (Bot.fighters). Each is owed a cheap weapon of a
+    -- type it holds only costly: one waiting in the convoy, else bought last of all. A story
+    -- chapter's shop may be the last open one before the band or the tower floor.
     local stocking
-    if not style.skirmish and not unarm and carried and api.growth then
+    if not style.skirmish and not unarm and carried and api.growth and convoy then
         local trainees = M.skirmishTrainees(Bot, api.growth(), carried)
-        stocking = trainees and Bot.fighters(fielded, trainees.ids) or nil
+        if trainees then
+            local now, stored, others = fieldedNow(true)
+            local want, fighters = Bot.fighters(now, trainees.ids), {}
+            for _, list in ipairs({ now, others }) do
+                for _, u in ipairs(list) do
+                    if want[u.charId] then fighters[#fighters + 1] = u end
+                end
+            end
+            stocking = { fighters = fighters, convoy = stored or {} }
+        end
     end
     local gap = Bot.wanted(stock, fielded, short, cheap) - gold0
     while gap > 0 do
@@ -508,7 +525,14 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- a skirmish's wall (Bot.unarm): the escorts (all fielded but `unarm`, the trainees) put
     -- their weapons in the convoy, last, so the supply above does not hand them back
     if unarm and convoy then
+        -- the cheap weapons the convoy stocked for the fighters (ADR 0533) first, so the strike
+        -- read below sees them in the bags
         local now, stored = fieldedNow(true)
+        local fetched = Bot.fetch(now, stored or {}, unarm)
+        ok, why = apply(fetched)
+        if not ok then return nil, "fetch: " .. why, team end
+        for _, a in ipairs(fetched) do team.supply[#team.supply + 1] = a end
+        now, stored = fieldedNow(true)
         local note
         -- the strike read on the band's own units, as the team pick reads them (api.needs): the
         -- enemy demands one unit's strike kills holding its bag less `away`

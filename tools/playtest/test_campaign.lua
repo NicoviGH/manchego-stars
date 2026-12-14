@@ -587,15 +587,15 @@ end
 test_between_deploys_shops_promotes()
 
 -- ADR 0533: a story prep a skirmish may follow (the carried team has a trainee behind its curve)
--- stocks the skirmish's fighters, the trainee and the armed escort, with a cheap weapon of each
--- type they hold only costly; with no trainee behind it buys none.
+-- stocks the convoy with a cheap weapon for each of the skirmish's fighters, the trainee and the
+-- armed escort, of each type it holds only costly; with no trainee behind it buys none.
 local function test_a_story_prep_stocks_the_next_skirmish()
     local function bag() return { { id = 0x17, kind = "weapon", type = "lance", uses = 30,
                                     maxUses = 30, might = 14, usable = true, usePrice = 60 } } end
     local stock = { { item = 0x14, type = "lance", kind = "weapon", maxUses = 46, might = 7, usePrice = 8,
                       price = { 368, 368 } } }
     local function play(levels)
-        local g = fakeGame({ cap = nil, gold = 10000, stock = stock, random = cycle({ 0.1 }),
+        local g = fakeGame({ cap = nil, gold = 10000, stock = stock, random = cycle({ 0.1 }), convoy = {},
                              chapters = { { id = 2, carried = { 1 } } } })
         g.api.roster = function()
             local out = {}
@@ -615,12 +615,13 @@ local function test_a_story_prep_stocks_the_next_skirmish()
         Campaign.run(g.api)
         local who = {}
         for _, p in ipairs(g.bought) do who[#who + 1] = string.format("%d:0x%X", p.unit, p.item) end
-        return table.concat(who, ","), lines(g)
+        return table.concat(who, ","), lines(g), g
     end
-    local bought, ls = play({ 9, 1 })
-    check(bought, "1:0x14,2:0x14", "stock: the escort and the trainee are bought the Iron Lance")
+    local bought, ls, g = play({ 9, 1 })
+    check(bought, "1:0x14,2:0x14", "stock: the escort and the trainee are each owed an Iron Lance")
     local rec = ls[1].prep[1].shop.bought[1]
     check(rec and rec.why, "stock", "stock: the shop record says why")
+    check(table.concat(g.calls, ","), "buy,give,buy,give", "stock: each goes on to the convoy")
     check(play({ 9, 9 }), "", "stock: no trainee behind the curve, no skirmish, nothing bought")
 end
 test_a_story_prep_stocks_the_next_skirmish()

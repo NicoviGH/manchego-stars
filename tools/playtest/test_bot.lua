@@ -16464,33 +16464,64 @@ do
     check(#bought == 1 and bought[1].item == 0x14, true, "cheap: the shop buys the fighter an Iron Lance")
     check(#B.shop(10000, stock, { shopper }, nil, nil), 0, "cheap: and nothing for a story prep")
     check(#B.shop(10000, stock, { shopper }, nil, {}), 0, "cheap: nor for a unit that does not fight")
-    -- ADR 0533: a story prep stocks the fighters of the skirmish that may follow, after the keys
-    local stocked = B.shop(10000, stock, { shopper }, nil, nil, { [1] = true })
-    check(#stocked == 1 and stocked[1].item == 0x14 and stocked[1].why == "stock", true,
-          "stock: a story prep buys the skirmish fighter an Iron Lance")
-    check(#B.shop(10000, stock, { shopper }, nil, nil, { [2] = true }), 0, "stock: not for a unit that will not fight")
-    check(#B.shop(100, stock, { shopper }, nil, nil, { [1] = true }), 0, "stock: not past the gold (the Iron Lance is 368)")
+    -- ADR 0533: a story prep stocks the convoy for the skirmish that may follow, after the keys
+    local function stocking(fighters, convoy) return { fighters = fighters, convoy = convoy or {} } end
+    local stocked = B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }))
+    check(#stocked == 1 and stocked[1].item == 0x14 and stocked[1].why == "stock" and stocked[1].convoy
+          and stocked[1].uses == 46, true, "stock: a fighter holding only a costly lance is owed an Iron Lance for the convoy")
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({})), 0, "stock: no fighter, nothing bought")
+    check(#B.shop(100, stock, { shopper }, nil, nil, stocking({ shopper })), 0, "stock: not past the gold (the Iron Lance is 368)")
     check(B.wanted(stock, { shopper }, nil, nil), 0, "stock: the wanted plan never counts it, so no sale pays for it")
+    -- a benched fighter is stocked too: the buyer is the fielded unit with room
+    local benched = { charId = 2, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
+    local viaOther = B.shop(10000, stock, { shopper }, nil, nil, stocking({ benched }))
+    check(#viaOther == 1 and viaOther[1].unit == 1 and viaOther[1].convoy, true,
+          "stock: a benched trainee's weapon is bought by a fielded unit")
+    -- a cheap copy waiting in the convoy answers one fighter, the next is bought one
+    local waiting = w(0x14, 46, IRON)
+    waiting["for"] = { [1] = { usable = true }, [2] = { usable = true } }
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }, { waiting })), 0,
+          "stock: a cheap copy in the convoy is the fighter's, nothing bought")
+    local two = B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper, benched }, { waiting }))
+    check(#two, 1, "stock: one copy serves one fighter, the second is bought")
     -- the keys come first: the gold a key took is not the stock's
     local keyStock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
     keyStock[3] = { item = 0x60, kind = "other", price = { [1] = 5000 }, maxUses = 1,
                     opens = { [1] = { chests = true } } }
-    local keyed = B.shop(5100, keyStock, { shopper }, { chests = 1 }, nil, { [1] = true })
+    local keyed = B.shop(5100, keyStock, { shopper }, { chests = 1 }, nil, stocking({ shopper }))
     check(#keyed == 1 and keyed[1].item == 0x60, true, "stock: the key bought first leaves 100, no Iron Lance")
-    -- a full bag buys none, the last free slot is used
+    -- a full convoy buys none; a full bag of the buyer buys none
+    local fullConvoy = {}
+    for i = 1, 100 do fullConvoy[i] = w(0x70, 1, { kind = "other" }) end
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }, fullConvoy)), 0, "stock: a full convoy buys none")
     local function bagOf(n)
         local items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }) }
         items[2].vulnerary = true
         for i = 3, n do items[i] = w(0x70 + i, 3, { kind = "other" }) end
         return { charId = 1, canUse = shopper.canUse, items = items }
     end
-    check(#B.shop(10000, stock, { bagOf(5) }, nil, nil, { [1] = true }), 0, "stock: a full bag buys none")
-    check(#B.shop(10000, stock, { bagOf(4) }, nil, nil, { [1] = true }), 1, "stock: the last free slot is used")
-    -- a cheap copy held already, or a type held in a cheap weapon: nothing
+    check(#B.shop(10000, stock, { bagOf(5) }, nil, nil, stocking({ bagOf(5) })), 0, "stock: a full bag buys none")
+    check(#B.shop(10000, stock, { bagOf(4) }, nil, nil, stocking({ bagOf(4) })), 1, "stock: the last free slot is used")
+    -- a cheap copy held already: nothing
     local holder = { charId = 1, canUse = shopper.canUse,
                      items = { w(0x17, 30, SILVER), w(0x14, 40, IRON), w(0x6B, 3, { kind = "other" }) } }
     holder.items[3].vulnerary = true
-    check(#B.shop(10000, stock, { holder }, nil, nil, { [1] = true }), 0, "stock: a unit holding a cheap copy buys none")
+    check(#B.shop(10000, stock, { holder }, nil, nil, stocking({ holder })), 0, "stock: a unit holding a cheap copy buys none")
+    -- the skirmish's prep: the fighter takes the cheap copy the convoy holds, then M.unarm puts the Silver Lance away
+    local lonely2 = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
+    local cheapCopy = w(0x14, 46, IRON)
+    cheapCopy["for"] = { [1] = { usable = true } }
+    local fetched = B.fetch({ lonely2 }, { cheapCopy }, { 1 })
+    check(#fetched == 1 and fetched[1].act == "take" and fetched[1].item == 0x14, true,
+          "fetch: the fighter takes the stocked Iron Lance")
+    local dear = w(0x14, 46, { type = "lance", cost = 60, maxUses = 30 })
+    dear["for"] = { [1] = { usable = true } }
+    check(#B.fetch({ lonely2 }, { dear }, { 1 }), 0, "fetch: a costly convoy weapon is no cheap one")
+    local sword = w(0x01, 46, { type = "sword", cost = 8, maxUses = 46 })
+    sword["for"] = { [1] = { usable = true } }
+    check(#B.fetch({ lonely2 }, { sword }, { 1 }), 0, "fetch: a cheap weapon of another type is not taken")
+    local stronger = { charId = 5, level = 20, expLevel = 20, canUse = {}, items = { w(0x02, 35) } }
+    check(#B.fetch({ lonely2, stronger }, { cheapCopy }, { 2 }), 0, "fetch: nor for a unit that does not fight")
     -- back: each item the convoy still holds, to its holder
     local after = {
         { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },
