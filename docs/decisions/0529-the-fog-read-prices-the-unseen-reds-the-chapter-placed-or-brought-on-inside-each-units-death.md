@@ -152,7 +152,8 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
   | branch | 774 s | 553 | 1.71, 0.95, 1.59 | 26,965 frames |
   | main | 787 s | 449 | 2.23, 1.19, 1.80 | 28,192 frames |
 
-  It is not slower a decision. The kit memo holds the strikes to one a kit and tile.
+  These runs play different decisions, so they do not compare a decision's cost; the
+  measurement on identical boards is below.
 - **The same games' play** (one start, a lead):
 
   | | a1 | a2 | a3 |
@@ -180,6 +181,34 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
   - **Admission:** stage 3 admitted 18 plans (2, 3, 13) and stage 2 two; main admitted 3 at
     stage 2.
   - **First clean attempt:** branch 2, main 3.
-  - **Cost:** CPU user+sys 804 s over 420 decisions against 753 s over 478. Turn 1 is the
-    same board on both sides; its 9 decisions took 26,965, 26,300 and 28,950 frames on the
-    branch against 28,184, 27,519 and 30,202 on main.
+  - **Cost:** CPU user+sys 804 s over 420 decisions against 753 s over 478. These are not the
+    same decisions; see the next item.
+- **Cost on identical boards (#843 re-review).** In one run, each decision of turns 1 to 5 was
+  planned by both main's planner (b7759e32, loaded from its own copy) and the branch's, on the
+  same board, back to back. Each had its own phase cache, they took turns going first, and only
+  the branch's plan was played. This was a temporary harness, not committed. 3 attempts gave
+  33 decisions; the load went from 6.9 to 6.0.
+
+  | | planning CPU | per decision | main first | branch first |
+  |---|---|---|---|---|
+  | branch | 270.8 s | 8.21 s | 146.6 s | 124.2 s |
+  | main | 250.5 s | 7.59 s | 139.8 s | 110.8 s |
+
+  - **Result:** the branch is **8% slower** a decision (1.081 in total; 1.049 and 1.121 by
+    who went first; median per decision 1.037). That is outside the noise between the two
+    orders.
+  - **Cause, profiled** on the branch over 74 decisions of 3 attempts (730 s of planning):
+    - the fog read's death took 45.2 s, nearly all of it (44.4 s) in `sight.strike`: 6,745
+      strikes, about 6.6 ms each, about 91 a decision. These are the placed reds' kit strikes
+      this ADR adds; main asks only the arrivals' and one seen kit's.
+    - The candidates the re-review named cost almost nothing: the calm read and its
+      `reaches` 0.00 s (110 calls), `capDieFree` 0.01 s (14,628 calls), and the region walk
+      and odds 0.7 s.
+  - **Memoisation tried, not kept:**
+    - Keeping each death per unit, tile and HP for the decision changed no game and saved
+      under 1 s of 730.
+    - Keeping the kit strikes for the phase instead of the decision cut them by 24% (5,133),
+      but changed the games (the strike was reused after the units beside the tile moved).
+      A cache that changes play is not a cache.
+  - **The cost stays.** It is the strikes this decision adds, one per kit, tile and unit, and
+    each is a real game read. It adds about 0.6 s to each decision of about 8 s.

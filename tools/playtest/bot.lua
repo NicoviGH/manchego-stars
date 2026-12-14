@@ -551,13 +551,15 @@ end
 -- Each is stood where its moves since it came could have taken it unseen, and counted by the
 -- chance it is within its own MOV + reach there (M.arrivalRegion, M.arrivalFrom, M.present): a
 -- player knows the chapter's placements and waves, not where an unseen red went. Seen so far is
--- `seen` (unit slot -> charId, botrun's: every red a board showed out of fog this attempt), else the
--- enemies in sight. The planner reads it into each unit's death, so admission prices it (ADR 0529).
+-- `seen` (unit slot -> charId, botrun's: every red a board showed out of fog this attempt), else
+-- the enemies in sight. The planner reads it into each unit's death, so admission prices it
+-- (ADR 0529).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
--- reaches(x, y): whether any of those reds may strike (x, y); unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
--- memoised for the decision: a placed red's by its kit (class, items, level, AI), one strike a
--- kit and tile, from the first of its reds' tiles asked (an estimate: the tile it strikes from,
--- and stats past its level's draw, may differ).
+-- reaches(x, y): whether any of those reds may strike (x, y); unseen: every tile the fog hides;
+-- hidden: the same as a set (Board.tileSet) }.
+-- Its strikes are kept for the decision: a placed red's by its kit (class, items, level, AI),
+-- one strike a kit and tile, from the first of its reds' tiles asked (an estimate: the tile it
+-- strikes from, and stats past its level's draw, may differ); an arrival's its own.
 -- A sight's odds (sight.odds), or none where a sight carries no odds (a test's bare board).
 local function oddsOf(sight) return sight.odds or function() return 0 end end
 
@@ -584,14 +586,12 @@ function M.unseenGarrison(placed, board, seen, knows)
         if u and u.faction == "red" and u.charId == g.charId and unseenRed(u, seen, knows) then
             local ids = {}   -- board.lua's items: { id, uses }
             for _, it in ipairs(u.items or {}) do ids[#ids + 1] = it.id end
+            -- what its strike reads: its class, items, level (its stats) and AI (sight.garrison's)
+            local kit = string.format("%s:%s:L%s:%s", tostring(u.classId), table.concat(ids, ","),
+                                      tostring(u.level), tostring(g.ai))
             out[#out + 1] = { unit = u, a = { charId = g.charId, x = g.x, y = g.y,
                                               eventTurn = M.GARRISON_TURN, mov = g.mov,
-                                              reach = g.reach,
-                                              -- what its strike reads: its class, items,
-                                              -- level (its stats) and AI (sight.garrison's)
-                                              kit = string.format("%s:%s:L%s:%s", tostring(u.classId),
-                                                                  table.concat(ids, ","),
-                                                                  tostring(u.level), tostring(g.ai)) } }
+                                              reach = g.reach, kit = kit } }
         end
     end
     return out
@@ -753,7 +753,9 @@ function M.fogRead(board, sight, seen)
     -- reach die() reads (M.arrivalFrom), with no strike asked
     local function reaches(x, y)
         for _, p in ipairs(threats) do
-            if M.arrivalFrom(p.a, p.unit, board.turn, x, y, p.region, held, {}) then return true end
+            if M.arrivalFrom(p.a, p.unit, board.turn, x, y, p.region, held, {}) then
+                return true
+            end
         end
         return false
     end
