@@ -2741,6 +2741,41 @@ do
     check(count(3), 0, "stage 3: and not as stage 2's")
 end
 
+-- A plan read as admitted over the cap (Planner.redeem, ADR 0528) is no fallback, so it records
+-- itself: the run's count and a `redeemed_over_cap` anomaly with its odds.
+do
+    local function played(redeemed)
+        local g = fakeGame { units = { unit(0x01, 0, "blue", 0, 0, 20), unit(0x81, 0, "red", 0, 1, 10) },
+                             enemy = function(g) g.over = true return {} end }
+        g.api.Planner = {
+            styleCap = dofile(here .. "planner.lua").styleCap,
+            admits = dofile(here .. "planner.lua").admits,
+            surprise = function() return "the plan is played out" end,
+            plan = function(_, board)
+                local u
+                for _, x in ipairs(board.units) do
+                    if x.faction == "blue" and not x.acted and not u then u = x end
+                end
+                if not u then return nil end
+                local a = { unit = u.id, unitId = u.id, act = "wait", move = { x = u.x, y = u.y } }
+                return a, { acts = { a }, expect = { { hp = 20 } }, enemies = { [0x81] = true },
+                            rank = { admitted = false, redeemed = redeemed, cap_die = 0.107,
+                                     cap_exceed = 0.057, fell_recruit = 0, max_exceed = 0.057 },
+                            protected = {}, predict = {} }
+            end,
+        }
+        Botrun.run(g.api)
+        local r = recordOf(g)
+        local n = 0
+        for _, a in ipairs(r.anomalies) do
+            if a.kind == "redeemed_over_cap" and a.cap_die == 0.107 then n = n + 1 end
+        end
+        return r.redeemed_plans .. "/" .. n
+    end
+    check(played(true), "1/1", "redeemed: the plan is counted and its anomaly recorded")
+    check(played(nil), "0/0", "redeemed: a plan over the cap that is not, neither")
+end
+
 -- test_fallback_anomaly_names_its_stage (ADR 0517): the playout judge can play a plan over the cap
 -- while stage 1 still holds (a plan passes it), so the plan was refused on the wear read; the
 -- anomaly says the stage and reads `max_die` as that stage does.

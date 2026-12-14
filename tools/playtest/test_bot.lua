@@ -1295,6 +1295,13 @@ do
     end)
     check(Planner.playoutPick({ sr, keeps }), keeps,
           "playoutPick: one unit lost on one die beats a recruit felled on three")
+    -- a recruit already in st.pending that the strike fells is dead on that die once, not also
+    -- as the phase's dead: 3 dice felled and 1 left to the phase, 4 deaths, not 7
+    local both = Planner.playoutRow({ protected = st.protected, pending = { { id = 3, charId = 30 } },
+                                      recruitHit = { [3] = 0.75 },
+                                      playWays = { { p = 1, plan = "e", dead = {} } } }, {},
+                                    function() return { dead = { [3] = true } } end)
+    check(both.deaths, 4, "playoutRow: a recruit felled by the strike is not also the phase's death")
     local bad = Planner.playoutRow(st, {}, function() return { ended = "timeout" } end)
     check(bad.failed, "timeout", "playoutRow: a failed playout stops the row")
     local r1, r2, r3 = { over = 0, deaths = 2 }, { over = 0, deaths = 1 }, { over = 1, deaths = 0 }
@@ -9510,11 +9517,13 @@ do
     check(pcall(Json.encode, plan and plan.predict), true, "planner: a recruit's record encodes")
 end
 
--- M.redeem (ADR 0528) on ranks: the plans over the cap whose death excess plus recruit odds is the
--- least, and under every admitted plan's recruit odds, are read as admitted.
+-- M.redeem (ADR 0528) on ranks: a plan over the cap is read as admitted when the chance it spoils
+-- the clean clear (its whole death chance, cap plus excess, and its recruit odds) is below the
+-- least recruit odds of an admitted plan, and it risks no more game over than they do.
 do
     local function rk(admitted, fell, exceed, key, o)
         local r = { admitted = admitted, fell_recruit = fell, cap_exceed = exceed, idle = 0,
+                    cap_die = exceed > 0 and 0.05 + exceed or 0,
                     first_game_over = 0, first_max_exceed = exceed, first_sum_exceed = exceed,
                     forfeits = fell > 0 and 1 or 0, complete = 0, green_die = 0, progress = 0,
                     value = 0, game_over = 0, max_exceed = exceed, sum_exceed = exceed,
@@ -9522,29 +9531,60 @@ do
         for k, v in pairs(o or {}) do r[k] = v end
         return r
     end
-    local function pick(ranks)
-        return ranks[Planner.rebase(ranks, nil, 0.05)].key
+    local function pick(ranks, memo)
+        return ranks[Planner.rebase(ranks, nil, 0.05, memo)].key
     end
     check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep") }), "keep",
-          "redeem: 0.057 over the cap buys 0.8 of recruit odds")
+          "redeem: a 0.107 death buys 0.8 of recruit odds")
     check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.9, "keep") }), "wait",
-          "redeem: a 0.9 excess buys less than 0.8: stays over the cap")
+          "redeem: a 0.95 death buys less than 0.8: stays over the cap")
     check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.8, "keep") }), "wait",
           "redeem: a death is never traded for an equal forfeit")
+    -- the whole death chance is the price, not the excess over the cap: 0.107 against a 0.07 forfeit
+    check(pick({ rk(true, 0.07, 0, "wait"), rk(false, 0, 0.057, "keep") }), "wait",
+          "redeem: a 0.107 death (excess 0.057) is never traded for a 0.07 forfeit")
+    check(pick({ rk(true, 0.12, 0, "wait"), rk(false, 0, 0.057, "keep") }), "keep",
+          "redeem: and is for a 0.12 one")
     check(pick({ rk(true, 0, 0, "wait"), rk(false, 0, 0.057, "keep") }), "wait",
           "redeem: an admitted plan that spares the recruit is not beaten")
     check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep", { idle = 1 }) }), "wait",
           "redeem: an idle plan is not redeemed")
-    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.06, "dear"), rk(false, 0, 0.3, "dearer") }),
-          "dear", "redeem: the cheapest of the plans over the cap")
-    local ranks = { rk(true, 0.8, 0, "wait"), rk(false, 0, 0.06, "dear"), rk(false, 0, 0.3, "dearer") }
-    Planner.rebase(ranks, nil, 0.05)
-    check(tostring(ranks[2].redeemed) .. tostring(ranks[3].redeemed), "truenil",
-          "redeem: only the least odds are redeemed")
+    -- a lord's death is no price for a recruit, whatever the odds it saves
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep", { game_over = 0.1,
+                                                                         first_game_over = 0.1 }) }),
+          "wait", "redeem: a plan that risks a game over the admitted do not is not redeemed")
+    check(pick({ rk(true, 0.8, 0, "wait", { game_over = 0.1, first_game_over = 0.1 }),
+                 rk(false, 0, 0.057, "keep", { game_over = 0.1, first_game_over = 0.1 }) }),
+          "keep", "redeem: the same game-over risk as the admitted plans is no bar")
+    -- all that pay for themselves are read by the admitted keys: the one that forfeits fewer wins
+    -- over a cheaper one, though the cheaper has the least odds
+    local ranks = { rk(true, 0.8, 0, "wait"), rk(false, 0.3, 0.06, "cheap"),
+                    rk(false, 0, 0.3, "fewer", { forfeits = 0 }) }
+    ranks[2].forfeits = 1
+    check(pick(ranks), "fewer", "redeem: a dearer plan that forfeits fewer goals outranks a cheaper")
+    ranks = { rk(true, 0.8, 0, "wait"), rk(false, 0, 0.06, "dear"), rk(false, 0, 0.3, "dearer") }
+    check(pick(ranks), "dear", "redeem: of two that qualify, the cheaper")
+    check(tostring(ranks[2].redeemed) .. tostring(ranks[3].redeemed), "truetrue",
+          "redeem: both are read as admitted")
     ranks = { rk(false, 0.8, 0.02, "a"), rk(false, 0, 0.5, "b") }
     check(ranks[Planner.rebase(ranks, nil, 0.05)].key, "a",
           "redeem: with no admitted plan the over-cap order decides as before")
     check(tostring(ranks[2].redeemed), "nil", "redeem: and none is redeemed")
+    -- the floor never rises within a decision's stage: the lookahead's second phase can take an
+    -- admitted plan out of the set, and a plan the first phase put behind must not then pass
+    -- (the prune asks no plan that does not outrank the best, on that bound)
+    local function second(memo)
+        local z = rk(true, 0.1, 0, "z")
+        local r = rk(false, 0, 0.1, "r")
+        local set = { rk(true, 0.8, 0, "y"), z, r }
+        Planner.rebase(set, nil, 0.05, memo)
+        z.admitted = false           -- the second phase: z is over the cap now
+        z.cap_exceed, z.cap_die = 0.4, 0.45
+        Planner.rebase(set, nil, 0.05, memo)
+        return tostring(r.redeemed)
+    end
+    check(second(), "true", "redeem: a floor that rose with the admitted set would redeem it")
+    check(second({}), "nil", "redeem: the decision's memo keeps the floor from rising")
 end
 
 -- A plan over the death cap that keeps an owed recruit beats an admitted one that lets our

@@ -60,6 +60,7 @@ function M.recorder()
     local arrivedAt = {}   -- slot id -> the tile its latest `arrive` event named
     local record
     local first = true
+    local prevSlots = {}   -- the slots the last frame held
 
     local function segOf(u, turn, phase)
         local at = arrivedAt[u.id]
@@ -97,12 +98,16 @@ function M.recorder()
                 lastTile[u.id] = { x = u.x, y = u.y, hp = u.hp, classId = u.classId }
             end
         end
-        -- a character now on our side in another slot: a Talk that loads the recruit's own blue
-        -- entry empties the red slot (vanilla Ch10's Amelia, red 155 to blue 19), so the slot
-        -- alone reads it as a departure and a retry dates her gone from the turn she joined
+        -- a character on our side in a slot that loaded this frame: a Talk that loads the
+        -- recruit's own blue entry empties the red slot (vanilla Ch10's Amelia, red 155 to blue
+        -- 19), so the slot alone reads it as a departure and a retry dates her gone from the turn
+        -- she joined. Only a slot the last frame did not hold: an ally of the same character
+        -- already on the field makes no recruit of a red that left, and a kill still reads dead
         local joined = {}
         for _, u in ipairs(ev.units or {}) do
-            if u.faction == "blue" or u.faction == "green" then joined[u.charId] = u end
+            if (u.faction == "blue" or u.faction == "green") and not prevSlots[u.id] then
+                joined[u.charId] = u
+            end
         end
         -- a slot gone, or holding another unit: its segment ends here
         for id, s in pairs(open) do
@@ -140,6 +145,8 @@ function M.recorder()
             end
         end
         killed, actedTo = {}, {}
+        prevSlots = {}
+        for id in pairs(now) do prevSlots[id] = true end
         first = false
     end
 

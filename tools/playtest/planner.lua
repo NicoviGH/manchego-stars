@@ -438,11 +438,11 @@ end
 -- Whether a rank is read by the admitted order: under the cap, or redeemed (M.redeem: over it by
 -- less than the forfeit odds it saves, ADR 0528)
 local function inAdmitted(r) return r.admitted or r.redeemed end
--- The odds a plan spoils the clean clear by what it forfeits or costs over the cap: the chance
--- our blows fell an owed recruit, plus a redeemed plan's excess death odds (ADR 0528). Both end
--- a clean clear, so they are one scale; an admitted plan has no excess, so it reads as before.
+-- The odds the key `fell_recruit` reads a plan at: the chance our blows fell an owed recruit; for
+-- a redeemed plan the chance it spoils the clean clear by that or by a death (M.redeem's `unclean`,
+-- ADR 0528), the one scale both live on.
 local function unclean(r)
-    return (r.fell_recruit or 0) + (r.redeemed and r.cap_exceed or 0)
+    return r.redeemed and r.unclean or r.fell_recruit or 0
 end
 
 function M.outranks(a, b)
@@ -508,35 +508,42 @@ function M.steered(best, pool)
     return false
 end
 
--- Sets each rank's `redeemed` (ADR 0528) over the ranks `ok` allows. A clean clear needs no loss
--- and every reward, so a unit's death over its cap and an owed recruit felled by our blows both
--- end it, and a plan is read on the odds it spoils it: `fell_recruit` plus, over the cap,
--- `cap_exceed` (the excess the decision's stage admits by, set by settle()). Where some plan
--- is admitted, the allowed plans over the cap by death odds alone (not idle) whose odds are the
--- least, and below every admitted plan's `fell_recruit`, are redeemed: M.outranks reads them
--- as it reads an admitted plan, by the same keys, with those odds as the key `fell_recruit`. A
--- plan that buys less than its excess stays over the cap, and with no admitted plan the over-cap
--- order of ADR 0384 decides as before. Pure; clears the flag on every rank first.
-function M.redeem(ranks, ok)
-    local floor
+-- Sets each rank's `redeemed` and `unclean` (ADR 0528) over the ranks `ok` allows. A clean clear
+-- needs no loss and every reward, so a unit's death and an owed recruit our own blows fell both
+-- end it. A plan over the cap by death odds alone (`cap_exceed` above 0, not idle) is read as
+-- admitted when the chance it spoils the clean clear, 1 - (1 - D)(1 - F) with D its chance that a
+-- unit dies at the decision's stage (`cap_die`: the cap's own read, the cap plus the excess, never
+-- the excess alone) and F its `fell_recruit`, is below the least `fell_recruit` of any admitted
+-- plan, and its chance of a game over, on the next phase and in all, is no more than the least of
+-- the admitted plans'. A lord's death is no price for a recruit. M.outranks reads a redeemed
+-- plan by the admitted keys, `fell_recruit` read as `unclean`, so a plan that costs more but
+-- forfeits fewer goals can win. With no admitted plan, or none that saves anything, the over-cap
+-- order (ADRs 0384, 0520) decides as before.
+-- `memo` (the decision's, reset when its admission stage moves) keeps the least floor read: the
+-- lookahead's second phase can take a plan out of the admitted set, and a floor that rose with it
+-- would redeem a plan the first-phase rank had put behind, which the lookahead's prune assumes
+-- cannot happen (a second phase only worsens a rank). Pure; clears the flags on every rank first.
+function M.redeem(ranks, ok, memo)
+    local floor, go, first
     for i, r in ipairs(ranks) do
-        r.redeemed = nil
-        if (not ok or ok(i)) and r.admitted and (not floor or (r.fell_recruit or 0) < floor) then
-            floor = r.fell_recruit or 0
+        r.redeemed, r.unclean = nil, nil
+        if (not ok or ok(i)) and r.admitted then
+            floor = math.min(floor or math.huge, r.fell_recruit or 0)
+            go = math.min(go or math.huge, r.game_over or 0)
+            first = math.min(first or math.huge, r.first_game_over or 0)
         end
     end
     if not floor then return end
-    local least, buys = nil, {}
-    for i, r in ipairs(ranks) do
-        local cost = (r.cap_exceed or 0) > 0 and (r.fell_recruit or 0) + r.cap_exceed
-        if (not ok or ok(i)) and not r.admitted and cost and r.idle ~= 1
-            and cost < floor - M.DUST then
-            buys[#buys + 1] = { r = r, cost = cost }
-            if not least or cost < least then least = cost end
-        end
+    if memo then
+        floor = math.min(floor, memo.floor or math.huge)
+        memo.floor = floor
     end
-    for _, b in ipairs(buys) do
-        if b.cost <= least + M.DUST then b.r.redeemed = true end
+    for i, r in ipairs(ranks) do
+        if (not ok or ok(i)) and not r.admitted and (r.cap_exceed or 0) > 0 and r.idle ~= 1
+            and (r.game_over or 0) <= go + M.DUST and (r.first_game_over or 0) <= first + M.DUST then
+            local odds = 1 - (1 - (r.cap_die or 0)) * (1 - (r.fell_recruit or 0))
+            if odds < floor - M.DUST then r.redeemed, r.unclean = true, odds end
+        end
     end
 end
 
@@ -548,10 +555,10 @@ end
 -- order a sort keeps; a rank below it is band 0. The width is the style's cap, not a trainee's
 -- own (M.unitCap): the band is a span of death chance, read the same for every unit. Nil or
 -- non-positive cap: none (a band an earlier call set is cleared, so every call says the same).
-function M.rebase(ranks, ok, cap)
+function M.rebase(ranks, ok, cap, memo)
     local top, least, go, idle
     if cap and cap <= 0 then cap = nil end
-    M.redeem(ranks, ok)
+    M.redeem(ranks, ok, memo)
     for i, r in ipairs(ranks) do
         local allowed = not ok or ok(i)
         if allowed and (not top or r.progress > top) then top = r.progress end
@@ -1232,14 +1239,17 @@ function M.playoutRow(st, gameOver, play)
     -- prices it (Goals.worth: one W.death), though it is no protected unit
     for _, pr in ipairs(st.pending or {}) do ids[#ids + 1] = pr.id end
     local row = { st = st, over = 0, deaths = 0, dice = {} }
-    -- an owed recruit the plan's own blow fells is a loss on every die as a death is (ADR 0528):
-    -- the playouts only play the enemy phase, so the strike that ends her never meets a die, and a
-    -- plan that kills her read as the one with no death (vanilla Ch13 s4003, Amelia: the playout
-    -- picked her killer over the plans that kept her, which lost a unit in one die)
-    local struck = 0
-    for _, p in pairs(st.recruitHit or {}) do struck = struck + p end
-    row.struck = struck > 0 and struck or nil
-    row.deaths = struck * M.PLAYOUT_DICE
+    -- an owed recruit the plan's own strike fells meets no die (the playouts play the enemy phase
+    -- only), so it is a death on the dice its stratum falls under its chance, as the ways are
+    -- split (M.wayAt): chance p of 0.75 over 4 dice is 3 deaths, not 3 expected ones (ADR 0528;
+    -- vanilla Ch13 s4003: the judge picked Amelia's killer, 0 deaths, over the plans that kept
+    -- her, 1). Not twice with st.pending: a recruit the strike felled is dead on that die whatever
+    -- the phase reads of her.
+    local struck = {}
+    for id, p in pairs(st.recruitHit or {}) do
+        if p > 0 then struck[#struck + 1] = { id = id, p = p } end
+    end
+    table.sort(struck, function(a, b) return a.id < b.id end)
     for k = 1, M.PLAYOUT_DICE do
         local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
         local w = st.playWays[wi]
@@ -1248,9 +1258,14 @@ function M.playoutRow(st, gameOver, play)
             row.failed = r.ended
             return row
         end
-        local dead, over = {}, r.gameover == true
+        local dead, over, felled = {}, r.gameover == true, {}
+        for _, f in ipairs(struck) do
+            if (k - 0.5) / M.PLAYOUT_DICE < f.p then
+                dead[#dead + 1], felled[f.id] = f.id, true
+            end
+        end
         for _, id in ipairs(ids) do
-            if w.dead[id] or r.dead[id] then
+            if not felled[id] and (w.dead[id] or r.dead[id]) then
                 dead[#dead + 1] = id
                 if w.dead[id] and ends[id] then over = true end
             end
@@ -2928,7 +2943,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function settle(st)
         local v = st.stages[stage]
         st.capExceed, st.rank.idle, st.rank.admitted = v.capExceed, v.idle and 1 or 0, v.admitted
-        st.rank.cap_exceed = v.capExceed
+        st.rank.cap_exceed, st.rank.cap_die = v.capExceed, v.die
     end
     local function admit(st)
         local rank = st.rank
@@ -2937,6 +2952,9 @@ function M.plan(Bot, board, sight, style, opts)
         rank.max_exceed, rank.sum_exceed, rank.max_die, rank.sum_die = 0, 0, 0, 0
         local under1, under2, capExceed1, capExceed2 = true, true, 0, 0
         local under3, capExceed3 = true, 0
+        -- the chance any unit dies at each stage's read, for M.redeem (the cap's own read, not the
+        -- excess): 1 - the product of each unit's chance to live
+        local live1, live2, live3 = 1, 1, 1
         for _, pr in ipairs(st.protected) do
             -- the next phase's reading is kept (ADR 0515): the wear and the lookahead raise
             -- `pr.die` after this call, never `capDie`; stage 1's, `capWear`, follows the wear
@@ -2949,6 +2967,7 @@ function M.plan(Bot, board, sight, style, opts)
             local wearOver = M.admits(wearDie, pcap) and 0 or wearDie - pcap
             local freeDie = Board.capDieFree(pr)
             local freeOver = M.admits(freeDie, pcap) and 0 or freeDie - pcap
+            live1, live2, live3 = live1 * (1 - wearDie), live2 * (1 - capDie), live3 * (1 - freeDie)
             capExceed3 = math.max(capExceed3, freeOver)
             under3 = under3 and freeOver == 0
             capExceed2 = math.max(capExceed2, capOver)
@@ -2994,9 +3013,12 @@ function M.plan(Bot, board, sight, style, opts)
         -- (ADR 0517), so only stage 2 can admit it
         if rank.wear_unread == 1 then under1 = false end
         -- both stages' verdicts, idle read now, kept: a stage move only picks one (settle())
-        st.stages = { { capExceed = capExceed1, idle = idle1, admitted = under1 and not idle1 },
-                      { capExceed = capExceed2, idle = idle2, admitted = under2 and not idle2 },
-                      { capExceed = capExceed3, idle = idle3, admitted = under3 and not idle3 } }
+        st.stages = { { capExceed = capExceed1, idle = idle1, admitted = under1 and not idle1,
+                        die = 1 - live1 },
+                      { capExceed = capExceed2, idle = idle2, admitted = under2 and not idle2,
+                        die = 1 - live2 },
+                      { capExceed = capExceed3, idle = idle3, admitted = under3 and not idle3,
+                        die = 1 - live3 } }
         rank.admitted1, rank.admitted2 = st.stages[1].admitted, st.stages[2].admitted
         rank.admitted3 = st.stages[3].admitted
         settle(st)
@@ -3976,6 +3998,8 @@ function M.plan(Bot, board, sight, style, opts)
     -- admitted before any falls back; inside the stage the fog still counts in each death
     -- (`max_die`, `sum_die`). With none admitted there either, stage 2 stands and the fallback's
     -- order (its numbers, the fog in them) is the one before ADR 0529.
+    -- the least floor M.redeem read this stage (see there); a stage move starts it again
+    local redeemMemo = {}
     local function restage()
         local any = {}
         for _, j in ipairs(judgedPlans) do
@@ -3986,6 +4010,7 @@ function M.plan(Bot, board, sight, style, opts)
         local want = any[1] and 1 or any[2] and 2 or any[3] and 3 or 2
         if want ~= stage then
             stage = want
+            redeemMemo = {}
             for _, j in ipairs(judgedPlans) do settle(j.st) end
         end
     end
@@ -4001,7 +4026,7 @@ function M.plan(Bot, board, sight, style, opts)
         restage()
         local ranks = {}
         for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
-        local i = M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap)
+        local i = M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap, redeemMemo)
         best = i and judgedPlans[i].st
     end
     -- what the beam knew of a plan before the judge, for the trace (#510, the cheap screen's
@@ -4825,7 +4850,7 @@ function M.plan(Bot, board, sight, style, opts)
                 local ranks = {}
                 for i, j in ipairs(judgedPlans) do ranks[i] = j.st.rank end
                 local function rebase()
-                    M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap)
+                    M.rebase(ranks, function(k) return judgedPlans[k].ok end, cap, redeemMemo)
                 end
                 local function bestOf()
                     rebase()

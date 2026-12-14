@@ -1124,6 +1124,9 @@ function M.run(api)
                   -- stage 3 (that death with the fog read taken out, where none passed stage 2:
                   -- ADR 0529)
                   stage2_admits = 0, stage3_admits = 0,
+                  -- the plans committed that were over the cap and read as admitted for the recruit
+                  -- odds they save (Planner.redeem, ADR 0528); each turn also an anomaly
+                  redeemed_plans = 0,
                   seize_skips = {}, stall_events = {}, anomalies = {},
                   -- the experience reads checked against the game's award (ADR 0414), per kind:
                   -- a pass with none checked proves nothing
@@ -1946,6 +1949,7 @@ function M.run(api)
         -- seize skip recorded (one a turn)
         local tiles, baited, skipTurn = {}, {}, nil
         local fallback   -- this turn's fallback_sacrifice anomaly, once one is recorded
+        local redeemed   -- this turn's redeemed_over_cap anomaly, likewise (ADR 0528)
         -- the tiles units were sent to explore: they outlive the turn's last, empty plan (no
         -- unit left to act returns none), so the next turn keeps the same senders; and the
         -- goals units were found blocked from, since which turn (Bot.candidates' opts.stuck)
@@ -2349,6 +2353,22 @@ function M.run(api)
                                 rec.stage2_admits = rec.stage2_admits + 1
                             elseif plan.rank and plan.rank.admit_stage == 3 then
                                 rec.stage3_admits = rec.stage3_admits + 1
+                            end
+                            if plan.rank and plan.rank.redeemed then
+                                -- over the cap by a death chance that costs less than the recruit
+                                -- odds it saves (ADR 0528): no fallback, so it says so itself.
+                                -- One anomaly a turn, `plans` counting the replans
+                                rec.redeemed_plans = rec.redeemed_plans + 1
+                                if redeemed and redeemed.turn == turn then
+                                    redeemed.plans = redeemed.plans + 1
+                                else
+                                    redeemed = { kind = "redeemed_over_cap", turn = turn, plans = 1,
+                                                 cap_die = plan.rank.cap_die,
+                                                 cap_exceed = plan.rank.cap_exceed,
+                                                 fell_recruit = plan.rank.fell_recruit,
+                                                 unclean = plan.rank.unclean }
+                                    anomaly(redeemed)
+                                end
                             end
                             if plan.fallback then
                                 -- every plan was over the cap: the least likely to end the

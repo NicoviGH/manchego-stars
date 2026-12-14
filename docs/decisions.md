@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-526 decisions. Read this index, then open the two or three you need — the whole
+527 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -366,6 +366,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0525` | [The judged phases stand a chapter's scripted arrivals in, and a due wave triggers the lookahead](decisions/0525-the-judged-phases-stand-a-chapters-scripted-arrivals-in-and-a-due-wave-triggers-the-lookahead.md) | 2026-12-13 | #764 #510 |
 | `0526` | [The judged phase plays a harder blow that switches a later enemy to a kill](decisions/0526-the-judged-phase-plays-a-harder-blow-that-switches-a-later-enemy-to-a-kill.md) | 2026-12-13 | #764 |
 | `0527` | [A skirmish is fought with cheap weapons: the costly ones go to the convoy and come back for the story](decisions/0527-a-skirmish-is-fought-with-cheap-weapons.md) | 2026-12-13 | #764 #510 |
+| `0528` | [A plan over the death cap that saves more recruit odds than its excess is read as admitted](decisions/0528-a-plan-over-the-cap-that-saves-more-recruit-odds-than-its-excess-is-read-as-admitted.md) | 2026-12-13 | #764 #510 |
 | `0529` | [The fog read prices the unseen reds the chapter placed or brought on, inside each unit's death](decisions/0529-the-fog-read-prices-the-unseen-reds-the-chapter-placed-or-brought-on-inside-each-units-death.md) | 2026-12-13 | #764 #510 |
 | `0530` | [The playout judge's finalists pass over a wait-tile copy, and a fallback keeps the least-deaths plan](decisions/0530-the-playout-judges-finalists-pass-over-a-wait-tile-copy-and-a-fallback-keeps-the-least-deaths-plan.md) | 2026-12-13 | #764 #510 |
 
