@@ -19,8 +19,9 @@ with a Silver Lance and a Zanbato because no Iron one was ever bought). This clo
    train: the prep reads the growth before the chapter, the stop after it, and in the replay the two
    lists differed in 2 of the 3 starts, so a copy bought for a predicted unit was wasted. Instead every
    unit able to fight (fielded or benched; a trainee is any unit behind the carried team's curve) that
-   holds a weapon type only in costly weapons (`costlyOnly`: every one at `M.COSTLY_USE` a use up, the
-   one owner of the test `cheapWants` also reads) is owed one cheap weapon of the type (the cheapest by
+   holds a weapon type only in costly weapons, or with its cheap weapon nearly spent (`costlyOnly`: a costly one at
+   `M.COSTLY_USE` a use up and no cheap one with `M.SPARE` of a full weapon left; `costlier` keeps the costly one
+   beside a spent cheap one, the one owner of the test `cheapWants` also reads) is owed one cheap weapon of the type (the cheapest by
    `usePrice` it can use that is not costly), and per type the shop covers the armed escort
    (`M.keeper`) and at most `M.SKIRMISH_TRAINEES` of the others. A cheap copy already in the convoy
    covers one of them (`cheapestCopy`: the one selector, also the skirmish prep's take: cheapest per
@@ -57,6 +58,11 @@ story chapter and the skirmishes after it; "before" is the same bot with the sto
 - **Ch12 start (the buy).** The prep stocked one Iron Lance for 360 gold (3,475 to 1,455; 1,815 without it)
   and gave it to the convoy. The first skirmish (trainees 24 and 34) cost 751 either way: the fighter it
   was for did not train there.
+- **Ch12 start, with the worn-cheap rule (d8da56fe).** Unit 34 held a Javelin at 8 of 20 uses (20 a use)
+  beside a Heavy Spear (75 a use): the Javelin counted as its cheap lance, `costlier` kept the Spear
+  beside a spent one, and 375 of the 751 was the Spear. A cheap weapon under `M.SPARE` of a full one no
+  longer covers its type. The prep stocked an Iron Sword (460) beside the lance and anima copy (3,475 to
+  435), and the first skirmish cost **352** (751 before).
 - **Ch11 start (the buy).** The prep stocked an Iron Lance (360) and an Iron Sword (460): 3,635 left
   against 4,455 without. Both skirmishes cost the same, 1,807 and 1,075: the stocked units (32 and 17)
   were not the skirmish's (22, 8, then 12).
