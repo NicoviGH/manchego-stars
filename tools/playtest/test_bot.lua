@@ -16544,6 +16544,19 @@ do
     local wall = B.unarm({ lonely2, stronger }, { cheapCopy }, { 2 })
     check(#wall == 1 and wall[1].why:find("wall", 1, true) ~= nil, true,
           "fetch: a unit that does not fight takes nothing, its weapons go to the wall")
+    -- a full bag whose costly weapon cannot go (a nearly broken cheap pick would not replace it):
+    -- no room for the pick, so nothing is taken and the bag is as ADR 0527 left it
+    local spentPick = w(0x14, 2, IRON)
+    spentPick.usable = nil
+    spentPick["for"] = { [1] = { usable = true } }
+    local packed = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
+                     items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }), w(0x71, 3, { kind = "other" }),
+                               w(0x72, 3, { kind = "other" }), w(0x73, 3, { kind = "other" }) } }
+    check(#B.unarm({ packed }, { spentPick }, { 1 }, function(id, away, added)
+        if 5 - #away + #(added or {}) > 5 then error("the strike read is asked to hold a sixth item") end
+        return 1
+    end), 0,
+          "fetch: a pick with no room (the Silver Lance stays beside a spent one) is not taken")
     -- a full bag: the Silver Lance goes first, so the Iron Lance has its slot
     local crowded = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
                       items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }), w(0x71, 3, { kind = "other" }),

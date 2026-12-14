@@ -1547,6 +1547,15 @@ function M.unarm(party, convoy, trainees, answered)
                 view[#view + 1] = held[i]
             end
             local away = costlier(view)
+            -- a pick the bag has no room for, even after the weapons that go, is not taken: the
+            -- fighter keeps its bag as ADR 0527 would have it
+            local leaving = 0
+            for _, it in ipairs(bag) do
+                if away[it] then leaving = leaving + 1 end
+            end
+            if #bag - leaving + #picks > Board.ITEM_COUNT then
+                picks, held, away = {}, {}, costlier(bag)
+            end
             -- ... unless the cheap ones answer fewer of the band's units than the whole bag does
             -- (`answered`: the strike read, api.needs: the enemy demands the unit's strike kills,
             -- holding the picks and without what goes)
