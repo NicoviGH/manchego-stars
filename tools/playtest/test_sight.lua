@@ -2227,6 +2227,26 @@ do
     check(tile(3, 3), "none", "arrivalTile: the 3x3 full, nowhere")
 end
 
+-- The unit map and the red slots as the game lays them, over `m`: gBmMapSize W x H, one pool of
+-- (h + 4) row pointers and (w + 2)-wide rows per name in `maps` (gBmMapUnit first; the handle on
+-- the third pointer, as bmUnitMap), and gUnitLookup pointing id 0x81 + k at SYM.gUnitArrayRed +
+-- k * UNIT_SIZE for the 50 red slots. `at` is the first free RAM for the pools. -> cell(x, y, name),
+-- the address of that map's (x, y) (the unit map's by default).
+local function laidBoard(m, SYM, W, H, maps, at)
+    local data = {}
+    m.w16(SYM.gBmMapSize, W); m.w16(SYM.gBmMapSize + 2, H)
+    for i, name in ipairs(maps) do
+        local rows = at + (i - 1) * 0x400
+        data[name] = at + 0x10000 + (i - 1) * 0x1000
+        for r = 0, H + 3 do m.w32(rows + r * 4, data[name] + r * (W + 2)) end
+        m.w32(SYM[name], rows + 8)
+    end
+    for k = 0, 0x31 do
+        m.w32(SYM.gUnitLookup + (0x81 + k) * 4, SYM.gUnitArrayRed + k * Board.UNIT_SIZE)
+    end
+    return function(x, y, name) return data[name or "gBmMapUnit"] + (y + 2) * (W + 2) + x end
+end
+
 -- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot
 -- (the one BuildAiUnitList walks), under that slot's index, on its load tile in the unit map, and
 -- plays in the phase without asking the memory (M.plays); a second one on the same tile lands on
@@ -2238,13 +2258,7 @@ do
     local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
                   gBmMapSize = 0x03006000, gItemData = 0x08840000 }
     local B = Board.bind(m, SYM)
-    local ROWS = 0x02100000
-    m.w16(SYM.gBmMapSize, 10); m.w16(SYM.gBmMapSize + 2, 10)
-    m.w32(SYM.gBmMapUnit, ROWS)
-    for y = 0, 9 do m.w32(ROWS + y * 4, ROWS + 0x100 + y * 16) end
-    for k = 0, 0x31 do
-        m.w32(SYM.gUnitLookup + (0x81 + k) * 4, SYM.gUnitArrayRed + k * Board.UNIT_SIZE)
-    end
+    local cellAt = laidBoard(m, SYM, 10, 10, { "gBmMapUnit" }, 0x02100000)
     local CHAR = 0x08801000
     m.w32(SYM.gUnitArrayRed, CHAR)                      -- slot 0x81 holds a unit already
     local words = {}
@@ -2256,7 +2270,6 @@ do
     end
     local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
                   write32 = jw(m.w32, m.u32) }
-    local function cellAt(x, y) return m.u8(m.u32(ROWS + y * 4) + x) end
     local bag = { { id = 0x2D, uses = 30 } }
     local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1], items = bag },
                    { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[3] } }
@@ -2265,9 +2278,9 @@ do
     local a, b = stood[1], stood[2]
     local addr = m.u32(SYM.gUnitLookup + 0x82 * 4)
     check(string.format("%X %X %X %d,%d %X", a.id, m.u32(addr), m.u8(addr + 0x0B), m.u8(addr + 0x10),
-                        m.u8(addr + 0x11), cellAt(3, 4)), "82 8801000 82 3,4 82",
+                        m.u8(addr + 0x11), m.u8(cellAt(3, 4))), "82 8801000 82 3,4 82",
           "standArrivals: the first free red slot, its index, the load tile, the unit map")
-    check(string.format("%X %d,%d %X", b.id, b.x, b.y, cellAt(2, 3)), "83 2,3 83",
+    check(string.format("%X %d,%d %X", b.id, b.x, b.y, m.u8(cellAt(2, 3))), "83 2,3 83",
           "standArrivals: a held load tile lands it on the first free tile of the 3x3")
     check(byId[0x82] == a and a.standIn == true and a.arrival == nil, true,
           "standArrivals: its record joins the phase's units as a stand-in, never an arrival turn")
@@ -2278,7 +2291,7 @@ do
     check(Sight.plays({ id = 0x90 }, function() return false end, nil, nil), false,
           "plays: an unseen, unremembered red plays not")
     for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
-    check(m.u32(addr) .. " " .. cellAt(3, 4) .. " " .. cellAt(2, 3), "0 0 0",
+    check(m.u32(addr) .. " " .. m.u8(cellAt(3, 4)) .. " " .. m.u8(cellAt(2, 3)), "0 0 0",
           "standArrivals: the journal empties the slots and the cells again")
     -- every red slot held: none is stood
     for k = 0, 0x31 do m.w32(SYM.gUnitArrayRed + k * Board.UNIT_SIZE, CHAR) end
@@ -5707,18 +5720,9 @@ do
         rawset(t, k, nextFn); fnName[nextFn] = k
         return nextFn
     end })
-    -- the maps: 8 x 8, rows per pool as the game lays them (bmUnitMap's)
     local W, H = 8, 8
-    m.w16(RAM.gBmMapSize, W); m.w16(RAM.gBmMapSize + 2, H)
-    for i, name in ipairs({ "gBmMapUnit", "gBmMapHidden", "gBmMapFog", "gBmMapTerrain", "gBmMapMovement" }) do
-        local rows, data = 0x02100000 + (i - 1) * 0x400, 0x02200000 + (i - 1) * 0x1000
-        for r = 0, H + 3 do m.w32(rows + r * 4, data + r * (W + 2)) end
-        m.w32(RAM[name], rows + 8)
-    end
-    local function cellOf(x, y) return 0x02200000 + (y + 2) * (W + 2) + x end
-    for k = 0, 0x31 do
-        m.w32(RAM.gUnitLookup + (0x81 + k) * 4, RAM.gUnitArrayRed + k * Board.UNIT_SIZE)
-    end
+    local cellOf = laidBoard(m, RAM, W, H, { "gBmMapUnit", "gBmMapHidden", "gBmMapFog", "gBmMapTerrain",
+                                             "gBmMapMovement" }, 0x02100000)
     local BLUE = RAM.gUnitArrayBlue
     m.w32(RAM.gUnitLookup + BLUE_ID * 4, BLUE)
     m.w32(BLUE, 0x08801000); m.w32(BLUE + 4, 0x08807000)
@@ -5763,6 +5767,8 @@ do
                 at = at + 24
             end
         else
+            -- a direct call's pc is the function's own address (call() clears the thumb bit),
+            -- and lr names the loop with it set; a list entry carries the thumb bit (above)
             loop = cpu.read("lr") & ~1
             local f = hook[fnName[pc]]
             cpu.write("r0", f and f() or 0)
@@ -5795,12 +5801,17 @@ do
     end
     -- the exchange as the simulation plays it (M.known's breakpoints need the emulator): 8 HP dealt
     -- for certain, nothing back
-    local known = Sight.known
-    Sight.known = function()
+    local function played()
         return { { [8] = 1 }, { [0] = 1 }, { { p = 1, dealt = 8, back = 0 } }, wear = {} }
     end
-    local function play(due, hp)
+    -- one play of the second phase with the exchange stubbed (and `without` = a Sight function
+    -- made to do nothing), both put back whether it returns or raises
+    local function play(due, hp, without)
+        local known, stand = Sight.known, Sight.standArrivals
+        Sight.known = played
+        if without == "standArrivals" then Sight.standArrivals = function() return {} end end
         local ok, out = pcall(strikes, due, hp)
+        Sight.known, Sight.standArrivals = known, stand
         assert(ok, out)
         return out
     end
@@ -5808,28 +5819,20 @@ do
         local t = out[1]
         return #out .. (t and (" " .. t.enemy .. ">" .. t.target) or "")
     end
-    local out = play(wave)
-    Sight.known = known
-    check(who(out), "1 129>1", "nextPhase: a red-phase wave due strikes the blue in the second phase")
-    Sight.known = function()
-        return { { [8] = 1 }, { [0] = 1 }, { { p = 1, dealt = 8, back = 0 } }, wear = {} }
-    end
+    check(who(play(wave)), "1 129>1", "nextPhase: a red-phase wave due strikes the blue in the second phase")
     -- a blue-phase wave lands before the army's reply and is on the field at the phase's start
     local early = { { charId = WAVE_CHAR, classId = 9, level = 1, x = 3, y = 2, words = words,
                       eventTurn = 5, phase = Sight.PHASES[1] } }
     check(who(play(early)), "1 129>1", "nextPhase: a blue-phase wave of the next turn strikes too")
     -- the die the planner reads: a blue at the blow's damage is killed by the wave's strike
-    local kill = play(wave, 8)
-    check(kill[1] and kill[1].dies, 1, "nextPhase: the wave's strike kills a blue at the damage's HP")
-    check(who(play(wave, 9)) .. " " .. tostring(play(wave, 9)[1].dies), "1 129>1 nil",
-          "nextPhase: one HP over the damage, the die reads no death")
+    local kill = play(wave, 8)[1]
+    check(kill and kill.dies, 1, "nextPhase: the wave's strike kills a blue at the damage's HP")
+    local spared = play(wave, 9)[1]
+    check(spared and (spared.dies or 0), 0, "nextPhase: one HP over the damage, the die reads no death")
     -- the controls: no wave due, a wave not stood, none of them strikes
     check(who(play({})), "0", "nextPhase control: no wave due, no strike")
-    local stand = Sight.standArrivals
-    Sight.standArrivals = function() return {} end
-    check(who(play(wave)), "0", "nextPhase control: a wave due but not stood in strikes nothing")
-    Sight.standArrivals = stand
-    Sight.known = known
+    check(who(play(wave, nil, "standArrivals")), "0",
+          "nextPhase control: a wave due but not stood in strikes nothing")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))
