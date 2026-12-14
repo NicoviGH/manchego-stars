@@ -1281,6 +1281,27 @@ do
                           playWays = { { p = 1, plan = "c", dead = {} } } }
     local rr = Planner.playoutRow(withRecruit, {}, function() return { dead = { [3] = true } } end)
     check(rr.deaths .. "/" .. rr.over, "4/0", "playoutRow: a pending recruit's death counts")
+    -- the recruit our own strike fells meets no die: it counts as a loss per die all the same
+    -- (ADR 0533); a plan that kills her is no plan without a death
+    local struck = { protected = st.protected, recruitHit = { [3] = 0.75 },
+                     playWays = { { p = 1, plan = "d", dead = {} } } }
+    local sr = Planner.playoutRow(struck, {}, function() return { dead = {} } end)
+    check(sr.deaths, 3, "playoutRow: a recruit our blow fells counts on every die")
+    local die = 0
+    local keeps = Planner.playoutRow({ protected = st.protected, playWays = struck.playWays }, {},
+                                     function()
+        die = die + 1
+        return { dead = die == 1 and { [1] = true } or {} }
+    end)
+    check(Planner.playoutPick({ sr, keeps }), keeps,
+          "playoutPick: one unit lost on one die beats a recruit felled on three")
+    -- a recruit already in st.pending that the strike fells is dead on that die once, not also
+    -- as the phase's dead: 3 dice felled and 1 left to the phase, 4 deaths, not 7
+    local both = Planner.playoutRow({ protected = st.protected, pending = { { id = 3, charId = 30 } },
+                                      recruitHit = { [3] = 0.75 },
+                                      playWays = { { p = 1, plan = "e", dead = {} } } }, {},
+                                    function() return { dead = { [3] = true } } end)
+    check(both.deaths, 4, "playoutRow: a recruit felled by the strike is not also the phase's death")
     local bad = Planner.playoutRow(st, {}, function() return { ended = "timeout" } end)
     check(bad.failed, "timeout", "playoutRow: a failed playout stops the row")
     local r1, r2, r3 = { over = 0, deaths = 2 }, { over = 0, deaths = 1 }, { over = 1, deaths = 0 }
