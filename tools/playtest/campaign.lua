@@ -442,7 +442,15 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
                 if p.convoy then
                     local give = { act = "give", unit = p.unit, item = p.item, uses = p.uses,
                                    why = "stocked for the skirmish" }
-                    if api.give(give) then team.supply[#team.supply + 1] = give end
+                    local sent, gwhy = api.give(give)
+                    if sent then
+                        team.supply[#team.supply + 1] = give
+                    else
+                        -- the weapon stays in the buyer's bag: say so in the record and the log
+                        team.shop.bought[#team.shop.bought].stored = false
+                        api.log(string.format("campaign: stock: 0x%02X's item 0x%X was not stored in "
+                            .. "the convoy (%s): it stays in the bag", p.unit, p.item, tostring(gwhy)))
+                    end
                 end
             end
         end
@@ -457,25 +465,6 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     local stock = api.stock()
     -- a skirmish's fighters are also bought a cheap weapon of a type held only costly (ADR 0527)
     local cheap = unarm and Bot.fighters(fielded, unarm) or nil
-    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0534): the stop after the
-    -- chapter fights when the carried team has a trainee (M.skirmishTrainees), with the trainees
-    -- (benched ones too) and the armed escort (Bot.fighters). Each is owed a cheap weapon of a
-    -- type it holds only costly: one waiting in the convoy, else bought last of all. A story
-    -- chapter's shop may be the last open one before the band or the tower floor.
-    local stocking
-    if not style.skirmish and not unarm and carried and api.growth and convoy then
-        local trainees = M.skirmishTrainees(Bot, api.growth(), carried)
-        if trainees then
-            local now, stored, others = fieldedNow(true)
-            local want, fighters = Bot.fighters(now, trainees.ids), {}
-            for _, list in ipairs({ now, others }) do
-                for _, u in ipairs(list) do
-                    if want[u.charId] then fighters[#fighters + 1] = u end
-                end
-            end
-            stocking = { fighters = fighters, convoy = stored or {} }
-        end
-    end
     local gap = Bot.wanted(stock, fielded, short, cheap) - gold0
     while gap > 0 do
         local weighed, stored = fieldedNow(true)
@@ -501,6 +490,25 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         gap = Bot.wanted(stock, fielded, short, cheap) - api.gold()
     end
     local gold1 = api.gold()
+    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0534): the stop after the
+    -- chapter fights when the carried team has a trainee (M.skirmishTrainees). It cannot tell who
+    -- (the replay's lists, before and after the chapter, differed in two of three starts), so
+    -- the stock is by weapon type for every unit able to fight, fielded or benched (a trainee is any unit behind the carried team's curve), the armed escort named
+    -- (Bot.keeper) and SKIRMISH_TRAINEES the count of the rest the shop covers. Read here, after
+    -- the sales above, so the bags and the convoy are what the shop buys against.
+    local stocking
+    if not style.skirmish and not unarm and carried and api.growth and convoy
+            and M.skirmishTrainees(Bot, api.growth(), carried) then
+        local now, stored, others = fieldedNow(true)
+        local fighters = {}
+        for _, list in ipairs({ now, others }) do
+            for _, u in ipairs(list) do
+                if u.fights ~= false then fighters[#fighters + 1] = u end
+            end
+        end
+        stocking = { fighters = fighters, escort = Bot.keeper(now, {}),
+                     limit = M.SKIRMISH_TRAINEES, convoy = stored or {} }
+    end
     local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap, stocking))
     if not ok then return nil, why, team end
     local after = fieldedNow(false)

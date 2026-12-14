@@ -534,6 +534,24 @@ local function cheapCopyFor(it, charId)
     return fightingFor(it, charId) and (it.might or 0) > 0 and useCost(it) < M.COSTLY_USE
 end
 
+-- The slot in `pool` (convoy weapons) of the cheap copy of type `t` that `charId` takes: the
+-- cheapest by what a use costs, the most uses breaking a tie (the first slot after that), among the
+-- copies with at least M.SPARE of a full weapon left: a nearly spent one does not make the dear
+-- weapon of its type go (`costlier` keeps the dear one beside it), so the fighter would hold both.
+-- The one selector for the convoy's stock: the story prep's count of copies waiting (M.shop's `stocking`)
+-- and the skirmish prep's take (stockedFor) read the same copy, so a copy counted is the copy taken.
+local function cheapestCopy(pool, charId, t)
+    local best
+    for i, it in ipairs(pool) do
+        if it.type == t and cheapCopyFor(it, charId) and it.uses >= M.SPARE * fullUses(it)
+                and (not best or useCost(it) < useCost(pool[best])
+                    or (useCost(it) == useCost(pool[best]) and it.uses > pool[best].uses)) then
+            best = i
+        end
+    end
+    return best
+end
+
 -- The weapon types a bag holds only in costly weapons (M.COSTLY_USE a use up), in name order: the
 -- ones a skirmish fighter is owed a cheap weapon of (ADR 0527). The one owner of that test.
 local function costlyOnly(items)
@@ -803,8 +821,9 @@ end
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
 -- second value; nil: no keys bought) is bought after the arms. `cheap` (M.fighters; nil: none) is a
 -- skirmish's: the units that fight it are also bought a cheap weapon of a type they hold only
--- costly. `stocking` ({ fighters = units, convoy = items }; nil: none) is a story prep's, when a
--- skirmish may follow it: the convoy is stocked last of all, after the keys, with the gold and
+-- costly. `stocking` ({ fighters = units, escort = charId|nil, limit = n, convoy = items }; nil: none)
+-- is a story prep's, when a skirmish may follow it: the convoy is stocked last of all, after the
+-- keys, by type (ADR 0534: `limit` trainees and the escort a type), with the gold and
 -- the bag room the rest left (ADR 0534). M.wanted and M.armsWanted never pass it, so no sale
 -- is made to pay for it.
 function M.shop(gold, stock, party, short, cheap, stocking)
@@ -874,32 +893,50 @@ function M.shop(gold, stock, party, short, cheap, stocking)
             want = want - math.max(1, bought.maxUses or 1)
         end
     end
-    -- The convoy's stock (ADR 0534): each fighter of the skirmish that may follow (`stocking.fighters`,
-    -- fielded or benched) holding a type only costly is owed one cheap weapon of it, from the
-    -- convoy when a cheap copy of the type waits there that it can use (one copy, one fighter),
-    -- else bought. A buy is made by the fielded unit with the most room and marked `convoy`: the
-    -- harness gives it to the convoy, where the skirmish's prep (M.unarm) hands it to its fighter.
+    -- The convoy's stock (ADR 0534), by weapon TYPE, not by a predicted unit: the story prep cannot
+    -- tell which units the skirmish after the chapter will train (the replay's lists differed in
+    -- two of three starts), so it stocks for the carried fighters who could be one
+    -- (`stocking.fighters`, fielded or benched; `stocking.escort` first). For each type some of them
+    -- hold only costly, the first `stocking.limit` of the fighters owed it (the skirmish's trainees)
+    -- and the escort, if it is owed it, are covered: a cheap copy waiting in the convoy covers one
+    -- (the one selector, cheapestCopy), else one is bought by the fielded unit with the most room
+    -- and marked `convoy`: the harness gives it to the convoy, where the skirmish's prep (M.unarm)
+    -- hands it to whoever the stop really trains. A copy left over stays there for a later skirmish.
     if stocking then
         why = "stock"
         local pool = copyList(stocking.convoy)
         local space = Board.CONVOY_ITEM_COUNT - #stocking.convoy
+        local owed, types = {}, {}
         for _, f in ipairs(stocking.fighters) do
+            -- cheapWants reads `canUse`: a unit without it is owed nothing, never an error
             for _, s in ipairs(cheapWants(f, stock, {})) do
-                local waiting
-                for k, it in ipairs(pool) do
-                    if it.type == s.type and cheapCopyFor(it, f.charId) then waiting = k break end
-                end
-                if waiting then
-                    table.remove(pool, waiting)
-                elseif space > 0 then
-                    for _, o in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
-                        local before = #out
-                        buy(o.u, s)
-                        if #out > before then
-                            out[#out].convoy, out[#out].uses = true, s.maxUses
-                            space = space - 1
-                            break
+                if not owed[s.type] then owed[s.type] = {}; types[#types + 1] = s.type end
+                table.insert(owed[s.type], { f = f, s = s })
+            end
+        end
+        table.sort(types)
+        local unbuyable = {}   -- the stock items no unit could buy now (gold or room): not asked again
+        for _, t in ipairs(types) do
+            local trainees = 0
+            for _, o in ipairs(owed[t]) do
+                local escort = o.f.charId == stocking.escort
+                if escort or trainees < stocking.limit then
+                    if not escort then trainees = trainees + 1 end
+                    local waiting = cheapestCopy(pool, o.f.charId, t)
+                    if waiting then
+                        table.remove(pool, waiting)
+                    elseif space > 0 and not unbuyable[o.s.item] then
+                        local bought
+                        for _, r in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                            local before = #out
+                            buy(r.u, o.s)
+                            if #out > before then
+                                out[#out].convoy, out[#out].uses = true, o.s.maxUses
+                                space, bought = space - 1, true
+                                break
+                            end
                         end
+                        unbuyable[o.s.item] = not bought or nil
                     end
                 end
             end
@@ -1451,14 +1488,7 @@ end
 local function stockedFor(L, charId)
     local picks = {}
     for _, t in ipairs(costlyOnly(L.bags[charId])) do
-        local best
-        for i, it in ipairs(L.pool) do
-            if it.type == t and cheapCopyFor(it, charId)
-                    and (not best or useCost(it) < useCost(L.pool[best])
-                        or (useCost(it) == useCost(L.pool[best]) and it.uses > L.pool[best].uses)) then
-                best = i
-            end
-        end
+        local best = cheapestCopy(L.pool, charId, t)
         if best then picks[#picks + 1] = best end
     end
     table.sort(picks, function(x, y) return x > y end)
@@ -1547,15 +1577,8 @@ function M.unarm(party, convoy, trainees, answered)
                 view[#view + 1] = held[i]
             end
             local away = costlier(view)
-            -- a pick the bag has no room for, even after the weapons that go, is not taken: the
-            -- fighter keeps its bag as ADR 0527 would have it
-            local leaving = 0
-            for _, it in ipairs(bag) do
-                if away[it] then leaving = leaving + 1 end
-            end
-            if #bag - leaving + #picks > Board.ITEM_COUNT then
-                picks, held, away = {}, {}, costlier(bag)
-            end
+            -- every pick is healthy (stockedFor), so the dear weapon of its type goes beside it
+            -- (`costlier`): the bag never holds more than it did, and a pick always has its slot
             -- ... unless the cheap ones answer fewer of the band's units than the whole bag does
             -- (`answered`: the strike read, api.needs: the enemy demands the unit's strike kills,
             -- holding the picks and without what goes)

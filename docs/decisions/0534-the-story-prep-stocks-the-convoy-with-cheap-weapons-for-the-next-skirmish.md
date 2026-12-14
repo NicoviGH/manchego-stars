@@ -13,28 +13,36 @@ type among what the army already holds, and buys the missing cheap weapon only a
 world map has no shop open at most of those preps (the skirmish after Ch9 of the 0527 replay: Seth fought
 with a Silver Lance and a Zanbato because no Iron one was ever bought). This closes that half:
 
-1. **Stocking, at a story prep** (`campaign.lua` `between`, `prep.lua` `M.shop`'s `stocking`). When the
-   carried team has a trainee (`M.skirmishTrainees`, the test the stop itself applies, so a skirmish may
-   follow), the shop stocks the convoy: each fighter of that skirmish (`M.fighters`: the trainees, benched
-   ones too, and the armed escort) holding a weapon type only in costly weapons (`costlyOnly`: every one at
-   `M.COSTLY_USE` a use up, the one owner of the test `cheapWants` also reads) is owed one cheap weapon of
-   the type: the cheapest by `usePrice` (`Sight.usePriceOf`) the fighter can use that is not costly. A cheap
-   copy already in the convoy that the fighter can use (`cheapCopyFor`: its `for` read, Mt above 0, under
-   `M.COSTLY_USE`) is the fighter's, and one copy serves one fighter; only a fighter with none is bought one.
-   The fielded unit with the most room buys it and `purchase` gives it to the convoy (`p.convoy`); a full
-   convoy buys none, and a convoy that refuses leaves it in the buyer's bag.
+1. **Stocking, at a story prep, by weapon type** (`campaign.lua` `between`, `prep.lua` `M.shop`'s
+   `stocking`). When the carried team has a trainee (`M.skirmishTrainees`, the test the stop itself
+   applies, so a skirmish may follow), the shop stocks the convoy. It does not predict who the stop will
+   train: the prep reads the growth before the chapter, the stop after it, and in the replay the two
+   lists differed in 2 of the 3 starts, so a copy bought for a predicted unit was wasted. Instead every
+   unit able to fight (fielded or benched; a trainee is any unit behind the carried team's curve) that
+   holds a weapon type only in costly weapons (`costlyOnly`: every one at `M.COSTLY_USE` a use up, the
+   one owner of the test `cheapWants` also reads) is owed one cheap weapon of the type (the cheapest by
+   `usePrice` it can use that is not costly), and per type the shop covers the armed escort
+   (`M.keeper`) and at most `M.SKIRMISH_TRAINEES` of the others. A cheap copy already in the convoy
+   covers one of them (`cheapestCopy`: the one selector, also the skirmish prep's take: cheapest per
+   use, then the most uses, with at least `M.SPARE` of a full weapon left); only the rest are bought.
+   The fielded unit with the most room buys a copy and `purchase` gives it to the convoy (`p.convoy`);
+   a full convoy buys none, and a convoy that refuses leaves it in the buyer's bag, said in the log and
+   as `stored = false` in the shop record. The convoy and the bags are read after the sales, just before
+   the shop buys. A copy left over stays in the convoy for a later skirmish, so none is wasted.
 2. **The budget is what the plan left.** The stocking is the last step of `M.shop`, after the arms,
    the Vulneraries and the keys, with the gold and the bag room they left, and `M.wanted` /
    `M.armsWanted` never see it, so no sale (ADRs 0513, 0524) is made to pay for it. It comes before the
    hoard's upgrades, which spend what is above the reserve; a cheap weapon is 360 to 600 gold, and the
    reserve counts it as spent.
-3. **The skirmish's prep takes it** (`M.unarm`, `stockedFor`). A fighter holding a type only costly takes
-   the convoy's cheapest cheap copy it can use. The pick is read as held by the rule that puts the costlier
-   weapons away (so the Silver Sword goes beside an Iron Sword taken) and by the strike read (`answered`:
-   `api.needs`' `arms` carries the picks, its `gives` the weapons that go), which keeps the whole bag when
-   the cheap one answers fewer of the band. The weapons that go leave first, so a full bag has the slot; a
-   pick that fits in no case (a full bag whose costly weapon cannot go) is not taken. The 0527 spare for
-   the escort reads the same `cheapCopyFor`.
+3. **The skirmish's prep takes it** (`M.unarm`, `stockedFor`). Whoever the stop really trains, holding a
+   type only costly, takes the convoy's `cheapestCopy` of it. The pick is read as held by the rule that
+   puts the costlier weapons away (so the Silver Sword goes beside an Iron Sword taken) and by the
+   strike read (`answered`: `api.needs`' `arms` carries the picks, its `gives` the weapons that go),
+   which keeps the whole bag when the cheap one answers fewer of the band. The weapons that go leave
+   first, so a full bag has the slot. A copy under `M.SPARE` of a full weapon is not a pick (`costlier`
+   keeps the dear weapon beside a spent one, so the fighter would hold both); with only healthy picks
+   the dear weapon of each pick's type always goes, so a pick always has its slot and no capacity check
+   is needed. The 0527 spare for the escort reads the same `cheapCopyFor`.
 
 **The replay** (ADR 0430: the three starts of one campaign; store `sim/vanilla/c25b145e3745`,
 `chp4-l828-g764-cs-s4003`, each resumed at a start with `--start-only` the next one, one attempt: the
@@ -52,10 +60,8 @@ story chapter and the skirmishes after it; "before" is the same bot with the sto
 - **Ch11 start (the buy).** The prep stocked an Iron Lance (360) and an Iron Sword (460): 3,635 left
   against 4,455 without. Both skirmishes cost the same, 1,807 and 1,075: the stocked units (32 and 17)
   were not the skirmish's (22, 8, then 12).
-So the take is shown to cut a skirmish's weapon gold; the buy is shown to spend 360 to 820 gold of a
-story prep's, and it has not yet been shown to pay back: the story prep's trainees are the ones behind the
-curve before the chapter, the stop's are the ones behind after it, and the lists differed in both starts.
-The convoy keeps what was bought for the next skirmish that needs it.
+The take is shown to cut a skirmish's weapon gold. The buy of the first version (by predicted trainee)
+spent 360 to 820 gold of a story prep's without paying back, because the prediction missed: that is why
+the stock is by type, above. The convoy keeps what was bought for the next skirmish that needs it.
 
-**Not decided here.** Whether the stocking should be narrowed to the armed escort and the first
-`M.SKIRMISH_TRAINEES` of the trainees; a tuned `M.COSTLY_USE`.
+**Not decided here.** A tuned `M.COSTLY_USE`.
