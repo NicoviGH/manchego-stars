@@ -33,5 +33,4 @@ new slot is `turned`, an ally already present stays `left`, a kill the frame the
 lost on one die to a recruit felled on three, 4 deaths not 7 when the strike's recruit is also in
 `st.pending`).
 
-**Not here.** Whether a plan over the death cap may be read as admitted to save a recruit is a weight
-on what the cap means, left to Nicolas (#845, ADR 0528).
+**Not changed (Nicolas, 2026-12-14, #845).** A plan over the unit-death cap is never read as admitted to save a recruit: a recruit is not worth the life of a unit, and the goal is a fully clean clear. A plan that trades a likely death for a recruit fails clean either way; Amelia's fix is earlier-turn positioning (#766). Do not rebuild `M.redeem`.
