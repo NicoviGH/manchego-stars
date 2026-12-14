@@ -46,6 +46,20 @@ choice follows an earlier roll.
   before, counted in `unprobed` on the phase's result. A probe costs one rest of the phase
   (a kept one, three).
 
+**Cost** (Ch13 s4003 attempt 1, the same game on both: 23 decisions, 793 judged phases; origin/main
+dc4d51bd against this branch, run back to back, CPU seconds and wall seconds a run; the machine's load
+moved 25 to 6 over the first pair and 6 to 15 over the second, so each pair is only a bound):
+
+| | CPU s | wall s | CPU s per decision | wall s per decision |
+|---|---|---|---|---|
+| main, pair 1 | 428.8 | 501.2 | 18.6 | 21.8 |
+| branch, pair 1 | 393.7 | 462.7 | 17.1 | 20.1 |
+| main, pair 2 | 416.9 | 427.1 | 18.1 | 18.6 |
+| branch, pair 2 | 465.3 | 537.2 | 20.2 | 23.4 |
+
+The two pairs move opposite ways (the branch 8% faster, then 12% slower); together 423 against 430 CPU
+seconds, which is no difference this noise can show. The probes a decision read 0.13 on this attempt.
+
 **Reach.** The "longest max range of a bag" had two owners (`s.itemReach`, `M.arrivalOf`);
 `Board.itemsReach` is the one now.
 

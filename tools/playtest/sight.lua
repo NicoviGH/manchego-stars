@@ -3027,7 +3027,7 @@ end
 -- Inside a phase's sandbox: each arrival of `list` (s.arrivalsDue's) loaded as the game's loader
 -- left it (M.standIn) into the first free red slot (GetFreeUnit's, bmunit.c) and stood on its tile
 -- (M.arrivalTile), so the phase's own AI list (BuildAiUnitList walks the red slots) holds it and it
--- decides as any red does. Its record joins `byId`, marked `standIn` (M.plays: it lands in sight,
+-- decides as any red does, its bag the arrival's (M.arrivalOf's, which the kill set-up reads). Its record joins `byId`, marked `standIn` (M.plays: it lands in sight,
 -- a fog-free chapter's), never `arrival`, which names a board unit's arrival turn for its memory
 -- key and ghost (Board.memoryKey, M.ghostOf). One with no free slot or tile is not stood: the
 -- game's loader finds no slot either. Every write is through api, so a sandbox's journal undoes it.
@@ -3043,7 +3043,8 @@ function M.standArrivals(api, byId, list)
         if f and x then
             M.standIn(api, { id = f.id, addr = f.addr, words = a.words })
             local e = { id = f.id, addr = f.addr, faction = "red", charId = a.charId,
-                        classId = a.classId, level = a.level, x = x, y = y, standIn = true }
+                        classId = a.classId, level = a.level, items = a.items, x = x, y = y,
+                        standIn = true }
             M.standOn(api, e, x, y)
             byId[f.id] = e
             out[#out + 1] = e
@@ -5342,11 +5343,18 @@ function M.new(outer)
         return table.concat(parts, ":")
     end
 
+    -- The forecast window of simulation `sim` ({ addr, args }: BattleGenerateSimulation or its
+    -- ballista twin), inside a sandbox: the actor's side as the game shows it (M.side). The one
+    -- opening of an exchange and of a prefilter's read of a blow.
+    local function forecast(call, proc, sim)
+        call({ sim, { S.InitBattleForecastBattleStats, { proc } } })
+        return M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+    end
+
     -- `teaches`: the side ("actor" or "target") that is our unit, whose experience the exchange
     -- also reads (expOf). A key's actor is in it, so a key is always read for the same side.
     local function exchange(call, proc, sim, teaches)
-        call({ sim, { S.InitBattleForecastBattleStats, { proc } } })
-        local side = M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+        local side = forecast(call, proc, sim)
         side.counter = M.side(mem, S.gBattleTarget, S.gBattleActor, proc, PROC_HITS_B)
         side.killsTarget = mem.u8(S.gBattleTarget + UNIT_HP) == 0
         local known = M.known(playedBy, battleKey(), teaches,
@@ -5772,10 +5780,8 @@ function M.new(outer)
                 local most = 0
                 for _, w in ipairs(M.weapons(api, o, sandbox) or {}) do
                     local side = sandbox(function(call2, proc)
-                        call2({ { S.BattleGenerateSimulation, { o.addr, addr, mem.u8(o.addr + UNIT_X),
-                                                                mem.u8(o.addr + UNIT_Y), w.slot } },
-                                { S.InitBattleForecastBattleStats, { proc } } })
-                        return M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+                        return forecast(call2, proc, { S.BattleGenerateSimulation,
+                            { o.addr, addr, mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y), w.slot } })
                     end)
                     most = math.max(most, M.windowWorst(side))
                 end

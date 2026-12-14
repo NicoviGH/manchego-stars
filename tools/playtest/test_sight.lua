@@ -2257,7 +2257,8 @@ do
     local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
                   write32 = jw(m.w32, m.u32) }
     local function cellAt(x, y) return m.u8(m.u32(ROWS + y * 4) + x) end
-    local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1] },
+    local bag = { { id = 0x2D, uses = 30 } }
+    local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1], items = bag },
                    { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[3] } }
     local byId = {}
     local stood = Sight.standArrivals(api, byId, wave)
@@ -2270,6 +2271,8 @@ do
           "standArrivals: a held load tile lands it on the first free tile of the 3x3")
     check(byId[0x82] == a and a.standIn == true and a.arrival == nil, true,
           "standArrivals: its record joins the phase's units as a stand-in, never an arrival turn")
+    check(a.items == bag and b.items == nil, true,
+          "standArrivals: a stand-in keeps the bag its arrival read, for the kill set-up's probe")
     check(Sight.plays(a, function() error("a stand-in asked the memory") end), true,
           "plays: a stand-in plays in the phase, the memory unasked")
     check(Sight.plays({ id = 0x90 }, function() return false end, nil, nil), false,
