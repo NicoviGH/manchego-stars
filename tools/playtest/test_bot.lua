@@ -3637,6 +3637,54 @@ do
     check(ctx.exploreGoal[0x01], nil, "hidden chest: seen gone, no goal")
 end
 
+-- test_a_retry_sends_help_with_a_goal_it_lost (#849, R9 step 2): an earlier attempt lost the
+-- (8,0) village to its holder's way (Timeline.jobWhy's "forfeited"). The retry sends its holder as
+-- before and one helper with it, the staff user before a nearer fighter, following the holder;
+-- a second such loss sends a second; no memory, or a loss the prep answers (late), sends none.
+do
+    local V = blue(0x02, 1, 4, 0)            -- the visitor
+    local H = blue(0x03, 2, 0, 3)            -- a staff user
+    local F = blue(0x04, 3, 3, 1)            -- a fighter, nearer than the staff user
+    local L = blue(0x01, 0, 0, 0)            -- the lord: never a helper
+    local E = red(0x81, 14, 9, { isBoss = true, minRange = false })
+    local function manhattan(tile)
+        local out = {}
+        for y = 0, 9 do
+            out[y] = {}
+            for x = 0, 14 do out[y][x] = math.abs(x - tile.x) + math.abs(y - tile.y) end
+        end
+        return out
+    end
+    local o = {
+        objective = { kind = "boss", gameOver = { 0x01 } },
+        field = manhattan, obstacles = {}, doors = {},
+        explorable = { { x = 8, y = 0, kind = "visit" } },
+        canExplore = { [0x02] = { ["8,0"] = "visit" } },
+        staves = { [0x03] = { { slot = 0 } } },
+    }
+    local function lost(why) return { jobs = { { key = "visit:8,0", ending = { how = "closed", why = why } } } } end
+    local function run(memory)
+        local st = style("careful")
+        st.memory = memory
+        local _, ctx = B.candidates(boardOf(L, V, H, F, E), sightOf(o), st)
+        return ctx
+    end
+    local ctx = run(nil)
+    check(ctx.exploreGoal[0x02] and ctx.exploreGoal[0x02].x, 8, "help: the visitor holds the village")
+    check(ctx.exploreGoal[0x03], nil, "help: no memory, no helper")
+    ctx = run({ attempts = { lost("forfeited") } })
+    local h = ctx.exploreGoal[0x03]
+    check(h and h.helps .. " " .. h.x .. "," .. h.y .. " " .. tostring(h.stage), "visit:8,0 4,0 true",
+          "help: one loss sends the staff user, to the holder's tile")
+    check(ctx.exploreGoal[0x04], nil, "help: one helper for one loss")
+    check(ctx.exploreGoal[0x01], nil, "help: never the lord")
+    ctx = run({ attempts = { lost("forfeited"), lost("holder_died") } })
+    local f = ctx.exploreGoal[0x04]
+    check(f and f.helps, "visit:8,0", "help: the same loss again sends a second")
+    ctx = run({ attempts = { lost("late") } })
+    check(ctx.exploreGoal[0x03], nil, "help: a late loss is the prep's, no helper")
+end
+
 -- test_a_key_holder_opens_the_door_before_a_wall: the same cut, a door at (2,0) as well as a
 -- wall: the opener uses Door; a unit with no key still strikes the wall.
 do
