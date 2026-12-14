@@ -23,12 +23,12 @@ The fresh lap (v344, all four campaigns from the Prologue) showed Ch9 stuck on s
 same goals there, and a retry never changes its setup (team identical in 558 of 558 retried pairs;
 41% of a failure repeats on the next try). Build #849's PRs in its order, then restart the lap. **Start with step 1, the job record** (timeline.lua + botrun.lua: setup, each job's holder, turn-by-turn state and how it was lost; changes no play; unit tests on a recorded Ch9 s4003 trace). Step 4 (the style) waits on the measure after steps 1-3: aggression shows no effect on clean rate today (#849's plan).
 
-**Lap v344 is PAUSED (SIGSTOP), not stopped:** montecarlo pid 85883 and mgba pids 86066-86071,
-pool `/tmp/playtest-campaign@pool-85883-62cbd312-{0..3}` (s4002 at Ch11, s4005 at Ch10, s4003 and
-s4007 just past Ch9). It plays the old bot: once R9 lands, kill it and resume from each campaign's
-Ch9 start (index 10) on the new bot. Its Ch9 traces are saved in the session scratchpad
-(`/private/tmp/claude-501/s/826582590254/ch9/`). The laps dashboard (artifact "FE8 bot laps")
-shows v344; its builder is `/private/tmp/claude-501/s/822470954528/scratchpad/lapview.py`.
+**Lap v344 was killed** (2026-12-14, Nicolas: R9 supersedes it). Its finished attempts are in
+`resume-runs.jsonl` and its saved chapter starts stay under `references/sim/vanilla/c25b145e3745/states/v344-cs-s400N/`.
+Once R9 lands, run a new lap from the Prologue (or from v344's Ch9 starts, index 10). v344's Ch9
+traces are saved in `/private/tmp/claude-501/s/826582590254/ch9/`. The laps dashboard (artifact
+"FE8 bot laps") shows v344; its builder is `/private/tmp/claude-501/s/822470954528/scratchpad/lapview.py`
+(add the new lap's tag to ARMS, SHOWN, LIVE_BOT and to the page's `groups` list).
 
 **Still owed from the lap's reading** once it runs on the new bot: chapter-by-chapter and
 recruit-by-recruit against the army-growth lap (`l828-g764-cs-s400N`, PR #824); deaths to unseen
