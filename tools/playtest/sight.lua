@@ -839,6 +839,25 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     return play(1, done0 or {}, mass0 or 1), unsplit, unprobed, probes
 end
 
+-- The reds worth a probe (ADR 0526, ADR 0532) among those after a strike that reach its target:
+-- `reach` = { { id, worst } } (their strongest blow on it, M.windowWorst), `hp` the HP a harder
+-- blow leaves it. A red whose blow takes that HP alone is the one that may switch to a kill; the
+-- others are named only when none does. Together they may still finish it: each strikes the unit
+-- the earlier blows left low (the AI picks the weakest it can hurt), and the last one kills. A
+-- sum of their blows under the HP is no way to a kill. Pure -> the ids, in order.
+function M.pilers(reach, hp)
+    local alone, all, sum = {}, {}, 0
+    for _, r in ipairs(reach) do
+        if r.worst >= hp then alone[#alone + 1] = r.id end
+        if r.worst > 0 then
+            all[#all + 1] = r.id
+            sum = sum + r.worst
+        end
+    end
+    if #alone > 0 then return alone end
+    return sum >= hp and all or {}
+end
+
 -- Whether one of the reds `cands` has no strike on unit `target` in any outcome of `main` after the
 -- `n` strikes up to and with the unit's (the ones left to switch). Pure.
 function M.unstruck(cands, main, n, target)
@@ -5816,18 +5835,17 @@ function M.new(outer)
             return blows[key]
         end
         local function killers(target, addr, hp, list, k)
-            local out = {}
+            local reach = {}
             local tx, ty = mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y)
             for j = (k or #(list or {})) + 1, #(list or {}) do
                 local o = decides(list[j])
                 if o and o.faction == "red" and o.items   -- a stand-in has no bag read: no probe
                     and math.abs(mem.u8(o.addr + UNIT_X) - tx) + math.abs(mem.u8(o.addr + UNIT_Y) - ty)
-                        <= movOf(o) + Board.itemsReach(o.items)
-                    and blowOn(o, target, addr) >= hp then
-                    out[#out + 1] = o.id
+                        <= movOf(o) + Board.itemsReach(o.items) then
+                    reach[#reach + 1] = { id = o.id, worst = blowOn(o, target, addr) }
                 end
             end
-            return out
+            return M.pilers(reach, hp)
         end
         local function strike(e, id, target, side, done, list, k)
             local addr = mem.u32(S.gUnitLookup + target * 4)

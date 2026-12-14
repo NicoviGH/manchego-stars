@@ -368,6 +368,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0527` | [A skirmish is fought with cheap weapons: the costly ones go to the convoy and come back for the story](decisions/0527-a-skirmish-is-fought-with-cheap-weapons.md) | 2026-12-13 | #764 #510 |
 | `0529` | [The fog read prices the unseen reds the chapter placed or brought on, inside each unit's death](decisions/0529-the-fog-read-prices-the-unseen-reds-the-chapter-placed-or-brought-on-inside-each-units-death.md) | 2026-12-13 | #764 #510 |
 | `0530` | [The playout judge's finalists pass over a wait-tile copy, and a fallback keeps the least-deaths plan](decisions/0530-the-playout-judges-finalists-pass-over-a-wait-tile-copy-and-a-fallback-keeps-the-least-deaths-plan.md) | 2026-12-13 | #764 #510 |
+| `0532` | [A harder blow is probed when the enemies after it could together take the unit's HP](decisions/0532-a-harder-blow-is-probed-when-the-enemies-after-it-could-together-take-the-units-hp.md) | 2026-12-14 | #764 #752 |
 
 ---
 

@@ -3192,6 +3192,22 @@ do
     check(Sight.windowWorst({ hit = 80, dmg = 8, crit = 10, hits = 1 }), 24,
           "windowWorst: a red that may crit kills a unit at 18 HP with an 8 blow")
     check(Sight.windowWorst({ hit = 0, dmg = 12, crit = 10, hits = 2 }), 0, "windowWorst: no hit, no blow")
+    -- pilers (ADR 0532): a red whose blow takes the HP alone is the one to probe; with none, the
+    -- reds that reach the unit are probed when together they could take it (the Ch13 s4003 and
+    -- Ch16 s4007 deaths: three or four enemies each struck the unit the earlier blows left low, the
+    -- last killed it, and no one of them could at the HP the first blow left); not when they could not
+    local function pile(hp, ...)
+        local reach = {}
+        for i, w in ipairs({ ... }) do reach[i] = { id = i, worst = w } end
+        return table.concat(Sight.pilers(reach, hp), ",")
+    end
+    check(pile(12, 5, 12, 3), "2", "pilers: one red that takes the HP alone is the only one named")
+    check(pile(12, 5, 4, 3), "1,2,3", "pilers: none alone, but together they could: every red that can hurt it")
+    check(pile(12, 5, 0, 3), "", "pilers: a red that cannot hurt it is not counted; 8 is short of 12")
+    check(pile(12, 5, 4, 0, 3), "1,2,4", "pilers: a red with no blow on it is left out")
+    check(pile(12), "", "pilers: no red reaches it, none")
+    check(sightSrc:find("return M.pilers(reach, hp)", 1, true) ~= nil, true,
+          "pilers: the probe's prefilter (killers) asks it")
     -- the target's HP is written through the phase's own wound(), the deciding side told
     local wrote
     Sight.hurter(function(addr, hp, decides) wrote = addr .. "/" .. hp .. "/" .. tostring(decides) end,
