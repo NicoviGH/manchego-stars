@@ -126,7 +126,6 @@ end
 
 -- ── Between chapters ─────────────────────────────────────────────────────────────────────
 
-
 -- Slot order is roster order; table.sort is not stable, so order carries its index.
 local function byLevel(units)
     local order = {}
@@ -301,6 +300,10 @@ function M.levelCurve(team)
     return levels[(#levels + 1) // 2]
 end
 
+-- A unit able to fight: the roster and growth reads set `fights` false only for a unit with no
+-- weapon rank (a healer, a dancer); nil means it fights. The one read of that flag (ADR 0534). Pure.
+function M.fights(u) return u.fights ~= false end
+
 -- units: roster entries ({ charId, level, exp, promoted, expLevel, combatGrowth, fights, heals });
 -- team: a set of the charIds the army fields or carried, whose levels make the curve. Any unit
 -- given may train, fielded or benched (a benched unit trains in a skirmish), a forced lord too:
@@ -330,7 +333,7 @@ function M.trainees(units, team)
             -- stronger that is nearly caught up
             local c = { u = u, gain = growth * (target - level), growth = growth, level = level,
                         i = i }
-            if u.fights ~= false then fighters[#fighters + 1] = c
+            if M.fights(u) then fighters[#fighters + 1] = c
             elseif u.heals and not healerUp then healers[#healers + 1] = c end
         end
     end
@@ -955,7 +958,6 @@ function M.shop(gold, stock, party, short, cheap, stocking)
     end
     return out
 end
-
 
 -- The weapons in `bag` its holder can do without, the one owner of "a spare" (takeSpares hands
 -- them to an unarmed unit, M.sales sells them for one): { { k = slot, it, key } }. A holder of

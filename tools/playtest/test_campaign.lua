@@ -2121,7 +2121,7 @@ check(table.concat(Campaign.escorts({
     { charId = 1, expLevel = 30, forced = false }, { charId = 2, expLevel = 8, forced = true },
     { charId = 3, expLevel = 12 }, { charId = 4, expLevel = 2 }, { charId = 5, expLevel = 11, fights = false },
     { charId = 6, expLevel = 10 } }, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true },
-    { 4 }, 9, 3), ","), "2,1,3", "escorts: the forced lord, then the strongest")
+    { 4 }, 9, 3, Bot.fights), ","), "2,1,3", "escorts: the forced lord, then the strongest")
 
 -- A skirmish fields SKIRMISH_TRAINEES of the trainees behind, the stop's first, and credits
 -- those alone: three behind field two, the third waits (seven weak units fielded at once lost
