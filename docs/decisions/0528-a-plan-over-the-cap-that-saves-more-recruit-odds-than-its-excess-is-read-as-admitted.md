@@ -103,3 +103,12 @@ below an admitted plan's recruit odds. Plans with no owed recruit at risk read a
 - `test_bot.lua` `playoutRow`: the strike's deaths per die, not twice with `st.pending`.
 - `test_botrun.lua`: `redeemed_plans` and the anomaly. `test_timeline.lua`: the recruit's new slot, the
   ally already present, the kill the same frame.
+
+**Replays (one each, ADR 0430), `--attempts 3 --scout` from `v332-v330-cs-s4003`, on `0368b2e7`, against the
+last numbers (`fg10`, `fg13`, before this review's fixes) and main (`fc10m`, `ac0`).**
+- Vanilla index 10: attempt 1 recruits Amelia on turn 8 (a redeemed plan), 1 death (unit 6, turn 4, rng_tail:
+  main's); attempt 2 loses her to left_map with unit 12's death over the cap (main's attempt 2 has it too);
+  attempt 3 loses her to our counter on turn 9, no death. Unchanged from `fg10`. Main: 1 death and no recruit,
+  1 death and recruited turn 11, clean and recruited turn 11. Not clean in 3 attempts; open (#766).
+- Vanilla index 13: **attempt 1 won clean, 0 deaths, 8 turns**, so the start ends there. `fg13` had 2, 3 and 1
+  deaths in three attempts; main (`ac0`) 2, 3 and 2.
