@@ -9,9 +9,16 @@ issues: [764, 752]
 # A harder blow is probed when the enemies after it could together take the unit's HP
 
 **Decided (2026-12-14, #764, #752).** ADR 0526's probe of a strike's harder blow named the later reds
-that could take the unit's HP at that blow *alone*. It now names the reds that reach the unit and
-could take it *together* when none does alone (`sight.pilers`, asked by `killers` in `stagePhase`).
-Nothing else moves: the probe, `unstruck`, `switchesToKill`, the budget and the floor are as in 0526.
+that could take the unit's HP at that blow *alone*. When none does, it now names the fewest reds that
+reach the unit and are *expected* to take it together (`sight.pilers`, asked through `sight.probeReds`
+by `killers` in `stagePhase`): the most expected blow first, their expected blows
+(`sight.windowMean`: hit chance, damage, blows, a crit's two more damages at its chance, the forecast
+window's own numbers) adding up to the HP. A sum of worst blows is no gate: many weak reds each short of
+it reach the HP only if every blow lands and crits. The probe plays that group only when it was not
+already played, that is, no way of the likelier phase has every red of the group on the unit
+(`sight.piled`; the single-red gate `unstruck` keeps its meaning), and a pile-on takes at most
+`M.PILE_PROBES` (2) of the phase's `M.HIT_PROBES` (4), so it cannot use up the budget of a red that kills
+alone. Nothing else moves: the probe, `switchesToKill`, the floor.
 
 **Why.** Four unseen-killer deaths of the v332 lap (a death at predicted 0 with the killer not among the
 plan's strikers), read off the traces' enemy phases: two are a pile-on, not one switched enemy, and
@@ -31,15 +38,17 @@ two follow a counter kill.
 ADR 0526's gate (a later red whose worst blow takes the harder blow's HP) never opens on these: no one
 red kills at the first harder blow's HP, so the snowball is never played.
 
-**What it costs.** The reds the gate reads are the ones it read (those that reach the unit, their worst
-blow from the forecast window, once a phase for a red and a unit): no new forecast. A probe still plays a
-rest of the phase, at most `M.HIT_PROBES` a phase. Ch13 s4003 attempt 1 (one attempt, 473 judged phases):
-1 probe over 15 decisions (0.07 a decision; ADR 0526 read 0.13), none past the budget.
+**What it costs.** The reds the gate reads are the ones it read (those that reach the unit, their blow
+from the forecast window, once a phase for a red and a unit): no new forecast. Measured on the same
+decisions, the branch against itself with the pile-on gate off (the behaviour of 0526), each decision
+planned both ways in one run, the order alternating, the two caches apart (Ch13 s4003 from the lap's
+saves, both attempts: 28 decisions, the same plan in all 28): 543.4 CPU seconds with the gate, 565.2
+without (0.96; the median decision 0.99; the load average moved 7 to 11 during it). The gate opened
+no probe the strict one did not: 0 probes in attempt 1, 60 in attempt 2 (18 decisions, 20 past the
+budget), on both. So on this game it is not slower, and it also changes nothing.
 
-**Not proven.** The deaths above were not replayed at their decision (a lap's game does not start again
-from a decision). Ch13 s4003 from the lap's saves, both attempts played (`attempts` 2), origin/main
-against this branch: the same games (attempt 1 won clean, attempt 2 lost unit 0x0E at turn 9), the same
-probes (0 and 60 over 18 decisions, 20 past the budget), so on this game the gate changes nothing and
-costs nothing; the CPU seconds differ with the machine's load (225.6 and 382.1 on main, 278.4 and 499.3
-on the branch, the load 5 to 20), not with work. Whether the gate prices the two pile-ons is read off the
-traces' order of blows and judged strikers, not played.
+**Not proven.** The two pile-on deaths (Ch13 s4003 attempt 2 turn 10, Ch16 s4007 attempt 1 turn 11)
+were never replayed at their decision (a lap's game does not start again from a decision), and the replay
+above shows the gate firing no differently on its game. That these deaths are priced is read off the
+traces' order of blows and judged strikers, not played, and the gate's expected blows are not shown to
+open on them.
