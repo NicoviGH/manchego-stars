@@ -554,7 +554,7 @@ end
 -- `seen` (unit slot -> charId, botrun's: every red a board showed out of fog this attempt), else the
 -- enemies in sight. The planner reads it into each unit's death, so admission prices it (ADR 0529).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
--- unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
+-- reaches(x, y): whether any of those reds may strike (x, y); unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
 -- memoised for the decision: a placed red's by its kit (class, items, level, AI), one strike a
 -- kit and tile, from the first of its reds' tiles asked (an estimate: the tile it strikes from,
 -- and stats past its level's draw, may differ).
@@ -749,7 +749,15 @@ function M.fogRead(board, sight, seen)
         if #dists == 0 then return 0 end
         return (odds(dists, hp))
     end
-    return { die = die, unseen = unseen, hidden = Board.tileSet(unseen) }
+    -- whether any unseen red read may stand within its reach of (x, y): the same region and
+    -- reach die() reads (M.arrivalFrom), with no strike asked
+    local function reaches(x, y)
+        for _, p in ipairs(threats) do
+            if M.arrivalFrom(p.a, p.unit, board.turn, x, y, p.region, held, {}) then return true end
+        end
+        return false
+    end
+    return { die = die, reaches = reaches, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
 
 -- `opts`: botrun's memory of the run (M.candidates' opts), nil for none; the context keeps what

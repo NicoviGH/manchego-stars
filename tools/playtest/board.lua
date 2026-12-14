@@ -896,6 +896,22 @@ function Board.capDie(pr) return pr.capDie or pr.die end
 -- and for a plan whose wear was not read (`wear_unread`), the next phase's own (Board.capDie)
 function Board.capDieWear(pr) return pr.capWear or Board.capDie(pr) end
 
+-- A death chance `die` composed of an independent part `part` (die = 1 - (1 - rest)(1 - part))
+-- with that part taken out: `rest`, in 0..1; `die` itself where the part is none or certain.
+function Board.without(die, part)
+    part = part or 0
+    if part <= 0 or part >= 1 then return die end
+    return math.max(0, math.min(1, (die - part) / (1 - part)))
+end
+
+-- the death stage 3 of admission reads (ADR 0529): stage 2's (Board.capDie) with the fog read's
+-- part (`fog`, the protected entry's) taken out, where no plan passes stage 2 with it; a
+-- certain fog leaves the phase's own (`bare`)
+function Board.capDieFree(pr)
+    if (pr.fog or 0) >= 1 then return pr.bare or 0 end
+    return Board.without(Board.capDie(pr), pr.fog)
+end
+
 -- whether `v` is one of `list`'s entries
 function Board.listed(list, v)
     for _, x in ipairs(list) do

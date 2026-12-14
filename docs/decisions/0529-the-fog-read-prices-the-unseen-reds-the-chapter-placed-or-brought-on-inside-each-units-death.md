@@ -57,6 +57,25 @@ turn 1. And the read could not have mattered anyway: it ranked after `value`, la
      phase.
    - **The mend reads it:** its units at risk are read on the capped death (`Board.capDie`), so
      a plan over the cap for its fog alone has the fogged unit try its other acts.
+4. **Stage 3 of admission (#843, decided on the data below).** It applies when no plan the game
+   lets be played passes stage 2 with the fog, but one passes with the fog part taken out
+   (`Board.capDieFree`, the next phase's death less its fog: `Board.without`, the one owner of
+   taking an independent part out, which botrun's `givenCounter` now calls).
+   - The decision stands at stage 3 (`restage()`), and admission keeps each plan's third
+     verdict (`admitted3`).
+   - Inside it the fog still counts in each death the rank reads (`max_die`, `sum_die`), so of
+     two plans alike up to there the one with less fog wins.
+   - With none admitted even without the fog, stage 2 stands and the fallback is ADR 0517's.
+   - The record counts these plans (`stage3_admits`), and botrun's fallback anomaly reads
+     stage 3 as it does (`Botrun.capMax`).
+   - **Why.** The case for the fog in admission is the 41 of 49 deaths where a plan passed the
+     cap with the fog, and stages 1 and 2 still choose among those. Stage 3 changes only the
+     turns where none passes with it. There the fog is an estimate spread over unseen tiles, and
+     the replay before it (`fp2`, below) fell back 14 times, each over the cap for the fog alone.
+     It cost an attempt nine turns, and neither side lost anyone.
+5. **The finalists' calm tile** (ADR 0530, #842) counts the same unseen reds. A tile is calm
+   only when no known red reaches it and the fog read's own reach read (`reaches`: the region
+   and reach `die` reads) finds no unseen one there (`Planner.calmOf`).
 
 **Why admission, not ranking (the data).** Of the 49 deaths, 41 had at least one plan the
 planner admitted that left the victim farther from the killer than the killer's own strike
@@ -113,6 +132,12 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
   the unit's tile; a green meets it; the fog is no rank key; botrun tells the sight each start
   red's tile, never an arrival's; the sight keeps it across a re-told stamp and drops it for an
   arrival in the slot.
+- Stage 3 and the calm read, each test failing with its change reverted:
+  - every plan over the cap through the fog alone is admitted at stage 3, with no fallback, and
+    the tile with less fog is played;
+  - `capMax` reads stage 3 without the fog;
+  - `stage3_admits` counts such a plan;
+  - a tile only a hidden placed red reaches is not calm.
 - More tests, from the review of #843, each failing with its change reverted: a plan that wins
   meets no fog; placed reds of another level or AI are asked apart; the mend mends a plan over
   the cap for its fog alone. Three guard tests fail when the rule they guard is removed: with no
@@ -140,5 +165,21 @@ reds where they stand, so the read will rarely tell those plans apart (estimate 
     the cap was over it for the fog alone: its death without the fog was under the cap. This is
     ADR 0400's risk, measured. The fallback still plays the least excess, the fog in it, so no
     unit died and two of three attempts cleared clean.
-  - It cost a2 nine turns. Whether a fog-only excess should fall to stage 2 (the cap without
-    the fog) rather than the fallback is left open for the next lap's numbers.
+  - It cost a2 nine turns. Stage 3 (call 4) was built on this.
+- **With stage 3 and the calm read**, the same 3 `attempts`, back to back. Branch `fp3` ran
+  from load 5.1 to 6.0; main `fp3c` (b7759e32, with #842) from 5.7 to 6.4.
+
+  | | a1 | a2 | a3 |
+  |---|---|---|---|
+  | branch | won, 14 turns, 1 death | **clean**, 13 turns | **clean**, 11 turns |
+  | main | won, 14 turns, 1 death | won, 16 turns, chest closed | **clean**, 14 turns |
+
+  - **Deaths.** Branch: 0x09, turn 9, over the cap (read 0.32, no fog on it; no plan passed
+    the cap even without the fog). Main: 0x05, turn 13, over the cap (read 0.81).
+  - **Fallback turns:** branch 1 (turn 9 of a1), main 1 (turn 13 of a1).
+  - **Admission:** stage 3 admitted 18 plans (2, 3, 13) and stage 2 two; main admitted 3 at
+    stage 2.
+  - **First clean attempt:** branch 2, main 3.
+  - **Cost:** CPU user+sys 804 s over 420 decisions against 753 s over 478. Turn 1 is the
+    same board on both sides; its 9 decisions took 26,965, 26,300 and 28,950 frames on the
+    branch against 28,184, 27,519 and 30,202 on main.

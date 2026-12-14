@@ -11349,6 +11349,48 @@ do
     check(#asked, 0, "unseen: and none of those is asked")
 end
 
+-- test_a_plan_over_the_cap_for_its_fog_alone_is_admitted_at_stage_3 (ADR 0529, #843): A has two
+-- tiles, both in a hidden placed red's reach, and nothing in sight strikes either. Every plan is
+-- over careful's cap through the fog alone, so no plan passes stages 1 or 2; with the fog taken
+-- out each passes, so stage 3 admits them, no fallback, and the fog still counts in the death the
+-- rank reads: the tile it reads less on is played.
+do
+    local A = blue(0x01, 0, 3, 3, { minRange = false })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local o = {
+        reach = { [0x01] = tiles({ 2, 1 }, { 4, 1 }) },   -- each two tiles from the fog
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function(u, e, x, y)
+            if x == 4 then return { takenDist = { [0] = 0.4, [99] = 0.6 } } end
+            return { takenDist = { [0] = 0.7, [99] = 0.3 } }
+        end,
+        enemyPhase = function() return {} end,
+    }
+    local a, plan = Planner.plan(B, boardOf(A, G), sightOf(o), style("careful"))
+    check(plan and plan.rank.admit_stage, 3, "stage 3: over the cap for the fog alone is admitted there")
+    check(plan and plan.fallback, nil, "stage 3: no fallback")
+    check(at(a), "2,1", "stage 3: the tile with less fog is played")
+end
+
+-- test_a_tile_only_a_hidden_placed_red_reaches_is_not_calm (#843, after #842): the finalists'
+-- calm tile is one no red reaches, the unseen ones the fog read prices too, through its own
+-- reach read. (1,0) is in no known red's reach but in a hidden placed red's; (9,9) in neither.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local s = sightOf({
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 1 } },
+        fogStrike = function() return { takenDist = { [0] = 1 } } end,
+    })
+    s.threat = function() return function() return 0 end end
+    local fog = B.fogRead(boardOf(A, G), s, {})
+    local calm = Planner.calmOf(s, { enemies = {}, threats = {} }, fog)
+    check(calm(1, 0), false, "calm: a tile only a hidden placed red reaches is not calm")
+    check(calm(9, 9), true, "calm: a tile no red reaches is")
+end
+
 -- test_the_fog_key_ranks_nowhere (#510 PR A step 4; ADR 0529): the fog read orders plans
 -- through each unit's death (admission, the over-cap order), never as a key of its own.
 do

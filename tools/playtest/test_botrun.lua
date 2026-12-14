@@ -2614,6 +2614,10 @@ do
     local entry = { protected = { { id = 1, die = 0.9, capDie = 0.1, capWear = 0.6 } } }
     check(Botrun.capMax(entry, 1) .. " " .. Botrun.capMax(entry, 2) .. " " .. Botrun.capMax(entry),
           "0.6 0.1 0.1", "capMax: stage 1 the wear's read, stage 2 and the default the next phase's")
+    -- stage 3 the next phase's with the fog read taken out (ADR 0529): 0.6 = 1 - 0.8 * 0.5
+    local fogged = { protected = { { id = 1, die = 0.6, capDie = 0.6, fog = 0.5, bare = 0.2 } } }
+    check(string.format("%.2f %.2f", Botrun.capMax(fogged, 3), Botrun.capMax(fogged, 2)), "0.20 0.60",
+          "capMax: stage 3 reads the death without its fog")
 end
 
 -- test_only_a_protected_death_has_a_cap (FR-009): the cap is on blue units and on units whose
@@ -2728,10 +2732,13 @@ do
             end,
         }
         Botrun.run(g.api)
-        return recordOf(g).stage2_admits
+        local r = recordOf(g)
+        return r.stage2_admits, r.stage3_admits
     end
     check(count(2), 1, "stage 2: the plan it admitted is counted")
     check(count(1), 0, "stage 2: a stage 1 plan is not")
+    check(select(2, count(3)), 1, "stage 3: the plan it admitted is counted (ADR 0529)")
+    check(count(3), 0, "stage 3: and not as stage 2's")
 end
 
 -- test_fallback_anomaly_names_its_stage (ADR 0517): the playout judge can play a plan over the cap
