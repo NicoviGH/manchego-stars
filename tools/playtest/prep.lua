@@ -528,6 +528,12 @@ local function cheapPick(it)
     return fighting(it) and (it.might or 0) > 0
 end
 
+-- A convoy weapon that is a cheap one for `charId` (ADR 0527, 0533): it fights for that unit
+-- (its `for` read, not its holder's), can hurt, and costs less than M.COSTLY_USE a use.
+local function cheapCopyFor(it, charId)
+    return fightingFor(it, charId) and (it.might or 0) > 0 and useCost(it) < M.COSTLY_USE
+end
+
 -- The weapon types a bag holds only in costly weapons (M.COSTLY_USE a use up), in name order: the
 -- ones a skirmish fighter is owed a cheap weapon of (ADR 0527). The one owner of that test.
 local function costlyOnly(items)
@@ -875,16 +881,13 @@ function M.shop(gold, stock, party, short, cheap, stocking)
     -- harness gives it to the convoy, where the skirmish's prep (M.unarm) hands it to its fighter.
     if stocking then
         why = "stock"
-        local pool = {}
-        for _, it in ipairs(stocking.convoy) do
-            if cheapPick(it) and useCost(it) < M.COSTLY_USE then pool[#pool + 1] = it end
-        end
+        local pool = copyList(stocking.convoy)
         local space = Board.CONVOY_ITEM_COUNT - #stocking.convoy
         for _, f in ipairs(stocking.fighters) do
             for _, s in ipairs(cheapWants(f, stock, {})) do
                 local waiting
                 for k, it in ipairs(pool) do
-                    if it.type == s.type and fightingFor(it, f.charId) then waiting = k break end
+                    if it.type == s.type and cheapCopyFor(it, f.charId) then waiting = k break end
                 end
                 if waiting then
                     table.remove(pool, waiting)
@@ -1455,8 +1458,7 @@ function M.fetch(party, convoy, trainees)
             for _, t in ipairs(costlyOnly(L.bags[u.charId])) do
                 local best
                 for i, it in ipairs(L.pool) do
-                    if it.type == t and cheapPick(it) and useCost(it) < M.COSTLY_USE
-                            and fightingFor(it, u.charId)
+                    if it.type == t and cheapCopyFor(it, u.charId)
                             and (not best or useCost(it) < useCost(L.pool[best])
                                 or (useCost(it) == useCost(L.pool[best]) and it.uses > L.pool[best].uses)) then
                         best = i
@@ -1564,7 +1566,7 @@ function M.unarm(party, convoy, trainees, answered)
     if keeper and held() < 2 then
         local spare
         for i, it in ipairs(L.pool) do
-            if fightingFor(it, keeper) and (it.might or 0) > 0 and useCost(it) < M.COSTLY_USE
+            if cheapCopyFor(it, keeper)
                     and (not spare or it.uses > L.pool[spare].uses) then
                 spare = i
             end

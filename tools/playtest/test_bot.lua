@@ -16479,6 +16479,7 @@ do
           "stock: a benched trainee's weapon is bought by a fielded unit")
     -- a cheap copy waiting in the convoy answers one fighter, the next is bought one
     local waiting = w(0x14, 46, IRON)
+    waiting.usable = nil   -- a convoy item has no holder: only its `for` read says who can use it
     waiting["for"] = { [1] = { usable = true }, [2] = { usable = true } }
     check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }, { waiting })), 0,
           "stock: a cheap copy in the convoy is the fighter's, nothing bought")
@@ -16510,14 +16511,17 @@ do
     -- the skirmish's prep: the fighter takes the cheap copy the convoy holds, then M.unarm puts the Silver Lance away
     local lonely2 = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
     local cheapCopy = w(0x14, 46, IRON)
+    cheapCopy.usable = nil
     cheapCopy["for"] = { [1] = { usable = true } }
     local fetched = B.fetch({ lonely2 }, { cheapCopy }, { 1 })
     check(#fetched == 1 and fetched[1].act == "take" and fetched[1].item == 0x14, true,
           "fetch: the fighter takes the stocked Iron Lance")
     local dear = w(0x14, 46, { type = "lance", cost = 60, maxUses = 30 })
+    dear.usable = nil
     dear["for"] = { [1] = { usable = true } }
     check(#B.fetch({ lonely2 }, { dear }, { 1 }), 0, "fetch: a costly convoy weapon is no cheap one")
     local sword = w(0x01, 46, { type = "sword", cost = 8, maxUses = 46 })
+    sword.usable = nil
     sword["for"] = { [1] = { usable = true } }
     check(#B.fetch({ lonely2 }, { sword }, { 1 }), 0, "fetch: a cheap weapon of another type is not taken")
     local stronger = { charId = 5, level = 20, expLevel = 20, canUse = {}, items = { w(0x02, 35) } }
