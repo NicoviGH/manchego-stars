@@ -44,6 +44,45 @@ local function u(id, charId, classId, faction, x, y, hp, fogged)
              fogged = fogged }
 end
 
+-- A recruit whose red slot empties as her own blue entry loads in another slot (vanilla Ch10's
+-- Amelia: red 155, blue 19) is turned, not left; a red that leaves with the same charId nowhere
+-- on our side still is left.
+do
+    local tl = Timeline.of({
+        phase(7, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(155, 18, 4, "red", 2, 21, 1),
+                             u(0x83, 0x52, 9, "red", 7, 7, 18) }),
+        phase(8, "enemy", { u(1, 1, 2, "blue", 0, 0, 20), u(19, 18, 4, "blue", 3, 20, 1) }),
+        phase(9, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(19, 18, 4, "blue", 3, 20, 1) }),
+    })
+    local amelia = unitOf(tl, 18)
+    check(amelia and amelia.gone and amelia.gone.how, "turned", "a recruit's new slot is no departure")
+    check(amelia and amelia.gone and amelia.gone.side, "blue", "and says its new side")
+    local gone = unitOf(tl, 0x52)
+    check(gone and gone.gone and gone.gone.how, "left", "a red with no one of its character on our side left")
+end
+
+-- An ally of the same character already on the field is no recruit: a red that leaves while a
+-- blue of its character stood there the frame before is `left`, and one felled the same frame is
+-- `killed` even with the blue slot newly loaded.
+do
+    local tl = Timeline.of({
+        phase(7, "player", { u(19, 18, 4, "blue", 3, 20, 1), u(155, 18, 4, "red", 2, 21, 1) }),
+        phase(8, "enemy", { u(19, 18, 4, "blue", 3, 20, 1) }),
+    })
+    local red
+    for _, x in ipairs(tl.units) do if x.faction == "red" then red = x end end
+    check(red and red.gone and red.gone.how, "left", "an ally already present does not make the red turned")
+    local tk = Timeline.of({
+        phase(7, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(155, 18, 4, "red", 2, 21, 1) }),
+        { t = "fell", turn = 7, phase = "enemy",
+          fell = { { id = 155, charId = 18, faction = "red", killer = 1, killerId = 1 } } },
+        phase(8, "enemy", { u(1, 1, 2, "blue", 0, 0, 20), u(19, 18, 4, "blue", 3, 20, 1) }),
+    })
+    local dead
+    for _, x in ipairs(tk.units) do if x.faction == "red" then dead = x end end
+    check(dead and dead.gone and dead.gone.how, "killed", "a red felled the frame its character's blue slot loads is dead")
+end
+
 -- A red seen, one only in fog, a green recruited, a red that left, and our unit killed by a red
 -- that moved to strike: what each became, and the killer's tile.
 do

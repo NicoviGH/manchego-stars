@@ -1186,6 +1186,17 @@ function M.playoutRow(st, gameOver, play)
     -- prices it (Goals.worth: one W.death), though it is no protected unit
     for _, pr in ipairs(st.pending or {}) do ids[#ids + 1] = pr.id end
     local row = { st = st, over = 0, deaths = 0, dice = {} }
+    -- an owed recruit the plan's own strike fells meets no die (the playouts play the enemy phase
+    -- only), so it is a death on the dice its stratum falls under its chance, as the ways are
+    -- split (M.wayAt): chance p of 0.75 over 4 dice is 3 deaths, not 3 expected ones (ADR 0533;
+    -- vanilla Ch13 s4003: the judge picked Amelia's killer, 0 deaths, over the plans that kept
+    -- her, 1). Not twice with st.pending: a recruit the strike felled is dead on that die whatever
+    -- the phase reads of her.
+    local struck = {}
+    for id, p in pairs(st.recruitHit or {}) do
+        if p > 0 then struck[#struck + 1] = { id = id, p = p } end
+    end
+    table.sort(struck, function(a, b) return a.id < b.id end)
     for k = 1, M.PLAYOUT_DICE do
         local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
         local w = st.playWays[wi]
@@ -1194,9 +1205,14 @@ function M.playoutRow(st, gameOver, play)
             row.failed = r.ended
             return row
         end
-        local dead, over = {}, r.gameover == true
+        local dead, over, felled = {}, r.gameover == true, {}
+        for _, f in ipairs(struck) do
+            if (k - 0.5) / M.PLAYOUT_DICE < f.p then
+                dead[#dead + 1], felled[f.id] = f.id, true
+            end
+        end
         for _, id in ipairs(ids) do
-            if w.dead[id] or r.dead[id] then
+            if not felled[id] and (w.dead[id] or r.dead[id]) then
                 dead[#dead + 1] = id
                 if w.dead[id] and ends[id] then over = true end
             end
