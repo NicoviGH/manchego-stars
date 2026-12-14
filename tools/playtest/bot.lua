@@ -192,7 +192,7 @@
 --   purchase gold cannot cover, or a full bag has no room for, is skipped and the later ones are
 --   still tried; a unit with nothing usable in hand keeps a slot free of a Vulnerary for its arms.
 --   Bot.shop(gold, stock, party, short): then the keys `short` (Bot.supply's) still wants, then (the
---   6th argument `stocking`, a story prep's, ADR 0533) a cheap weapon for each skirmish fighter's type
+--   6th argument `stocking`, a story prep's, ADR 0534) a cheap weapon for each skirmish fighter's type
 --   held only costly, last of all.
 -- Bot.armed(unit) -> bool: it holds a weapon or staff it can use, with uses left.
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: the weapons

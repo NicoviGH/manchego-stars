@@ -437,7 +437,7 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
                 team.buys[#team.buys + 1] = p
                 team.shop.bought[#team.shop.bought + 1] = { item = p.item,
                     price = before - api.gold(), listed = p.price, for_charId = p.unit, why = p.why }
-                -- a stocked weapon goes on to the convoy, for the skirmish's fighter (ADR 0533); a
+                -- a stocked weapon goes on to the convoy, for the skirmish's fighter (ADR 0534); a
                 -- convoy that refuses it leaves it in the buyer's bag
                 if p.convoy then
                     local give = { act = "give", unit = p.unit, item = p.item, uses = p.uses,
@@ -457,7 +457,7 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     local stock = api.stock()
     -- a skirmish's fighters are also bought a cheap weapon of a type held only costly (ADR 0527)
     local cheap = unarm and Bot.fighters(fielded, unarm) or nil
-    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0533): the stop after the
+    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0534): the stop after the
     -- chapter fights when the carried team has a trainee (M.skirmishTrainees), with the trainees
     -- (benched ones too) and the armed escort (Bot.fighters). Each is owed a cheap weapon of a
     -- type it holds only costly: one waiting in the convoy, else bought last of all. A story

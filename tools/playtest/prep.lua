@@ -528,7 +528,7 @@ local function cheapPick(it)
     return fighting(it) and (it.might or 0) > 0
 end
 
--- A convoy weapon that is a cheap one for `charId` (ADR 0527, 0533): it fights for that unit
+-- A convoy weapon that is a cheap one for `charId` (ADR 0527, 0534): it fights for that unit
 -- (its `for` read, not its holder's), can hurt, and costs less than M.COSTLY_USE a use.
 local function cheapCopyFor(it, charId)
     return fightingFor(it, charId) and (it.might or 0) > 0 and useCost(it) < M.COSTLY_USE
@@ -805,7 +805,7 @@ end
 -- skirmish's: the units that fight it are also bought a cheap weapon of a type they hold only
 -- costly. `stocking` ({ fighters = units, convoy = items }; nil: none) is a story prep's, when a
 -- skirmish may follow it: the convoy is stocked last of all, after the keys, with the gold and
--- the bag room the rest left (ADR 0533). M.wanted and M.armsWanted never pass it, so no sale
+-- the bag room the rest left (ADR 0534). M.wanted and M.armsWanted never pass it, so no sale
 -- is made to pay for it.
 function M.shop(gold, stock, party, short, cheap, stocking)
     local out, room = {}, {}
@@ -874,7 +874,7 @@ function M.shop(gold, stock, party, short, cheap, stocking)
             want = want - math.max(1, bought.maxUses or 1)
         end
     end
-    -- The convoy's stock (ADR 0533): each fighter of the skirmish that may follow (`stocking.fighters`,
+    -- The convoy's stock (ADR 0534): each fighter of the skirmish that may follow (`stocking.fighters`,
     -- fielded or benched) holding a type only costly is owed one cheap weapon of it, from the
     -- convoy when a cheap copy of the type waits there that it can use (one copy, one fighter),
     -- else bought. A buy is made by the fielded unit with the most room and marked `convoy`: the
@@ -1445,7 +1445,7 @@ function M.fighters(party, trainees)
     return out
 end
 
--- The convoy's cheap weapons a skirmish fighter takes (ADR 0533, stocked at the story prep
+-- The convoy's cheap weapons a skirmish fighter takes (ADR 0534, stocked at the story prep
 -- before): for each type its bag `held` only costly, the cheapest cheap copy it can use (the most
 -- uses breaks a tie). -> the convoy's slots, `L.pool` indices, highest first.
 local function stockedFor(L, charId)
@@ -1537,7 +1537,7 @@ function M.unarm(party, convoy, trainees, answered)
         elseif isTrainee[u.charId] or u.charId == keeper then
             -- a fighter's costly weapons (ADR 0527): the convoy keeps them for the story, after it
             -- takes the cheap copy the story prep stocked there for a type it holds only costly
-            -- (ADR 0533): the picks are read as held, so the dearer weapon of their type goes
+            -- (ADR 0534): the picks are read as held, so the dearer weapon of their type goes
             local bag, picks = L.bags[u.charId], stockedFor(L, u.charId)
             local view = copyList(bag)
             local held, isPick = {}, {}

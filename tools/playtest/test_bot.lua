@@ -16414,7 +16414,7 @@ do
     local pool = { w(0x17, 30, SILVER), w(0x14, 40, IRON) }
     for _, it in ipairs(pool) do it["for"] = { [2] = { usable = true } } end
     -- (the escort holds only the Silver Lance, so it takes the cheap copy as its stocked weapon,
-    -- ADR 0533, and the Silver goes: the Iron Lance is what it holds, not the costly one)
+    -- ADR 0534, and the Silver goes: the Iron Lance is what it holds, not the costly one)
     local sp = B.unarm(keeperOnly, pool, { 1 })
     check(#sp == 2 and sp[1].act == "give" and sp[1].item == 0x17 and sp[2].act == "take" and sp[2].item == 0x14,
           true, "cheap: the escort holding only the Silver Lance takes the Iron Lance and gives the Silver up")
@@ -16466,7 +16466,7 @@ do
     check(#bought == 1 and bought[1].item == 0x14, true, "cheap: the shop buys the fighter an Iron Lance")
     check(#B.shop(10000, stock, { shopper }, nil, nil), 0, "cheap: and nothing for a story prep")
     check(#B.shop(10000, stock, { shopper }, nil, {}), 0, "cheap: nor for a unit that does not fight")
-    -- ADR 0533: a story prep stocks the convoy for the skirmish that may follow, after the keys
+    -- ADR 0534: a story prep stocks the convoy for the skirmish that may follow, after the keys
     local function stocking(fighters, convoy) return { fighters = fighters, convoy = convoy or {} } end
     local stocked = B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }))
     check(#stocked == 1 and stocked[1].item == 0x14 and stocked[1].why == "stock" and stocked[1].convoy

@@ -586,7 +586,7 @@ local function test_between_deploys_shops_promotes()
 end
 test_between_deploys_shops_promotes()
 
--- ADR 0533: a story prep a skirmish may follow (the carried team has a trainee behind its curve)
+-- ADR 0534: a story prep a skirmish may follow (the carried team has a trainee behind its curve)
 -- stocks the convoy with a cheap weapon for each of the skirmish's fighters, the trainee and the
 -- armed escort, of each type it holds only costly; with no trainee behind it buys none.
 local function test_a_story_prep_stocks_the_next_skirmish()
