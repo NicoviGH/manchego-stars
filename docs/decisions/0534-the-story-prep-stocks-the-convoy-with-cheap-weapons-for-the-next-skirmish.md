@@ -8,7 +8,7 @@ issues: [764, 693, 510]
 
 # The story prep stocks the convoy with cheap weapons for the next skirmish, and the skirmish's fighter takes them
 
-**Decided (2026-12-14, #764, #693, Nicolas).** ADR 0527 fights a skirmish with the cheapest weapon of each
+**Decided (2026-12-14, #764, #693, Nicolas; the stocking covers the armed escort plus the first `M.SKIRMISH_TRAINEES` (two) trainees: Nicolas, 2026-12-14).** ADR 0527 fights a skirmish with the cheapest weapon of each
 type among what the army already holds, and buys the missing cheap weapon only at a skirmish's own prep. A
 world map has no shop open at most of those preps (the skirmish after Ch9 of the 0527 replay: Seth fought
 with a Silver Lance and a Zanbato because no Iron one was ever bought). This closes that half:
