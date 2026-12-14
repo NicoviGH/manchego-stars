@@ -21,7 +21,7 @@ log that used to sit here is in this file's git history and on the issues.
 The fresh lap (v344, all four campaigns from the Prologue) showed Ch9 stuck on s4003 and s4007
 (12 attempts each, none clean), as v330-v332 were. It is not a regression: every lap misses the
 same goals there, and a retry never changes its setup (team identical in 558 of 558 retried pairs;
-41% of a failure repeats on the next try). Build #849's PRs in its order, then restart the lap.
+41% of a failure repeats on the next try). Build #849's PRs in its order, then restart the lap. **Start with step 1, the job record** (timeline.lua + botrun.lua: setup, each job's holder, turn-by-turn state and how it was lost; changes no play; unit tests on a recorded Ch9 s4003 trace). Step 4 (the style) waits on the measure after steps 1-3: aggression shows no effect on clean rate today (#849's plan).
 
 **Lap v344 is PAUSED (SIGSTOP), not stopped:** montecarlo pid 85883 and mgba pids 86066-86071,
 pool `/tmp/playtest-campaign@pool-85883-62cbd312-{0..3}` (s4002 at Ch11, s4005 at Ch10, s4003 and
