@@ -16413,9 +16413,11 @@ do
                          { charId = 2, level = 9, expLevel = 29, items = { w(0x17, 30, SILVER) } } }
     local pool = { w(0x17, 30, SILVER), w(0x14, 40, IRON) }
     for _, it in ipairs(pool) do it["for"] = { [2] = { usable = true } } end
+    -- (the escort holds only the Silver Lance, so it takes the cheap copy as its stocked weapon,
+    -- ADR 0534, and the Silver goes: the Iron Lance is what it holds, not the costly one)
     local sp = B.unarm(keeperOnly, pool, { 1 })
-    check(#sp == 1 and sp[1].act == "take" and sp[1].item == 0x14, true,
-          "cheap: the escort's spare is the Iron Lance, not the costly one")
+    check(#sp == 2 and sp[1].act == "give" and sp[1].item == 0x17 and sp[2].act == "take" and sp[2].item == 0x14,
+          true, "cheap: the escort holding only the Silver Lance takes the Iron Lance and gives the Silver up")
     -- ... even when the costly one has more uses than the cheap one
     local pool2 = { w(0x17, 30, SILVER), w(0x14, 12, IRON) }
     for _, it in ipairs(pool2) do it["for"] = { [2] = { usable = true } } end
@@ -16464,6 +16466,166 @@ do
     check(#bought == 1 and bought[1].item == 0x14, true, "cheap: the shop buys the fighter an Iron Lance")
     check(#B.shop(10000, stock, { shopper }, nil, nil), 0, "cheap: and nothing for a story prep")
     check(#B.shop(10000, stock, { shopper }, nil, {}), 0, "cheap: nor for a unit that does not fight")
+    -- ADR 0534: a story prep stocks the convoy for the skirmish that may follow, after the keys
+    local function stocking(fighters, convoy, escort, limit)
+        return { fighters = fighters, convoy = convoy or {}, escort = escort, limit = limit or 2 }
+    end
+    local stocked = B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }))
+    check(#stocked == 1 and stocked[1].item == 0x14 and stocked[1].why == "stock" and stocked[1].convoy
+          and stocked[1].uses == 46, true, "stock: a fighter holding only a costly lance is owed an Iron Lance for the convoy")
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({})), 0, "stock: no fighter, nothing bought")
+    check(#B.shop(100, stock, { shopper }, nil, nil, stocking({ shopper })), 0, "stock: not past the gold (the Iron Lance is 368)")
+    check(B.wanted(stock, { shopper }, nil, nil), 0, "stock: the wanted plan never counts it, so no sale pays for it")
+    -- a benched fighter is stocked too: the buyer is the fielded unit with room
+    local benched = { charId = 2, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
+    local viaOther = B.shop(10000, stock, { shopper }, nil, nil, stocking({ benched }))
+    check(#viaOther == 1 and viaOther[1].unit == 1 and viaOther[1].convoy, true,
+          "stock: a benched trainee's weapon is bought by a fielded unit")
+    -- a cheap copy waiting in the convoy answers one fighter, the next is bought one
+    local waiting = w(0x14, 46, IRON)
+    waiting.usable = nil   -- a convoy item has no holder: only its `for` read says who can use it
+    waiting["for"] = { [1] = { usable = true }, [2] = { usable = true } }
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }, { waiting })), 0,
+          "stock: a cheap copy in the convoy is the fighter's, nothing bought")
+    local two = B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper, benched }, { waiting }))
+    check(#two, 1, "stock: one copy serves one fighter, the second is bought")
+    local function said(acts)
+        local out = {}
+        for _, a in ipairs(acts) do out[#out + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+        return table.concat(out, ",")
+    end
+    -- by type: four fighters owed a lance, the escort and `limit` (two) of the rest are covered
+    local function fighter(id) return { charId = id, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } } end
+    local four = { fighter(1), fighter(2), fighter(3), fighter(4) }
+    local wide = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
+    for _, it in ipairs(wide) do it.price = { 368, 368, 368, 368 } end
+    local byType = B.shop(10000, wide, { four[1] }, nil, nil, stocking(four, {}, 1))
+    check(#byType, 3, "stock: the escort and two of the three others are covered, not the fourth")
+    check(#B.shop(10000, wide, { four[1] }, nil, nil, stocking(four, {}, nil)), 2, "stock: no escort named, the limit alone")
+    check(#B.shop(10000, wide, { four[1] }, nil, nil, stocking(four, { waiting }, 1)), 2,
+          "stock: a copy already in the convoy is one of the three")
+    -- the stop's trainees are not the prep's: the copies stocked for fighters 2 and 3 reach the stop's
+    -- trainee 4, a fighter the shop did not count
+    local convoyNow = {}
+    for _, p in ipairs(byType) do
+        local c = w(p.item, p.uses, IRON)
+        c.usable = nil
+        c["for"] = { [1] = { usable = true }, [2] = { usable = true }, [3] = { usable = true }, [4] = { usable = true } }
+        convoyNow[#convoyNow + 1] = c
+    end
+    local atStop = B.unarm({ four[1], four[4] }, convoyNow, { 4 })
+    check(said(atStop):find("take 4 0x14", 1, true) ~= nil, true, "stock: the stop's own trainee takes a copy the prep bought by type")
+    -- a unit with no canUse (a roster row that was never weighed) is owed nothing, never an error
+    local blank = { charId = 9, items = { w(0x17, 30, SILVER) } }
+    check(#B.shop(10000, wide, { shopper }, nil, nil, stocking({ blank })), 0, "stock: a unit without canUse is owed nothing")
+    -- the gold runs out: the buys stop, and a stock item no unit could pay is not asked for again
+    local reads = 0
+    local poor = { item = 0x14, type = "lance", kind = "weapon", maxUses = 46, might = 7, usePrice = 8,
+                   price = setmetatable({}, { __index = function() reads = reads + 1; return 368 end }) }
+    check(#B.shop(100, { poor }, { four[1] }, nil, nil, stocking(four, {}, 1)), 0, "stock: nothing affordable, nothing bought")
+    check(reads <= 2, true, "stock: nothing affordable, the buyers are asked once (reads " .. reads .. ")")
+    check(#B.shop(368 * 2, wide, { four[1] }, nil, nil, stocking(four, {}, 1)), 2, "stock: not past the gold")
+    -- the convoy's room runs out: the buys stop there
+    local nearFull = {}
+    for i = 1, 99 do nearFull[i] = w(0x70, 1, { kind = "other" }) end
+    check(#B.shop(10000, wide, { four[1] }, nil, nil, stocking(four, nearFull, 1)), 1, "stock: one convoy slot, one buy")
+    -- the selector: the one the shop counts copies by is the one the skirmish prep takes
+    local dearer = w(0x1B, 46, { type = "lance", cost = 20, maxUses = 46 })
+    dearer.usable = nil
+    dearer["for"] = { [1] = { usable = true } }
+    local spare = w(0x14, 20, IRON)
+    spare.usable = nil
+    spare["for"] = { [1] = { usable = true } }
+    local full = w(0x14, 46, IRON)
+    full.usable = nil
+    full["for"] = { [1] = { usable = true } }
+    local lone = fighter(1)
+    check(said(B.unarm({ lone }, { dearer, spare, full }, { 1 })), "give 1 0x17,take 1 0x14", "select: the cheapest copy, the most uses")
+    check(#B.shop(10000, wide, { four[1] }, nil, nil, stocking({ lone }, { dearer })), 0,
+          "select: a convoy copy dearer than Iron but still cheap covers the fighter, nothing bought")
+    -- a nearly spent cheap weapon does not cover its type (the replay's Javelin at 8 of 20 uses beside a
+    -- Heavy Spear): the fighter is owed a cheap copy, and takes it at the skirmish
+    local javelin, spear = w(0x1C, 8, { type = "lance", cost = 20, maxUses = 20 }), w(0x95, 14, { type = "lance", cost = 75, maxUses = 16 })
+    local worn = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { javelin, spear } }
+    local owedWorn = B.shop(10000, wide, { worn }, nil, nil, stocking({ worn }))
+    check(#owedWorn == 1 and owedWorn[1].item == 0x14, true, "worn: a spent Javelin beside a Heavy Spear is owed an Iron Lance")
+    local ironCopy = w(0x14, 46, IRON)
+    ironCopy.usable = nil
+    ironCopy["for"] = { [1] = { usable = true } }
+    check(said(B.unarm({ worn }, { ironCopy }, { 1 })), "give 1 0x95,give 1 0x1C,take 1 0x14",
+          "worn: the Heavy Spear goes and the Iron Lance is taken")
+    local fresh = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x1C, 18, { type = "lance", cost = 20, maxUses = 20 }), spear } }
+    check(#B.shop(10000, wide, { fresh }, nil, nil, stocking({ fresh })), 0, "worn: a healthy Javelin covers the type, nothing is owed")
+    -- the keys come first: the gold a key took is not the stock's
+    local keyStock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
+    keyStock[3] = { item = 0x60, kind = "other", price = { [1] = 5000 }, maxUses = 1,
+                    opens = { [1] = { chests = true } } }
+    local keyed = B.shop(5100, keyStock, { shopper }, { chests = 1 }, nil, stocking({ shopper }))
+    check(#keyed == 1 and keyed[1].item == 0x60, true, "stock: the key bought first leaves 100, no Iron Lance")
+    -- a full convoy buys none; a full bag of the buyer buys none
+    local fullConvoy = {}
+    for i = 1, 100 do fullConvoy[i] = w(0x70, 1, { kind = "other" }) end
+    check(#B.shop(10000, stock, { shopper }, nil, nil, stocking({ shopper }, fullConvoy)), 0, "stock: a full convoy buys none")
+    local function bagOf(n)
+        local items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }) }
+        items[2].vulnerary = true
+        for i = 3, n do items[i] = w(0x70 + i, 3, { kind = "other" }) end
+        return { charId = 1, canUse = shopper.canUse, items = items }
+    end
+    check(#B.shop(10000, stock, { bagOf(5) }, nil, nil, stocking({ bagOf(5) })), 0, "stock: a full bag buys none")
+    check(#B.shop(10000, stock, { bagOf(4) }, nil, nil, stocking({ bagOf(4) })), 1, "stock: the last free slot is used")
+    -- a cheap copy held already: nothing
+    local holder = { charId = 1, canUse = shopper.canUse,
+                     items = { w(0x17, 30, SILVER), w(0x14, 40, IRON), w(0x6B, 3, { kind = "other" }) } }
+    holder.items[3].vulnerary = true
+    check(#B.shop(10000, stock, { holder }, nil, nil, stocking({ holder })), 0, "stock: a unit holding a cheap copy buys none")
+    -- the skirmish's prep: the fighter takes the cheap copy the convoy holds, and the Silver Lance goes
+    local lonely2 = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
+    local cheapCopy = w(0x14, 46, IRON)
+    cheapCopy.usable = nil
+    cheapCopy["for"] = { [1] = { usable = true } }
+    check(said(B.unarm({ lonely2 }, { cheapCopy }, { 1 })), "give 1 0x17,take 1 0x14",
+          "fetch: the fighter takes the stocked Iron Lance and the Silver Lance goes")
+    -- the strike read sees the stocked weapon as held: the oracle is asked with it added
+    local asked
+    B.unarm({ lonely2 }, { cheapCopy }, { 1 }, function(id, away, added)
+        asked = asked or { away = #away, added = #(added or {}) }
+        return 1
+    end)
+    check(asked and asked.away == 1 and asked.added == 1, true, "fetch: the strike read holds the pick, less the Silver Lance")
+    -- ... and when the cheap bag answers fewer of the band, the fighter keeps the Silver and takes nothing
+    check(#B.unarm({ lonely2 }, { cheapCopy }, { 1 }, function(id, away, added) return (added and #added > 0) and 0 or 1 end),
+          0, "fetch: the cheap bag kills less of the band: nothing taken, nothing put away")
+    local dear = w(0x14, 46, { type = "lance", cost = 60, maxUses = 30 })
+    dear.usable = nil
+    dear["for"] = { [1] = { usable = true } }
+    check(#B.unarm({ lonely2 }, { dear }, { 1 }), 0, "fetch: a costly convoy weapon is no cheap one")
+    local sword = w(0x01, 46, { type = "sword", cost = 8, maxUses = 46 })
+    sword.usable = nil
+    sword["for"] = { [1] = { usable = true } }
+    check(#B.unarm({ lonely2 }, { sword }, { 1 }), 0, "fetch: a cheap weapon of another type is not taken")
+    local stronger = { charId = 5, level = 20, expLevel = 20, canUse = {}, items = { w(0x02, 35) } }
+    local wall = B.unarm({ lonely2, stronger }, { cheapCopy }, { 2 })
+    check(#wall == 1 and wall[1].why:find("wall", 1, true) ~= nil, true,
+          "fetch: a unit that does not fight takes nothing, its weapons go to the wall")
+    -- a full bag whose costly weapon cannot go (a nearly broken cheap pick would not replace it):
+    -- no room for the pick, so nothing is taken and the bag is as ADR 0527 left it
+    local spentPick = w(0x14, 2, IRON)
+    spentPick.usable = nil
+    spentPick["for"] = { [1] = { usable = true } }
+    local packed = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
+                     items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }), w(0x71, 3, { kind = "other" }),
+                               w(0x72, 3, { kind = "other" }), w(0x73, 3, { kind = "other" }) } }
+    check(#B.unarm({ packed }, { spentPick }, { 1 }, function(id, away, added)
+        if 5 - #away + #(added or {}) > 5 then error("the strike read is asked to hold a sixth item") end
+        return 1
+    end), 0,
+          "fetch: a nearly spent pick (the dear Silver Lance would stay beside it) is not taken")
+    -- a full bag: the Silver Lance goes first, so the Iron Lance has its slot
+    local crowded = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
+                      items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }), w(0x71, 3, { kind = "other" }),
+                                w(0x72, 3, { kind = "other" }), w(0x73, 3, { kind = "other" }) } }
+    check(said(B.unarm({ crowded }, { cheapCopy }, { 1 })), "give 1 0x17,take 1 0x14", "fetch: a full bag gives the costly lance first")
     -- back: each item the convoy still holds, to its holder
     local after = {
         { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },

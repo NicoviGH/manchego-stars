@@ -437,6 +437,21 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
                 team.buys[#team.buys + 1] = p
                 team.shop.bought[#team.shop.bought + 1] = { item = p.item,
                     price = before - api.gold(), listed = p.price, for_charId = p.unit, why = p.why }
+                -- a stocked weapon goes on to the convoy, for the skirmish's fighter (ADR 0534); a
+                -- convoy that refuses it leaves it in the buyer's bag
+                if p.convoy then
+                    local give = { act = "give", unit = p.unit, item = p.item, uses = p.uses,
+                                   why = "stocked for the skirmish" }
+                    local sent, gwhy = api.give(give)
+                    if sent then
+                        team.supply[#team.supply + 1] = give
+                    else
+                        -- the weapon stays in the buyer's bag: say so in the record and the log
+                        team.shop.bought[#team.shop.bought].stored = false
+                        api.log(string.format("campaign: stock: 0x%02X's item 0x%X was not stored in "
+                            .. "the convoy (%s): it stays in the bag", p.unit, p.item, tostring(gwhy)))
+                    end
+                end
             end
         end
         return true
@@ -475,7 +490,27 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         gap = Bot.wanted(stock, fielded, short, cheap) - api.gold()
     end
     local gold1 = api.gold()
-    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap))
+    -- A story prep a skirmish may follow stocks the convoy for it (ADR 0534): the stop after the
+    -- chapter fights when the carried team has a trainee (M.skirmishTrainees). It cannot tell who
+    -- (the replay's lists, before and after the chapter, differed in two of three starts), so
+    -- the stock is by weapon type for every unit able to fight, fielded or benched (a trainee is
+    -- any unit behind the carried team's curve), the armed escort named (Bot.keeper) and
+    -- SKIRMISH_TRAINEES the count of the rest the shop covers. Read here, after
+    -- the sales above, so the bags and the convoy are what the shop buys against.
+    local stocking
+    if not style.skirmish and not unarm and carried and api.growth and convoy
+            and M.skirmishTrainees(Bot, api.growth(), carried) then
+        local now, stored, others = fieldedNow(true)
+        local fighters = {}
+        for _, list in ipairs({ now, others }) do
+            for _, u in ipairs(list) do
+                if Bot.fights(u) then fighters[#fighters + 1] = u end
+            end
+        end
+        stocking = { fighters = fighters, escort = Bot.keeper(now, {}),
+                     limit = M.SKIRMISH_TRAINEES, convoy = stored or {} }
+    end
+    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap, stocking))
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()
@@ -502,9 +537,11 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         local now, stored = fieldedNow(true)
         local note
         -- the strike read on the band's own units, as the team pick reads them (api.needs): the
-        -- enemy demands one unit's strike kills holding its bag less `away`
-        local function answered(charId, away)
-            local need = api.needs({ { charId = charId } }, nil,
+        -- enemy demands one unit's strike kills holding its bag, plus the stocked weapons it
+        -- would take (`added`), less `away`
+        local function answered(charId, away, added)
+            local need = api.needs({ { charId = charId } },
+                                   added and #added > 0 and { [charId] = added } or nil,
                                    #away > 0 and { [charId] = away } or nil, charId)
             local n = 0
             for _, d in ipairs(need.demands) do
@@ -646,15 +683,16 @@ M.SKIRMISH_ESCORTS = 3
 -- (`trainees`, ids), able to fight and at or above the curve `target` (a forced unit at any
 -- level); a forced unit first (the game fields it anyway), then the strongest (the highest
 -- experience level: the wall that holds a band off the trainees; the planner charges a
--- skirmish kill it takes, and Bot.unarm leaves only the strongest a weapon). At most `n`. Pure.
-function M.escorts(growth, carried, trainees, target, n)
+-- skirmish kill it takes, and Bot.unarm leaves only the strongest a weapon). At most `n`.
+-- `fights`: Bot.fights, the one read of the flag. Pure.
+function M.escorts(growth, carried, trainees, target, n, fights)
     local skip = {}
     for _, id in ipairs(trainees) do skip[id] = true end
     local list = {}
     for i, g in ipairs(growth) do
         local level = g.expLevel or g.level
         -- a forced unit escorts whatever its level: the game fields it anyway
-        if carried[g.charId] and not g.dead and not skip[g.charId] and g.fights ~= false
+        if carried[g.charId] and not g.dead and not skip[g.charId] and fights(g)
                 and (g.forced or level >= (target or 0)) then
             list[#list + 1] = { id = g.charId, forced = g.forced and true or false,
                                 level = level, i = i }
@@ -911,7 +949,8 @@ function M.run(api)
             local escorts = cur.blocked and (cap or M.BLOCKED_TEAM) or M.SKIRMISH_ESCORTS
             -- the other trainees still behind are no escort: they wait for the next skirmish
             for _, id in ipairs(M.escorts(api.growth(), carried, cur.blocked and {} or cur.behind,
-                                          cur.blocked and 0 or stop.trainees.target, escorts)) do
+                                          cur.blocked and 0 or stop.trainees.target, escorts,
+                                          api.Bot.fights)) do
                 first[#first + 1] = id
             end
             local team, bwhy = between(api, style, {}, need, carried, first,

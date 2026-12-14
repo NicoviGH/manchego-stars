@@ -586,6 +586,116 @@ local function test_between_deploys_shops_promotes()
 end
 test_between_deploys_shops_promotes()
 
+-- ADR 0534: a story prep a skirmish may follow (the carried team has a trainee behind its curve)
+-- stocks the convoy by weapon type: a cheap copy for the armed escort and for at most
+-- SKIRMISH_TRAINEES of the carried fighters holding the type only costly, whoever the stop then
+-- trains; with no trainee behind it buys none.
+local function test_a_story_prep_stocks_the_next_skirmish()
+    local function bag() return { { id = 0x17, kind = "weapon", type = "lance", uses = 30,
+                                    maxUses = 30, might = 14, usable = true, usePrice = 60 } } end
+    local stock = { { item = 0x14, type = "lance", kind = "weapon", maxUses = 46, might = 7, usePrice = 8,
+                      price = { 368, 368, 368, 368, 368 } } }
+    local function play(levels, o)
+        o = o or {}
+        -- the carried team is the first unit, the curve (Bot.trainees): any other unit behind it may train
+        local g = fakeGame({ cap = o.cap, gold = o.gold or 10000, stock = stock, random = cycle({ 0.1 }),
+                             convoy = o.convoy or {}, chapters = { { id = 2, carried = { 1 } } } })
+        g.api.roster = function()
+            local out = {}
+            for i, l in ipairs(levels) do
+                -- built as the harness's api.roster builds every unit, the benched ones too
+                out[i] = { id = i, charId = i, classId = 2, level = l, expLevel = l, exp = 0, promoted = false,
+                           canUse = { [0x14] = true, [0x17] = true }, items = bag() }
+            end
+            return out
+        end
+        g.api.growth = function()
+            local out = {}
+            for i, l in ipairs(levels) do
+                out[i] = { charId = i, level = l, expLevel = l, exp = 0, promoted = false, onField = true }
+            end
+            return out
+        end
+        if o.giveFails then g.api.give = function() return nil, "the convoy refuses" end end
+        Campaign.run(g.api)
+        local count = 0
+        for _, p in ipairs(g.bought) do
+            if p.item == 0x14 then count = count + 1 end
+        end
+        return count, lines(g), g
+    end
+    local bought, ls, g = play({ 9, 1 })
+    check(bought, 2, "stock: the escort and the trainee are each owed an Iron Lance")
+    local rec = ls[1].prep[1].shop.bought[1]
+    check(rec and rec.why, "stock", "stock: the shop record says why")
+    check(table.concat(g.calls, ","), "buy,give,buy,give", "stock: each goes on to the convoy")
+    check(play({ 9, 9 }), 0, "stock: no trainee behind the curve, no skirmish, nothing bought")
+    -- by type, not by a predicted unit: five fighters hold only a Silver Lance, the stock covers the
+    -- escort and SKIRMISH_TRAINEES of the rest, whichever the stop later trains
+    check(play({ 9, 1, 1, 1, 1 }), 1 + Campaign.SKIRMISH_TRAINEES,
+          "stock: the escort and SKIRMISH_TRAINEES of the four are stocked, no more")
+    -- a copy already in the convoy counts toward them
+    local copy = { id = 0x14, kind = "weapon", type = "lance", uses = 46, maxUses = 46, might = 7, usePrice = 8,
+                   ["for"] = { [1] = { usable = true }, [2] = { usable = true }, [3] = { usable = true },
+                               [4] = { usable = true }, [5] = { usable = true } } }
+    check(play({ 9, 1, 1, 1, 1 }, { convoy = { copy } }), Campaign.SKIRMISH_TRAINEES,
+          "stock: a copy waiting in the convoy is one of them")
+    -- a benched fighter is owed a copy as well (the roster rows the harness gives every unit)
+    check(play({ 9, 1, 1 }, { cap = 1 }), 3, "stock: the benched fighters are owed a copy too")
+    -- a convoy that refuses the weapon: the record says it was not stored
+    local _, refused = play({ 9, 1 }, { giveFails = true })
+    local first = refused[1].prep[1].shop.bought[1]
+    check(first and first.stored, false, "stock: a weapon the convoy refused is recorded as not stored")
+end
+test_a_story_prep_stocks_the_next_skirmish()
+
+-- ADR 0534: the stock is read after the sales (a gem taken out of a full convoy leaves it a slot),
+-- not before them: built before, the convoy is still full and the Iron Lance is not bought.
+local function test_the_stock_reads_the_convoy_after_the_sales()
+    local keys = { { item = 0x69, price = { 300, 300, 300 }, kind = "key", maxUses = 1,
+                     opens = { [1] = { chests = true }, [2] = { chests = true } } },
+                   { item = 0x14, type = "lance", kind = "weapon", maxUses = 46, might = 7, usePrice = 8,
+                     price = { 368, 368, 368 } } }
+    local needs = { demands = { { id = "chests", kind = "chests", need = 1, locks = 2 } },
+                    answers = {}, strength = {} }
+    local gem = { id = 0x74, kind = "money", uses = 1, sell = 10000,
+                  ["for"] = { [1] = { opens = { chests = false, doors = false } } } }
+    local held = { gem }
+    for i = 2, 100 do held[i] = { id = 0x70, kind = "other", uses = 1, ["for"] = {} } end
+    local g = fakeGame({ cap = 1, gold = 160, stock = keys, random = cycle({ 0.1 }), convoy = held,
+                         chapters = { { id = 19, needs = needs, carried = { 1 } } } })
+    local function silver() return { { id = 0x17, kind = "weapon", type = "lance", uses = 30, maxUses = 30,
+                                       might = 14, usable = true, usePrice = 60 } } end
+    g.api.roster = function()
+        return { { id = 1, charId = 1, classId = 2, level = 9, expLevel = 9, exp = 0, promoted = false,
+                   canUse = { [0x14] = true, [0x17] = true }, items = silver() },
+                 { id = 2, charId = 2, classId = 2, level = 1, expLevel = 1, exp = 0, promoted = false,
+                   canUse = { [0x14] = true, [0x17] = true }, items = silver() } }
+    end
+    g.api.growth = function()
+        return { { charId = 1, level = 9, expLevel = 9, exp = 0, promoted = false, onField = true },
+                 { charId = 2, level = 1, expLevel = 1, exp = 0, promoted = false, onField = true } }
+    end
+    local store = g.api.convoy
+    g.api.convoy = function(r)
+        local out = store(r)
+        local taken = 0
+        for _, c in ipairs(g.calls) do
+            if c == "take" then taken = taken + 1 end
+        end
+        local list = {}
+        for i = taken + 1, #out do list[#list + 1] = out[i] end
+        return list
+    end
+    Campaign.run(g.api)
+    local lances = 0
+    for _, p in ipairs(g.bought) do
+        if p.item == 0x14 then lances = lances + 1 end
+    end
+    check(lances, 1, "stock: the slot the sale freed in the convoy is used")
+end
+test_the_stock_reads_the_convoy_after_the_sales()
+
 -- The hoard's upgrade into a full bag: the item it replaces goes to the convoy first (the shop
 -- record's `stored`), then the buy; the record's price is what the purse paid, not the listing.
 local function test_between_stores_to_make_room_and_records_the_paid_price()
@@ -2011,7 +2121,7 @@ check(table.concat(Campaign.escorts({
     { charId = 1, expLevel = 30, forced = false }, { charId = 2, expLevel = 8, forced = true },
     { charId = 3, expLevel = 12 }, { charId = 4, expLevel = 2 }, { charId = 5, expLevel = 11, fights = false },
     { charId = 6, expLevel = 10 } }, { [1] = true, [2] = true, [3] = true, [4] = true, [5] = true, [6] = true },
-    { 4 }, 9, 3), ","), "2,1,3", "escorts: the forced lord, then the strongest")
+    { 4 }, 9, 3, Bot.fights), ","), "2,1,3", "escorts: the forced lord, then the strongest")
 
 -- A skirmish fields SKIRMISH_TRAINEES of the trainees behind, the stop's first, and credits
 -- those alone: three behind field two, the third waits (seven weak units fielded at once lost
