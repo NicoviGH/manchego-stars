@@ -4128,6 +4128,14 @@ INSPECT.blueGrowth = function()
     for _, u in BOARD.each("blue") do
         local g = BOARD.growth(u.addr)
         g.charId, g.onField, g.dead = u.charId, u.onField and not u.dead, u.dead or nil
+        -- the weapons it holds, for what a skirmish spent (Bot.weaponUse)
+        g.items = {}
+        for _, it in ipairs(BOARD.items(u.addr)) do
+            local f = INSPECT.itemFacts(it.id)
+            if f.kind == "weapon" and not f.staff then
+                g.items[#g.items + 1] = { id = it.id, uses = it.uses, usePrice = f.usePrice }
+            end
+        end
         out[#out + 1] = g
     end
     return out
@@ -4522,9 +4530,9 @@ INSPECT.CAMPAIGN = {
 -- the Silver Card (bmshop.c), the Delphi and Hoplon Shields (IA_NEGATE_FLYING / _CRIT).
 INSPECT.BAG = {
     ITEM_EFFECTIVE = 0x10, ITEM_MAX_USES = 0x14, ITEM_MIGHT = 0x15, ITEM_HIT = 0x16,
-    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_RANK = 0x1C,
+    ITEM_CRIT = 0x18, ITEM_RANGE = 0x19, ITEM_COST_PER_USE = 0x1A, ITEM_RANK = 0x1C,
     ITEM_USE_EFFECT = 0x1E,
-    IA_STAFF = 4, BMST_TMP_ITEM = 0x2C,
+    IA_STAFF = 4, IA_UNBREAKABLE = 8, BMST_TMP_ITEM = 0x2C,
     CHAR_NUMBER = 0x04,                         -- CharacterData +04 number (bmunit.h)
     MENU_DISCARD_FIRST = 0x24, MENU_SEND_FIRST = 0x2A,
     -- The engine tests each passive item by id in scattered places (a shield's effect in the
@@ -4656,6 +4664,13 @@ INSPECT.itemFacts = function(id)
         facts.might, facts.hit, facts.crit = ru8(data + K.ITEM_MIGHT), ru8(data + K.ITEM_HIT),
             ru8(data + K.ITEM_CRIT)
         facts.maxRange = ru8(data + K.ITEM_RANGE) & 0xF
+        -- what one use costs: the bot's one price, Sight.usePriceOf, on the game's own two numbers
+        -- (GetItemCost = costPerUse x full uses; GetItemMaxUses reads 0xFF for IA_UNBREAKABLE);
+        -- nil when the game gives the item none. Read from ItemData here, not s.itemCost's
+        -- GetItemCost call: a prep's item facts have no map sight; both give the same number
+        local uses = (ru32(data + C.ITEM_ATTRIBUTES) & K.IA_UNBREAKABLE) ~= 0
+            and INSPECT.loadSight().UNBREAKABLE_USES or facts.maxUses
+        facts.usePrice = INSPECT.loadSight().usePriceOf(ru16(data + K.ITEM_COST_PER_USE) * uses, uses)
         local eff = ru32(data + K.ITEM_EFFECTIVE)
         facts.effective = eff ~= 0 and eff or nil
     end
@@ -4823,7 +4838,8 @@ INSPECT.campaignApi = function(game, Campaign)
                     local e = INSPECT.itemFacts(it)
                     list[#list + 1] = { item = it, type = e.type, kind = e.kind, vulnerary = e.vulnerary,
                                         maxUses = e.maxUses, shop = shop, staff = e.staff,
-                                        might = e.might, hit = e.hit, crit = e.crit }
+                                        might = e.might, hit = e.hit, crit = e.crit,
+                                        usePrice = e.usePrice }
                 end
             end
         end
@@ -4964,7 +4980,14 @@ INSPECT.campaignApi = function(game, Campaign)
     -- What the map asks of a team and how each roster unit answers it, read at the prep screen
     -- by sight.lua (the game's own checks). A demand's `rep` (a board unit) is dropped before it
     -- is returned: the record keeps the demand's id.
-    api.needs = function(roster, arms, gives)
+    api.needs = function(roster, arms, gives, only)
+        if only ~= nil then   -- one unit's answers (`only`: its charId), the strike read alone
+            local one = {}
+            for _, e in ipairs(roster) do
+                if e.charId == only then one[#one + 1] = e end
+            end
+            roster = one
+        end
         local sight = INSPECT.Sight.new(INSPECT.sightApi())
         local demands, byChar = sight.demands(), {}
         for _, u in ipairs(units()) do byChar[u.charId] = u end
