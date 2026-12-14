@@ -734,10 +734,17 @@ end
 -- way's board -> its own outcomes, as phaseWays' (our berserk phase's ways each end in the enemy
 -- phase that board starts, #660). `done0` (optional): the strikes before the list.
 M.SPLIT_FLOOR = 1 / 64
+-- A strike's hardest blow (M.hitSplit) is played as a way of its own only when it makes a
+-- later enemy switch to its target for a kill (M.switchesToKill), found by playing the rest of
+-- the phase on it (a probe). A phase plays at most this many probes, each a rest of the phase
+-- and, where it finds a switch, two more (ADR 0526). The probes after it are not played: the
+-- strike stays at its likeliest HP, as before, and the count of them (phaseWays' third result)
+-- rides on the result.
+M.HIT_PROBES = 4
 function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     floor = floor or M.SPLIT_FLOOR
-    local unsplit = 0
-    local play
+    local unsplit, probes, unprobed = 0, 0, 0   -- probes: played, unprobed: past the budget
+    local play, onward
     -- whether a split on chance q is played: the rarer side is at least `floor` of the plan
     local function splits(q, mass) return q > 0 and q < 1 and mass * math.min(q, 1 - q) >= floor end
     -- both sides of a split, each played in its own sandbox: `keep` as likely as 1 - q, `change`
@@ -756,13 +763,52 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     local function after(k, t, now, free, mass)
         local q = t.lands or t.felled
         if splits(q, mass) then
-            return both(q, function() return play(k + 1, now, mass * (1 - q)) end,
-                        function() free(); return play(k + 1, now, mass * q) end)
+            return both(q, function() return onward(k, t, now, mass * (1 - q)) end,
+                        function() free(); return onward(k, t, now, mass * q) end)
         elseif q > 0 then
             if q < 1 then unsplit = unsplit + 1 end
             if q >= 0.5 then free() end
         end
-        return play(k + 1, now, mass)
+        return onward(k, t, now, mass)
+    end
+    -- the phase from enemy k + 1 on, after strike `t` (its list `now`) left its target at its
+    -- likeliest HP; where t has a harder blow (t.harder, M.hitSplit) that makes a later enemy switch
+    -- to its target for a kill, the phase plays that blow as a way of its own (ADR 0526)
+    function onward(k, t, now, mass)
+        local h = t.harder
+        if not h or not splits(h.p, mass) then return play(k + 1, now, mass) end
+        local function with(rec)
+            local w = {}
+            for i, x in ipairs(now) do w[i] = x end
+            w[#now] = rec
+            w.thefts = now.thefts
+            return w
+        end
+        local u0 = unsplit
+        local mainOut = sandbox(function() return play(k + 1, now, mass) end)
+        -- the probe is worth its rest of the phase only when a red that could kill the unit at the
+        -- harder blow's HP (h.cands) did not already strike it in the likelier phase
+        if not M.unstruck(h.cands, mainOut, #now, t.target) then return mainOut end
+        if probes >= M.HIT_PROBES then
+            unprobed = unprobed + 1
+            return mainOut
+        end
+        probes = probes + 1
+        local mainUnsplit = unsplit - u0
+        unsplit = u0
+        local altOut = sandbox(function() t.hurt(h.hp); return play(k + 1, with(h.alt), mass * h.p) end)
+        local altUnsplit = unsplit - u0
+        if not M.switchesToKill(altOut, mainOut, #now, t.target) then
+            unsplit = u0 + mainUnsplit
+            return mainOut
+        end
+        unsplit = u0 + altUnsplit
+        local restOut = sandbox(function() return play(k + 1, with(h.rest), mass * (1 - h.p)) end)
+        local out = {}
+        for _, side in ipairs({ { h.p, altOut }, { 1 - h.p, restOut } }) do
+            for _, o in ipairs(side[2]) do out[#out + 1] = { p = o.p * side[1], strikes = o.strikes } end
+        end
+        return out
     end
     function play(i, done, mass)
         for k = i, n do
@@ -790,7 +836,42 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
         if tail then return tail(done, mass) end
         return { { p = 1, strikes = done } }
     end
-    return play(1, done0 or {}, mass0 or 1), unsplit
+    return play(1, done0 or {}, mass0 or 1), unsplit, unprobed, probes
+end
+
+-- Whether one of the reds `cands` has no strike on unit `target` in any outcome of `main` after the
+-- `n` strikes up to and with the unit's (the ones left to switch). Pure.
+function M.unstruck(cands, main, n, target)
+    for _, id in ipairs(cands or {}) do
+        local struck = false
+        for _, o in ipairs(main) do
+            for i = n + 1, #o.strikes do
+                if o.strikes[i].enemy == id and o.strikes[i].target == target then struck = true end
+            end
+        end
+        if not struck then return true end
+    end
+    return false
+end
+
+-- Whether a phase played on a harder blow (`alt`, phaseWays' outcomes after the `n` strikes up to
+-- and with it) has an enemy strike unit `target` for a kill (its worst blow takes the HP it came
+-- at) that the likelier phase (`main`) has not: the pair of enemy and target is new. Pure.
+function M.switchesToKill(alt, main, n, target)
+    local known = {}
+    for _, o in ipairs(main) do
+        for i = n + 1, #o.strikes do known[o.strikes[i].enemy .. ">" .. tostring(o.strikes[i].target)] = true end
+    end
+    for _, o in ipairs(alt) do
+        for i = n + 1, #o.strikes do
+            local t = o.strikes[i]
+            if t.target == target and (t.takenWorst or 0) >= (t.targetHp or math.huge)
+                and not known[t.enemy .. ">" .. tostring(t.target)] then
+                return true
+            end
+        end
+    end
+    return false
 end
 
 -- The work RAM a live stage (s.liveStage) diffs: EWRAM whole and IWRAM up to its stacks, each the
@@ -1744,22 +1825,75 @@ function M.deathSplit(t)
     local out = { dies = sides.alive.p < M.SPLIT_DUST and 1 or sides.dead.p }
     for name, s in pairs(sides) do
         if s.p >= M.SPLIT_DUST then
-            local dealt, back, j = {}, {}, {}
-            for _, x in ipairs(s.items) do
-                local q = x.p / s.p
-                dealt[x.dealt] = (dealt[x.dealt] or 0) + q
-                back[x.back] = (back[x.back] or 0) + q
-                j[#j + 1] = { p = q, dealt = x.dealt, back = x.back }
-            end
-            local r = {}
-            for k, v in pairs(t) do r[k] = v end
-            M.blowOf(r, dealt, t.joint and back or t.counterDist, t.strikerHp)
-            r.joint = t.joint and j or nil
+            local r, dealt = M.sideRecord(t, s.items, s.p)
             out[name] = r
             if name == "alive" then out.aliveHp = M.likeliestLeft({ dealt }, hp) end
         end
     end
     return out
+end
+
+-- A copy of strike record `t` given only the joint outcomes `items` ({ p, dealt, back }), which
+-- hold `p` of the whole: its blow what they took, its counter theirs (t's own when it has no
+-- joint). The one owner of a side's record (M.deathSplit's, M.hitSplit's). -> record, dealt
+-- distribution. `harder` is never carried: a side is not split again.
+function M.sideRecord(t, items, p)
+    local dealt, back, j = {}, {}, {}
+    for _, x in ipairs(items) do
+        local q = x.p / p
+        dealt[x.dealt] = (dealt[x.dealt] or 0) + q
+        back[x.back] = (back[x.back] or 0) + q
+        j[#j + 1] = { p = q, dealt = x.dealt, back = x.back }
+    end
+    local r = {}
+    for k, v in pairs(t) do r[k] = v end
+    r.harder = nil
+    M.blowOf(r, dealt, t.joint and back or t.counterDist, t.strikerHp)
+    r.joint = t.joint and j or nil
+    return r, dealt
+end
+
+-- A strike `t` that leaves its target alive, split by the hardest blow it may land short of a
+-- kill (ADR 0526): the phase plays the target at its likeliest HP (M.strikeLeft), and an
+-- enemy after it that would kill the unit at the HP of a harder hit chooses it over another
+-- (vanilla Ch13 s4003 attempt 3: a 41% hit left a unit at the HP the boss's Purge kills, and
+-- the boss, which struck another, killed it). -> { p, hp, alt, rest } or nil: p the chance of
+-- the hardest blow that is more than the likeliest one's and leaves the target alive, hp the
+-- HP it leaves, alt / rest t's record given that blow / given any other. nil when there is
+-- none, or no unit to wound (t.hurt, sight's, is how the board takes the HP). Pure.
+function M.hitSplit(t)
+    if not t.hurt or t.berserk then return nil end
+    local hp = t.targetHp
+    local joint = t.joint
+    if not joint then
+        joint = {}
+        for d, p in pairs(t.takenDist or {}) do joint[#joint + 1] = { p = p, dealt = d, back = 0 } end
+    end
+    local seen = {}
+    for _, x in ipairs(joint) do seen[x.dealt] = (seen[x.dealt] or 0) + x.p end
+    local likeliest = M.likeliestLeft({ seen }, hp)
+    if not likeliest then return nil end
+    local pick, mass = nil, 0
+    local rest, alt = {}, {}
+    for _, x in ipairs(joint) do
+        if x.dealt < hp and hp - x.dealt < likeliest and x.p >= M.SPLIT_DUST then
+            pick = math.max(pick or 0, x.dealt)
+        end
+    end
+    if not pick then return nil end
+    for _, x in ipairs(joint) do
+        if x.dealt == pick then
+            alt[#alt + 1] = x
+            mass = mass + x.p
+        else
+            rest[#rest + 1] = x
+        end
+    end
+    local total = 0
+    for _, x in ipairs(joint) do total = total + x.p end
+    local q = mass / total
+    if q <= M.SPLIT_DUST or q >= 1 - M.SPLIT_DUST then return nil end
+    return { p = q, hp = hp - pick, alt = (M.sideRecord(t, alt, mass)), rest = (M.sideRecord(t, rest, total - mass)) }
 end
 
 -- The enemy's strike read off its simulation, or none (nil) when its AI does not strike:
@@ -2846,11 +2980,7 @@ end
 -- struct's halfwords, for M.standIn). `Board` is the bound reader (api.Board). Pure over mem.
 function M.arrivalOf(mem, S, Board, id)
     local u = Board.unitAt(S.gUnitArrayRed, id - RED_FIRST)
-    u.mov, u.reach, u.words = M.movOf(mem, u.addr), 0, {}
-    for _, it in ipairs(u.items or {}) do
-        local _, max = Board.itemRange(it.id)
-        if max and max > u.reach then u.reach = max end
-    end
+    u.mov, u.reach, u.words = M.movOf(mem, u.addr), Board.itemsReach(u.items), {}
     for k = 0, Board.UNIT_SIZE // 2 - 1 do u.words[k + 1] = mem.u16(u.addr + k * 2) end
     return u
 end
@@ -2897,7 +3027,7 @@ end
 -- Inside a phase's sandbox: each arrival of `list` (s.arrivalsDue's) loaded as the game's loader
 -- left it (M.standIn) into the first free red slot (GetFreeUnit's, bmunit.c) and stood on its tile
 -- (M.arrivalTile), so the phase's own AI list (BuildAiUnitList walks the red slots) holds it and it
--- decides as any red does. Its record joins `byId`, marked `standIn` (M.plays: it lands in sight,
+-- decides as any red does, its bag the arrival's (M.arrivalOf's, which the kill set-up reads). Its record joins `byId`, marked `standIn` (M.plays: it lands in sight,
 -- a fog-free chapter's), never `arrival`, which names a board unit's arrival turn for its memory
 -- key and ghost (Board.memoryKey, M.ghostOf). One with no free slot or tile is not stood: the
 -- game's loader finds no slot either. Every write is through api, so a sandbox's journal undoes it.
@@ -2913,7 +3043,8 @@ function M.standArrivals(api, byId, list)
         if f and x then
             M.standIn(api, { id = f.id, addr = f.addr, words = a.words })
             local e = { id = f.id, addr = f.addr, faction = "red", charId = a.charId,
-                        classId = a.classId, level = a.level, x = x, y = y, standIn = true }
+                        classId = a.classId, level = a.level, items = a.items, x = x, y = y,
+                        standIn = true }
             M.standOn(api, e, x, y)
             byId[f.id] = e
             out[#out + 1] = e
@@ -3916,13 +4047,28 @@ function M.chain(done, t, theft)
 end
 -- The phase's result list: the likeliest outcome `top`'s strikes and thefts, every outcome and
 -- the unsplit count riding on it (what enemyPhase returns).
-function M.phaseList(top, outcomes, unsplit)
+function M.phaseList(top, outcomes, unsplit, unprobed, probes)
     local out = {}
     for x, t in ipairs(top.strikes) do out[x] = t end
     out.thefts = top.strikes.thefts
-    out.outcomes, out.unsplit = outcomes, unsplit
+    out.outcomes, out.unsplit, out.unprobed, out.probes = outcomes, unsplit, unprobed, probes
     return out
 end
+-- The most a strike read off the game's forecast window (M.side) can take off its target, by the
+-- window's own numbers: every blow of `hits` (a double or a brave weapon is more of them) at
+-- `dmg`, tripled when it may crit; 0 when it cannot hit. The same numbers strikeOf's played
+-- distribution is made from, so a prefilter and the judged blow have one owner. Pure.
+function M.windowWorst(side)
+    if side.hit <= 0 or side.dmg <= 0 then return 0 end
+    return side.hits * side.dmg * (side.crit > 0 and 3 or 1)
+end
+
+-- The function a strike keeps as t.hurt: the target's HP written as the game would leave it, through
+-- the phase's own `wound` (which marks the deciding side's heal flags stale). Pure over `wound`.
+function M.hurter(wound, addr, decides)
+    return function(hp) return wound(addr, hp, decides) end
+end
+
 -- Whether the player's unit `o` (Board.read's) is asleep or berserked once the next player
 -- phase's start ticks it (Board.statusAfter, one start): the army's reply between the
 -- lookahead's phases leaves it where it stands, as the planner's own `held` (Board.statusHeld)
@@ -5137,14 +5283,7 @@ function M.new(outer)
     -- The widest max range of any weapon item in `u`'s bag (0: none): a superset of what the game
     -- counts (AiAttemptOffensiveAction's CanUnitUseWeapon, less ITEM_NIGHTMARE; `weapons` also
     -- drops a magic seal), for the bot's strike memo key (bot.lua strikeScope, strikeKey).
-    function s.itemReach(u)
-        local far = 0
-        for _, it in ipairs(u.items or {}) do
-            local _, mx = api.Board.itemRange(itemOf(it))
-            if mx and mx > far then far = mx end
-        end
-        return far
-    end
+    function s.itemReach(u) return api.Board.itemsReach(u.items) end
 
     -- Whether `e`'s decision can read reds that are not near it or its target, which the bot's
     -- strike memo keys whole-board: a ballista class or rider (AiAttemptBallistaCombat takes a
@@ -5204,11 +5343,18 @@ function M.new(outer)
         return table.concat(parts, ":")
     end
 
+    -- The forecast window of simulation `sim` ({ addr, args }: BattleGenerateSimulation or its
+    -- ballista twin), inside a sandbox: the actor's side as the game shows it (M.side). The one
+    -- opening of an exchange and of a prefilter's read of a blow.
+    local function forecast(call, proc, sim)
+        call({ sim, { S.InitBattleForecastBattleStats, { proc } } })
+        return M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+    end
+
     -- `teaches`: the side ("actor" or "target") that is our unit, whose experience the exchange
     -- also reads (expOf). A key's actor is in it, so a key is always read for the same side.
     local function exchange(call, proc, sim, teaches)
-        call({ sim, { S.InitBattleForecastBattleStats, { proc } } })
-        local side = M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+        local side = forecast(call, proc, sim)
         side.counter = M.side(mem, S.gBattleTarget, S.gBattleActor, proc, PROC_HITS_B)
         side.killsTarget = mem.u8(S.gBattleTarget + UNIT_HP) == 0
         local known = M.known(playedBy, battleKey(), teaches,
@@ -5622,12 +5768,49 @@ function M.new(outer)
         -- it adds to is the one the way's last strike (`done`'s) left, or the phase's base; the
         -- strike's own is kept beside it (`after`, weak: never on the strike, which is logged)
         local after = setmetatable({}, { __mode = "k" })
-        local function strike(e, id, target, side, done)
+        -- the reds after position `k` of `list` that reach the unit at `addr` (their MOV and longest
+        -- weapon: a superset of their danger zone, read with no search) and whose strongest weapon
+        -- could take `hp` off it by the game's own forecast window (M.windowWorst): the ones that
+        -- could switch to it. The forecast is read once a phase for a red and a unit, in a sandbox of
+        -- its own: the blow does not depend on the HP the target is left at.
+        local blows = {}
+        local function blowOn(o, target, addr)
+            local key = o.id .. ">" .. target
+            if blows[key] == nil then
+                local most = 0
+                for _, w in ipairs(M.weapons(api, o, sandbox) or {}) do
+                    local side = sandbox(function(call2, proc)
+                        return forecast(call2, proc, { S.BattleGenerateSimulation,
+                            { o.addr, addr, mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y), w.slot } })
+                    end)
+                    most = math.max(most, M.windowWorst(side))
+                end
+                blows[key] = most
+            end
+            return blows[key]
+        end
+        local function killers(target, addr, hp, list, k)
+            local out = {}
+            local tx, ty = mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y)
+            for j = (k or #(list or {})) + 1, #(list or {}) do
+                local o = decides(list[j])
+                if o and o.faction == "red" and o.items   -- a stand-in has no bag read: no probe
+                    and math.abs(mem.u8(o.addr + UNIT_X) - tx) + math.abs(mem.u8(o.addr + UNIT_Y) - ty)
+                        <= movOf(o) + Board.itemsReach(o.items)
+                    and blowOn(o, target, addr) >= hp then
+                    out[#out + 1] = o.id
+                end
+            end
+            return out
+        end
+        local function strike(e, id, target, side, done, list, k)
             local addr = mem.u32(S.gUnitLookup + target * 4)
             local t = M.strikeAt(side, id, target, mem.u8(e.addr + UNIT_HP), mem.u8(addr + UNIT_HP),
                                  byId[target] and byId[target].level)
             local now = M.chain(done, t)
             standOn(e, side.tile.x, side.tile.y)
+            -- how the board takes the target at another HP: a harder blow's way (M.hitSplit)
+            t.hurt = M.hurter(wound, addr, byId[target] ~= nil and byId[target].faction == e.faction)
             -- a strike by the player's berserked unit (#660), marked for the planner: its
             -- striker is one of the player's, whose death to the counter is a loss
             t.berserk = e.faction == "blue" or nil
@@ -5638,6 +5821,17 @@ function M.new(outer)
             -- of 748 decisions).
             local split = not t.berserk and M.deathSplit(t) or nil
             local left = M.strikeLeft(t, split)
+            -- the blow it lives through, split by the hardest one (ADR 0526): on the alive side
+            -- when the blow may kill, whole when not
+            local living = split and split.alive or (not split and t or nil)
+            local hit = living and M.hitSplit(living)
+            if hit then
+                -- only a red that acts later, reaches the unit and could kill it at that HP is
+                -- worth a probe (ADR 0526); none, no way
+                hit.cands = killers(target, addr, hit.hp, list, k)
+                if #hit.cands == 0 then hit = nil end
+            end
+            if hit then living.harder = hit end
             if split then
                 t.dies, t.deadT, t.aliveT = split.dies, split.dead, split.alive
                 local o = byId[target]
@@ -5659,6 +5853,9 @@ function M.new(outer)
                 for _, r in ipairs({ split.dead, split.alive }) do
                     if r then after[r] = after[t] end
                 end
+            end
+            if hit then
+                after[hit.alt], after[hit.rest] = after[t], after[t]
             end
             return t, now, addr
         end
@@ -5708,32 +5905,33 @@ function M.new(outer)
                         return { lands = q }, done, land
                     end,
                     strike = function()
-                        local t, now = strike(e, id, target, side, done)
+                        local t, now = strike(e, id, target, side, done, list, k)
                         return t, now, function() remove(e, side.tile.x, side.tile.y) end
                     end,
                     none = function() idleMove(e) end,
                 })
             end, sandbox, nil, mass, tail, done0)
         end
-        local outcomes, unsplit
+        local outcomes, unsplit, unprobed, probes
         local berserk = berserkFirst(after)
         if #berserk > 0 then
-            local enemy = 0
-            outcomes, unsplit = ways(berserk, mass0, function(done, mass)
-                local o, u = ways(order(), mass, nil, done)
-                enemy = enemy + u
+            local enemy, enemyUnprobed, enemyProbes = 0, 0, 0
+            outcomes, unsplit, unprobed, probes = ways(berserk, mass0, function(done, mass)
+                local o, u, p, n = ways(order(), mass, nil, done)
+                enemy, enemyUnprobed, enemyProbes = enemy + u, enemyUnprobed + p, enemyProbes + n
                 return o
             end)
-            unsplit = unsplit + enemy
+            unsplit, unprobed = unsplit + enemy, unprobed + enemyUnprobed
+            probes = probes + enemyProbes
         else
-            outcomes, unsplit = ways(order(), mass0)
+            outcomes, unsplit, unprobed, probes = ways(order(), mass0)
         end
         -- the list is the likeliest outcome's strikes; every outcome rides on it
         local top = outcomes[1]
         for _, o in ipairs(outcomes) do
             if o.p > top.p then top = o end
         end
-        return M.phaseList(top, outcomes, unsplit)
+        return M.phaseList(top, outcomes, unsplit, unprobed, probes)
     end
 
     function s.enemyPhase(plan)

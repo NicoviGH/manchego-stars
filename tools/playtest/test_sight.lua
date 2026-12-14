@@ -2257,7 +2257,8 @@ do
     local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
                   write32 = jw(m.w32, m.u32) }
     local function cellAt(x, y) return m.u8(m.u32(ROWS + y * 4) + x) end
-    local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1] },
+    local bag = { { id = 0x2D, uses = 30 } }
+    local wave = { { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[1], items = bag },
                    { charId = 0x80, x = 3, y = 4, words = words, phase = Sight.PHASES[3] } }
     local byId = {}
     local stood = Sight.standArrivals(api, byId, wave)
@@ -2270,6 +2271,8 @@ do
           "standArrivals: a held load tile lands it on the first free tile of the 3x3")
     check(byId[0x82] == a and a.standIn == true and a.arrival == nil, true,
           "standArrivals: its record joins the phase's units as a stand-in, never an arrival turn")
+    check(a.items == bag and b.items == nil, true,
+          "standArrivals: a stand-in keeps the bag its arrival read, for the kill set-up's probe")
     check(Sight.plays(a, function() error("a stand-in asked the memory") end), true,
           "plays: a stand-in plays in the phase, the memory unasked")
     check(Sight.plays({ id = 0x90 }, function() return false end, nil, nil), false,
@@ -3092,6 +3095,98 @@ do
     for _, w in ipairs(split) do ps[#ps + 1] = six(w.p) end
     table.sort(ps)
     check(table.concat(ps, " "), "0.2 0.3 0.5", "ways: dead, alive and the counter kill, alive and not")
+end
+
+-- ADR 0526: a harder blow that makes a later enemy switch to its target for a kill is a way of
+-- its own. Enemy A hits unit 11 (24 HP) at 41% for 6; the boss B kills it at 18 HP (its blow
+-- takes 18) and otherwise strikes unit 12. The likeliest HP (24, a miss) left B on unit 12:
+-- the death 11 took in the game (vanilla Ch13 s4003 attempt 3, turn 10) was in no way.
+do
+    -- the board's one fact: unit 11's HP, which a sandbox puts back as the game's does
+    local hp
+    local function sandbox(fn)
+        local kept = hp
+        local out = fn()
+        hp = kept
+        return out
+    end
+    local function six(x) return math.floor(x * 1e6 + 0.5) / 1e6 end
+    local function phase(hitDist, probesLeft)
+        local asked = 0
+        hp = 24
+        local outcomes, _, unprobed = Sight.phaseWays(2, function(k, done)
+            asked = asked + 1
+            if k == 1 then
+                local t = { enemy = 1, target = 11, targetHp = hp, felled = 0, takenWorst = 6,
+                            takenDist = hitDist, counterDist = { [0] = 1 },
+                            hurt = function(to) hp = to end }
+                t.harder = Sight.hitSplit(t)
+                if t.harder then t.harder.cands = { 2 } end
+                return t, Sight.chain(done, t), function() end
+            end
+            local victim = hp <= 18 and 11 or 12
+            local t = { enemy = 2, target = victim, targetHp = victim == 11 and hp or 19,
+                        takenWorst = 18, takenDist = { [18] = 1 }, felled = 0 }
+            return t, Sight.chain(done, t), function() end
+        end, sandbox)
+        return outcomes, unprobed, asked
+    end
+    local out, unprobed, asked = phase({ [0] = 0.59, [6] = 0.41 })
+    local by = {}
+    for _, w in ipairs(out) do by[w.strikes[1].enemy .. ">" .. w.strikes[2].target] = six(w.p) end
+    check(#out, 2, "hit ways: a 41% hit that sends the boss at it for a kill is a way")
+    check(by["1>11"] .. "/" .. by["1>12"], "0.41/0.59", "hit ways: the boss kills unit 11 in the hit's way only")
+    local hit = out[1].strikes[1].takenDist
+    check((hit[6] or 0) + (hit[0] or 0), 1, "hit ways: each way's record is its own side of the blow")
+    check(unprobed, 0, "hit ways: nothing left unprobed")
+    -- a hit that changes no later strike is no way: the boss strikes unit 12 either way
+    local calm
+    do
+        hp = 24
+        calm = Sight.phaseWays(2, function(k, done)
+            if k == 1 then
+                local t = { enemy = 1, target = 11, targetHp = hp, felled = 0, takenWorst = 2,
+                            takenDist = { [0] = 0.59, [2] = 0.41 }, counterDist = { [0] = 1 },
+                            hurt = function(to) hp = to end }
+                t.harder = Sight.hitSplit(t)
+                if t.harder then t.harder.cands = { 2 } end
+                return t, Sight.chain(done, t), function() end
+            end
+            local t = { enemy = 2, target = 12, targetHp = 19, takenWorst = 18,
+                        takenDist = { [18] = 1 }, felled = 0 }
+            return t, Sight.chain(done, t), function() end
+        end, sandbox)
+    end
+    check(#calm, 1, "hit ways: a hit that sends no one at it is no way")
+    -- the budget: at HIT_PROBES probes the rest stay at the likeliest HP, counted
+    local saved = Sight.HIT_PROBES
+    Sight.HIT_PROBES = 0
+    out, unprobed = phase({ [0] = 0.59, [6] = 0.41 })
+    Sight.HIT_PROBES = saved
+    check(#out .. "/" .. unprobed, "1/1", "hit ways: with no probe left the likeliest HP stands, counted")
+    -- the prefilter: no red that could kill it (no cands) is no probe; one already on the unit in
+    -- the likelier phase is none either
+    check(Sight.unstruck({}, { { strikes = {} } }, 1, 11), false, "hit ways: no red to switch, no probe")
+    check(Sight.unstruck({ 2 }, { { strikes = { {}, { enemy = 2, target = 11 } } } }, 1, 11), false,
+          "hit ways: a red already on the unit is no switch")
+    check(Sight.unstruck({ 2 }, { { strikes = { {}, { enemy = 2, target = 12 } } } }, 1, 11), true,
+          "hit ways: a red on another unit may switch")
+    -- what a red could take off a unit is the forecast window's own numbers (M.side): a double and a
+    -- brave weapon are more blows, a crit triples the damage, a blow that cannot hit takes nothing
+    check(Sight.windowWorst({ hit = 80, dmg = 12, crit = 0, hits = 1 }), 12, "windowWorst: one blow")
+    check(Sight.windowWorst({ hit = 80, dmg = 12, crit = 0, hits = 2 }), 24,
+          "windowWorst: a double kills a unit a single blow of 12 leaves at 18 HP")
+    check(Sight.windowWorst({ hit = 80, dmg = 8, crit = 10, hits = 1 }), 24,
+          "windowWorst: a red that may crit kills a unit at 18 HP with an 8 blow")
+    check(Sight.windowWorst({ hit = 0, dmg = 12, crit = 10, hits = 2 }), 0, "windowWorst: no hit, no blow")
+    -- the target's HP is written through the phase's own wound(), the deciding side told
+    local wrote
+    Sight.hurter(function(addr, hp, decides) wrote = addr .. "/" .. hp .. "/" .. tostring(decides) end,
+                 0x1234, true)(18)
+    check(wrote, "4660/18/true", "hurter: the HP goes through wound(), the side's heal flags marked")
+    -- a hit that is the likeliest one is already played: no way of its own
+    out = phase({ [0] = 0.3, [6] = 0.7 })
+    check(#out, 1, "hit ways: the likelier hit is the board's own, no split")
 end
 
 -- Sight.damage's heal step, Sight.leastLeft and Sight.bestSalve (ADR 0495, the planner's wear)
@@ -5062,6 +5157,7 @@ do
         itemRange = function(item) local r = items[item & 0xFF]; if r then return r[1], r[2] end end,
         staffRange = function(item) if items[item & 0xFF] == false then return 1 end end,
     }, { __index = Board })
+    B2.itemsReach = function(list) return Board.itemsReach(B2.itemRange, list) end
     local nop = function() end
     local S2 = setmetatable({ gpAi1Table = 0x500, gpAi2Table = 0x520 },
                             { __index = function() return 0x08001000 end })

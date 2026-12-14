@@ -2755,6 +2755,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- what this call costs, over every plan it judges: the enemy phases judged, and the
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
     local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
+                   probes = 0, probe_max = 0, unprobed = 0, probe_full = 0,   -- sight's hit probes (ADR 0526)
                    area_positional = 0, area_truncated = 0,
                    look = { decisions = 1, triggered = 0, remembered = 0, remembered_calls = 0,
                             extended = 0, skipped_budget = 0,
@@ -3197,6 +3198,10 @@ function M.plan(Bot, board, sight, style, opts)
             st.playWays[i] = { p = w.p, plan = args, dead = w.dead }
             local s = phase and phase(args) or {}
             unsplit = unsplit + (s.unsplit or 0)
+            cost.probes = cost.probes + (s.probes or 0)
+            cost.probe_max = math.max(cost.probe_max, s.probes or 0)
+            cost.unprobed = cost.unprobed + (s.unprobed or 0)
+            if (s.unprobed or 0) > 0 then cost.probe_full = cost.probe_full + 1 end
             unjoined = math.max(unjoined, s.unjoined or 0)
             cost.area_positional = cost.area_positional + (s.areaPositional or 0)
             cost.area_truncated = cost.area_truncated + (s.areaTruncated or 0)

@@ -161,6 +161,19 @@ function Board.itemRange(mem, SYM, item)
     return er >> 4, er & 0xF
 end
 
+-- The longest max range of any weapon in `items` ({ id, ... } as Board.items reads a bag; 0 with
+-- none): the one owner of "how far a unit's bag reaches" (sight's itemReach, an arrival's
+-- stand-in).
+-- `itemRange` is the reader's itemRange(item) (Board.bind's), so a caller's fake reads alike.
+function Board.itemsReach(itemRange, items)
+    local far = 0
+    for _, it in ipairs(items or {}) do
+        local _, mx = itemRange(it.id)
+        if mx and mx > far then far = mx end
+    end
+    return far
+end
+
 -- An item's ItemData attributes (+0x08, IA_*) and encodedRange (+0x19, min << 4 | max), as
 -- bmitem.c GetItemAttributes and GetItemEncodedRange read them; nil for no item. The one owner
 -- of both reads: itemRange and staffRange are made of it.
@@ -782,6 +795,9 @@ function Board.bind(mem, SYM)
         findIn = function(base, count, charId) return Board.findIn(mem, SYM, base, count, charId) end,
         find = function(faction, charId) return Board.find(mem, SYM, faction, charId) end,
         itemRange = function(item) return Board.itemRange(mem, SYM, item) end,
+        itemsReach = function(items)
+            return Board.itemsReach(function(item) return Board.itemRange(mem, SYM, item) end, items)
+        end,
         staffRange = function(item) return Board.staffRange(mem, SYM, item) end,
         itemAfterUse = function(item) return Board.itemAfterUse(mem, SYM, item) end,
         hits = function() return Board.hits(mem, SYM) end,

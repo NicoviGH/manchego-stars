@@ -2425,7 +2425,10 @@ function M.run(api)
                                 march = plan and plan.march,
                                 lookahead = plan and plan.lookahead,
                                 win_fell = plan and plan.winFell,
-                                look_win = plan and plan.lookWin })
+                                look_win = plan and plan.lookWin,
+                                probes = cost and { n = cost.probes, max = cost.probe_max,
+                                                    unprobed = cost.unprobed, full = cost.probe_full,
+                                                    phases = cost.phases } })
                         playing, nextAct = a and plan, 2
                         if plan and a then
                             local said = {}
