@@ -552,18 +552,29 @@ local function cheapestCopy(pool, charId, t)
     return best
 end
 
--- The weapon types a bag holds only in costly weapons (M.COSTLY_USE a use up), in name order: the
--- ones a skirmish fighter is owed a cheap weapon of (ADR 0527). The one owner of that test.
+-- A weapon worth holding as a spare: fighting, with uses of at least M.SPARE of a full weapon
+-- (the shop's own `shortfall` test), so a nearly spent one neither arms a unit nor is what a
+-- donor keeps.
+local function healthy(it)
+    return fighting(it) and (it.uses or 0) >= M.SPARE * fullUses(it)
+end
+
+-- The weapon types a bag holds no healthy cheap weapon of while it holds a costly one (M.COSTLY_USE a
+-- use up), in name order: the ones a skirmish fighter is owed a cheap weapon of (ADR 0527). A cheap
+-- weapon under M.SPARE of a full one does not cover its type: `costlier` keeps the costly weapon
+-- beside it, so the fighter fights with the costly one (the replay's first skirmish after Ch12: a
+-- Javelin at 8 of 20 uses beside a Heavy Spear, 375 gold of its 751). The one owner of that test.
 local function costlyOnly(items)
-    local held = {}
+    local costly, covered = {}, {}
     for _, it in ipairs(items) do
         if cheapPick(it) then
-            held[it.type] = math.min(held[it.type] or math.huge, useCost(it))
+            if useCost(it) >= M.COSTLY_USE then costly[it.type] = true
+            elseif healthy(it) then covered[it.type] = true end
         end
     end
     local types = {}
-    for t, cost in pairs(held) do
-        if cost >= M.COSTLY_USE then types[#types + 1] = t end
+    for t in pairs(costly) do
+        if not covered[t] then types[#types + 1] = t end
     end
     table.sort(types)
     return types
@@ -945,12 +956,6 @@ function M.shop(gold, stock, party, short, cheap, stocking)
     return out
 end
 
--- A weapon worth holding as a spare: fighting, with uses of at least M.SPARE of a full weapon
--- (the shop's own `shortfall` test), so a nearly spent one neither arms a unit nor is what a
--- donor keeps.
-local function healthy(it)
-    return fighting(it) and (it.uses or 0) >= M.SPARE * fullUses(it)
-end
 
 -- The weapons in `bag` its holder can do without, the one owner of "a spare" (takeSpares hands
 -- them to an unarmed unit, M.sales sells them for one): { { k = slot, it, key } }. A holder of

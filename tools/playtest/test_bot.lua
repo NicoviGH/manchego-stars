@@ -16543,6 +16543,19 @@ do
     check(said(B.unarm({ lone }, { dearer, spare, full }, { 1 })), "give 1 0x17,take 1 0x14", "select: the cheapest copy, the most uses")
     check(#B.shop(10000, wide, { four[1] }, nil, nil, stocking({ lone }, { dearer })), 0,
           "select: a convoy copy dearer than Iron but still cheap covers the fighter, nothing bought")
+    -- a nearly spent cheap weapon does not cover its type (the replay's Javelin at 8 of 20 uses beside a
+    -- Heavy Spear): the fighter is owed a cheap copy, and takes it at the skirmish
+    local javelin, spear = w(0x1C, 8, { type = "lance", cost = 20, maxUses = 20 }), w(0x95, 14, { type = "lance", cost = 75, maxUses = 16 })
+    local worn = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { javelin, spear } }
+    local owedWorn = B.shop(10000, wide, { worn }, nil, nil, stocking({ worn }))
+    check(#owedWorn == 1 and owedWorn[1].item == 0x14, true, "worn: a spent Javelin beside a Heavy Spear is owed an Iron Lance")
+    local ironCopy = w(0x14, 46, IRON)
+    ironCopy.usable = nil
+    ironCopy["for"] = { [1] = { usable = true } }
+    check(said(B.unarm({ worn }, { ironCopy }, { 1 })), "give 1 0x95,give 1 0x1C,take 1 0x14",
+          "worn: the Heavy Spear goes and the Iron Lance is taken")
+    local fresh = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x1C, 18, { type = "lance", cost = 20, maxUses = 20 }), spear } }
+    check(#B.shop(10000, wide, { fresh }, nil, nil, stocking({ fresh })), 0, "worn: a healthy Javelin covers the type, nothing is owed")
     -- the keys come first: the gold a key took is not the stock's
     local keyStock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
     keyStock[3] = { item = 0x60, kind = "other", price = { [1] = 5000 }, maxUses = 1,
