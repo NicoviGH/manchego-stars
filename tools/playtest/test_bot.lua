@@ -9496,6 +9496,84 @@ do
     check(pcall(Json.encode, plan and plan.predict), true, "planner: a recruit's record encodes")
 end
 
+-- M.redeem (ADR 0528) on ranks: the plans over the cap whose death excess plus recruit odds is the
+-- least, and under every admitted plan's recruit odds, are read as admitted.
+do
+    local function rk(admitted, fell, exceed, key, o)
+        local r = { admitted = admitted, fell_recruit = fell, cap_exceed = exceed, idle = 0,
+                    first_game_over = 0, first_max_exceed = exceed, first_sum_exceed = exceed,
+                    forfeits = fell > 0 and 1 or 0, complete = 0, green_die = 0, progress = 0,
+                    value = 0, game_over = 0, max_exceed = exceed, sum_exceed = exceed,
+                    max_die = exceed, sum_die = exceed, hp_left = 0, fog = 0, key = key }
+        for k, v in pairs(o or {}) do r[k] = v end
+        return r
+    end
+    local function pick(ranks)
+        return ranks[Planner.rebase(ranks, nil, 0.05)].key
+    end
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep") }), "keep",
+          "redeem: 0.057 over the cap buys 0.8 of recruit odds")
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.9, "keep") }), "wait",
+          "redeem: a 0.9 excess buys less than 0.8: stays over the cap")
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.8, "keep") }), "wait",
+          "redeem: a death is never traded for an equal forfeit")
+    check(pick({ rk(true, 0, 0, "wait"), rk(false, 0, 0.057, "keep") }), "wait",
+          "redeem: an admitted plan that spares the recruit is not beaten")
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep", { idle = 1 }) }), "wait",
+          "redeem: an idle plan is not redeemed")
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.06, "dear"), rk(false, 0, 0.3, "dearer") }),
+          "dear", "redeem: the cheapest of the plans over the cap")
+    local ranks = { rk(true, 0.8, 0, "wait"), rk(false, 0, 0.06, "dear"), rk(false, 0, 0.3, "dearer") }
+    Planner.rebase(ranks, nil, 0.05)
+    check(tostring(ranks[2].redeemed) .. tostring(ranks[3].redeemed), "truenil",
+          "redeem: only the least odds are redeemed")
+    ranks = { rk(false, 0.8, 0.02, "a"), rk(false, 0, 0.5, "b") }
+    check(ranks[Planner.rebase(ranks, nil, 0.05)].key, "a",
+          "redeem: with no admitted plan the over-cap order decides as before")
+    check(tostring(ranks[2].redeemed), "nil", "redeem: and none is redeemed")
+end
+
+-- A plan over the death cap that keeps an owed recruit beats an admitted one that lets our
+-- counter fell her, where the excess is less than the odds saved (ADR 0528; vanilla Ch9 s4003
+-- twr T9, Amelia: the wait forfeited her at 0.82 and was played, the Talk that kept her was 0.107
+-- to lose its unit against a cap of 0.05). A (cap 0.05) waits on (0,0), where R strikes it and
+-- A's counter fells her at `felled`; on (1,0) it is out of R's reach, and Y strikes it for
+-- `hit` (27 reads about 0.107, 90 about 0.9). Both plans end a clean clear; the cheaper one is played.
+do
+    local function played(hit, felled)
+        local A = blue(0x01, 0, 0, 0, { minRange = false })
+        local R = red(0x81, 9, 9, { minRange = false })
+        local Y = red(0x82, 0, 9, { minRange = false })
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+            talk = { [0x01] = { [0x81] = true } },
+            field = function(t)
+                return (t.x ~= 0 or t.y ~= 9) and { [0] = { [0] = 20, [1] = 40 } } or nil
+            end,
+            explorable = { { x = 5, y = 0, kind = "visit" } },
+            canExplore = { [0x01] = { ["5,0"] = "visit" } },
+            enemyPhase = function(plan)
+                for _, b in ipairs(plan.blues) do
+                    if b.x == 1 then
+                        return { { enemy = 0x82, target = 0x01, takenHit = hit, takenDmg = 99,
+                                   takenHits = 1, takenCrit = 0, targetHp = 20 } }
+                    end
+                end
+                return { { enemy = 0x81, target = 0x01, takenHit = 0, takenDmg = 0, takenHits = 1,
+                           takenCrit = 0, targetHp = 20, felled = felled } }
+            end,
+        }
+        local a, plan = Planner.plan(B, boardOf(A, R, Y), sightOf(o), gifted("even", 10000))
+        return at(a) .. " " .. tostring(plan and plan.rank and plan.rank.redeemed)
+    end
+    check(played(27, 0.8), "1,0 true",
+          "redeem: a plan about 10% over a 5% cap keeps the recruit a 0.8 counter would fell")
+    check(played(90, 0.8), "0,0 nil",
+          "redeem: a 90% death is never bought for a 0.8 forfeit it saves less than")
+    check(played(27, 0.04), "0,0 nil",
+          "redeem: the saved odds are under the excess, so the plan stays over the cap")
+end
+
 -- test_planner_mends_a_plan_that_kills_a_recruit: as above with BEAM = 1, so the beam keeps only
 -- A's march to (0,0). R strikes A there and dies; R has no player menu, so the mend tries the
 -- acts of the unit it strikes, A, and finds (1,0).

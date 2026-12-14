@@ -115,7 +115,9 @@
 -- deaths) and wear_unread (1 when the wear's budget skipped a plan with worn units: its
 -- `wear` is unknown), both recorded, neither ranked (ADR 0517), admitted1 / admitted2 (the
 -- verdict of each admission stage, `admitted` the decision's stage's), admit_stage (on the
--- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), fog (the fog read's
+-- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), cap_exceed (the
+-- decision's stage's excess death chance) and redeemed (M.redeem: over the cap, but the recruit
+-- odds it saves exceed its death chance, read as admitted; ADR 0528), fog (the fog read's
 -- summed chance to kill, where the chapter goes on: recorded, ranked through each unit's death,
 -- ADR 0529), key }, forfeited = the ids it
 -- closes (a row's, "owed:<unit id>" or "stolen:<unit id>"), ledger = Goals.ledger's rows as the plan leaves them (what it forfeits `closed`),
@@ -433,12 +435,22 @@ function M.setsLow(near, best)
     return false
 end
 
+-- Whether a rank is read by the admitted order: under the cap, or redeemed (M.redeem: over it by
+-- less than the forfeit odds it saves, ADR 0528)
+local function inAdmitted(r) return r.admitted or r.redeemed end
+-- The odds a plan spoils the clean clear by what it forfeits or costs over the cap: the chance
+-- our blows fell an owed recruit, plus a redeemed plan's excess death odds (ADR 0528). Both end
+-- a clean clear, so they are one scale; an admitted plan has no excess, so it reads as before.
+local function unclean(r)
+    return (r.fell_recruit or 0) + (r.redeemed and r.cap_exceed or 0)
+end
+
 function M.outranks(a, b)
-    if a.admitted ~= b.admitted then return a.admitted end
+    if inAdmitted(a) ~= inAdmitted(b) then return inAdmitted(a) end
     local order = { { "max_die", 1 }, { "sum_die", 1 }, { "hp_left", -1 },
                     { "key", 1 } }
     local lead = {}
-    if not a.admitted then
+    if not inAdmitted(a) then
         lead = { { "first_game_over", 1 }, { "idle", 1 }, { "over_band", 1 }, { "forfeits", 1 },
                  { "first_max_exceed", 1 },
                  { "first_sum_exceed", 1 },
@@ -453,6 +465,7 @@ function M.outranks(a, b)
     end
     for _, o in ipairs(order) do
         local x, y = a[o[1]], b[o[1]]
+        if o[1] == "fell_recruit" then x, y = unclean(a), unclean(b) end
         -- a band no rebase set (a rank compared outside a decision's set) is no band
         if o[1] == "over_band" then x, y = x or 0, y or 0 end
         -- the win ranks first only where it is likelier than not (M.GONE, the line `score` counts
@@ -495,6 +508,38 @@ function M.steered(best, pool)
     return false
 end
 
+-- Sets each rank's `redeemed` (ADR 0528) over the ranks `ok` allows. A clean clear needs no loss
+-- and every reward, so a unit's death over its cap and an owed recruit felled by our blows both
+-- end it, and a plan is read on the odds it spoils it: `fell_recruit` plus, over the cap,
+-- `cap_exceed` (the excess the decision's stage admits by, set by settle()). Where some plan
+-- is admitted, the allowed plans over the cap by death odds alone (not idle) whose odds are the
+-- least, and below every admitted plan's `fell_recruit`, are redeemed: M.outranks reads them
+-- as it reads an admitted plan, by the same keys, with those odds as the key `fell_recruit`. A
+-- plan that buys less than its excess stays over the cap, and with no admitted plan the over-cap
+-- order of ADR 0384 decides as before. Pure; clears the flag on every rank first.
+function M.redeem(ranks, ok)
+    local floor
+    for i, r in ipairs(ranks) do
+        r.redeemed = nil
+        if (not ok or ok(i)) and r.admitted and (not floor or (r.fell_recruit or 0) < floor) then
+            floor = r.fell_recruit or 0
+        end
+    end
+    if not floor then return end
+    local least, buys = nil, {}
+    for i, r in ipairs(ranks) do
+        local cost = (r.cap_exceed or 0) > 0 and (r.fell_recruit or 0) + r.cap_exceed
+        if (not ok or ok(i)) and not r.admitted and cost and r.idle ~= 1
+            and cost < floor - M.DUST then
+            buys[#buys + 1] = { r = r, cost = cost }
+            if not least or cost < least then least = cost end
+        end
+    end
+    for _, b in ipairs(buys) do
+        if b.cost <= least + M.DUST then b.r.redeemed = true end
+    end
+end
+
 -- `cap` (the style's, M.styleCap) also sets each over-cap rank's `over_band` (ADR 0520): the
 -- whole caps its first excess (first_max_exceed) is above the anchor, the least first excess
 -- among the allowed over-cap ranks of the group M.outranks puts first (the least chance of a
@@ -506,12 +551,13 @@ end
 function M.rebase(ranks, ok, cap)
     local top, least, go, idle
     if cap and cap <= 0 then cap = nil end
+    M.redeem(ranks, ok)
     for i, r in ipairs(ranks) do
         local allowed = not ok or ok(i)
         if allowed and (not top or r.progress > top) then top = r.progress end
         -- the anchor: the least (game over, idle, first excess) among the allowed over-cap
         -- ranks, in M.outranks' own order of those keys (game over within float dust)
-        if cap and allowed and not r.admitted and r.first_max_exceed then
+        if cap and allowed and not inAdmitted(r) and r.first_max_exceed then
             local g, i2, x = r.first_game_over or 0, r.idle or 0, r.first_max_exceed
             if not least or g < go - M.DUST
                 or (math.abs(g - go) <= M.DUST and (i2 < idle or (i2 == idle and x < least))) then
@@ -2874,6 +2920,7 @@ function M.plan(Bot, board, sight, style, opts)
     local function settle(st)
         local v = st.stages[stage]
         st.capExceed, st.rank.idle, st.rank.admitted = v.capExceed, v.idle and 1 or 0, v.admitted
+        st.rank.cap_exceed = v.capExceed
     end
     local function admit(st)
         local rank = st.rank
@@ -4932,7 +4979,7 @@ function M.plan(Bot, board, sight, style, opts)
         elseif not playable[c] then
             c.rejected = "stalled"
         else
-            c.rejected = c.rank.admitted and "outranked"
+            c.rejected = inAdmitted(c.rank) and "outranked"
                 or c.rank.idle == 1 and "idle" or "over_cap"
         end
     end
@@ -4955,7 +5002,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- no plan under the cap: the least likely to end the game, then the least over it, is
     -- played, and says so (FR-011, ADR 0384 amended)
     -- (a plan inadmissible only for being idle, a hold the game-over plans lost to, is no sacrifice)
-    best.fallback = (not best.rank.admitted and best.rank.max_exceed > 0)
+    best.fallback = (not inAdmitted(best.rank) and best.rank.max_exceed > 0)
         and "FALLBACK_SACRIFICE" or nil
     -- the stage that admitted the played plan: 1 the wear-inclusive read, 2 the next phase's
     -- alone, 3 the next phase's with the fog read taken out (ADR 0529), 0 none (ADR 0517)
