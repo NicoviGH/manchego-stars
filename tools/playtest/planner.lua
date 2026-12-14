@@ -930,44 +930,60 @@ end
 local function planKey(st) return table.concat(keysOf(st), " ") end
 
 -- Whether plan `a` is plan `b` but for one unit's wait tile: the same acts in the same order,
--- the one difference a wait of one unit at another tile, and every protected unit's death
--- chance the same. Playing it tells the judge nothing the other did not. Pure.
-local function waitCopy(a, b)
+-- the one difference a wait of one unit at another tile, the plans' death chances the same
+-- (rank.max_die, rank.sum_die: the owners), and both tiles `calm` (in no red's reach, so neither
+-- blocks a way nor draws a strike in the enemy phase the judge plays: the model's equal odds are
+-- then the game's). A tile that may block or draw is what the judge is there to read. Pure.
+local function waitCopy(a, b, calm)
     if #a.acts ~= #b.acts then return false end
-    local diff
+    local diff, at
     for i, x in ipairs(a.acts) do
         local y = b.acts[i]
         if key(x) ~= key(y) then
             if x.act ~= "wait" or y.act ~= "wait" or x.unitId ~= y.unitId
                 or (diff and diff ~= x.unitId) then return false end
-            diff = x.unitId
+            diff, at = x.unitId, { x.move, y.move }
         end
     end
     if not diff then return false end
-    local die = {}
-    for _, pr in ipairs(a.protected or {}) do die[pr.id] = pr.die end
-    for _, pr in ipairs(b.protected or {}) do
-        if math.abs((die[pr.id] or 0) - pr.die) > M.DUST then return false end
-    end
-    return true
+    if math.abs(a.rank.max_die - b.rank.max_die) > M.DUST
+        or math.abs(a.rank.sum_die - b.rank.sum_die) > M.DUST then return false end
+    return calm(at[1].x, at[1].y) and calm(at[2].x, at[2].y)
 end
 -- The finalists (ADR 0530): the best `n` of `sts` (the complete plans judged, in rank order)
 -- that tell the judge something. A plan that is a finalist's copy but for one unit's wait tile
--- (waitCopy) is passed over, so the slots reach a plan that differs. Where no plan is admitted
--- (the fallback), the plan with the least summed death chance is a finalist too, in the last
--- slot, if no finalist has it. Never more than `n`. Only the playout judge picks so: the
--- lookahead's second phase has our units stand still, so a wait tile does tell its plans apart.
--- Pure. -> list of states
-function M.finalists(sts, n)
+-- (waitCopy; `calm(x, y)`: no red reaches the tile) is passed over, so the slots reach a plan
+-- that differs. `keep`, the rank's own pick, is always a finalist, and no plan that is its copy
+-- stands beside it. Where no plan is admitted (the fallback), the plan with the least summed
+-- death chance is a finalist too, if no finalist has it. Either one, when the slots are full,
+-- takes the place of the lowest-ranked finalist that is not the other: the plan the rank trusts
+-- least. Never more than `n`. Only the playout judge picks so: the lookahead's second phase has
+-- our units stand still, so a wait tile does tell its plans apart. Pure.
+-- -> the finalists, and the plans left over, in rank order
+function M.finalists(sts, n, calm, keep)
     local out = {}
+    local function copyOf(st, l)
+        for _, f in ipairs(l) do
+            if waitCopy(st, f, calm) then return true end
+        end
+        return false
+    end
     for _, st in ipairs(sts) do
         if #out >= n then break end
-        local copy = false
-        for _, f in ipairs(out) do
-            if waitCopy(st, f) then copy = true break end
+        if st == keep or not (copyOf(st, out) or (keep and waitCopy(st, keep, calm))) then
+            out[#out + 1] = st
         end
-        if not copy then out[#out + 1] = st end
     end
+    local function put(st, held)
+        for _, f in ipairs(out) do
+            if f == st then return end
+        end
+        if #out < n then out[#out + 1] = st return end
+        for i = #out, 1, -1 do
+            if out[i] ~= held then out[i] = st return end
+        end
+    end
+    if keep then put(keep) end
     if #out > 0 and not out[1].rank.admitted then
         local least
         for _, st in ipairs(sts) do
@@ -977,9 +993,14 @@ function M.finalists(sts, n)
         for _, f in ipairs(out) do
             if f.rank.sum_die <= least.rank.sum_die + M.DUST then has = true end
         end
-        if not has then out[math.min(#out + 1, n)] = least end
+        if not has then put(least, keep) end
     end
-    return out
+    local is, rest = {}, {}
+    for _, f in ipairs(out) do is[f] = true end
+    for _, st in ipairs(sts) do
+        if not is[st] then rest[#rest + 1] = st end
+    end
+    return out, rest
 end
 
 -- whether act `x` comes before `y` by its own score, its key breaking a tie: the one order the
@@ -4762,7 +4783,8 @@ function M.plan(Bot, board, sight, style, opts)
         cost.steered = M.steered(best, pool) or nil
     end
     -- The playout judge (PT_PLAYOUT, #764, ADR 0512): the finalists (M.finalists: the best
-    -- M.FINAL plans judged, by rank, wait-tile copies passed over, ADR 0530) are each played through the game's own enemy phase
+    -- M.FINAL plans judged, by rank, wait-tile copies passed over, ADR 0530) are each played
+    -- through the game's own enemy phase
     -- (opts.playout: harness's INSPECT.playout), cut and rewound, M.PLAYOUT_DICE times. Dice k
     -- plays the way of the plan's own rolls its stratum falls in (M.wayAt: the ways the judge
     -- split, by their chances) with the enemy phase's seed k, the same seeds for every finalist,
@@ -4780,14 +4802,25 @@ function M.plan(Bot, board, sight, style, opts)
         local clock, rows, failed = os.clock(), {}, nil
         local ranked = {}
         for i, j in ipairs(idx) do ranked[i] = judgedPlans[j].st end
-        local finals = M.finalists(ranked, M.FINAL)
+        -- a tile is calm when no red we know of reaches it (a lazily read set: sight.threat)
+        local reaches
+        local function calm(x, y)
+            if not sight.threat then return false end
+            if not reaches then
+                reaches = {}
+                for _, l in ipairs({ ctx.enemies, ctx.threats }) do
+                    for _, e in ipairs(l) do reaches[#reaches + 1] = sight.threat(e) end
+                end
+            end
+            for _, r in ipairs(reaches) do
+                if r(x, y) > 0 then return false end
+            end
+            return true
+        end
+        local finals, rest = M.finalists(ranked, M.FINAL, calm, best)
         local nFinal = #finals
         if opts.playoutAll then   -- the plans past the finalists follow them, in rank order
-            local is = {}
-            for _, f in ipairs(finals) do is[f] = true end
-            for _, st in ipairs(ranked) do
-                if not is[st] then finals[#finals + 1] = st end
-            end
+            for _, st in ipairs(rest) do finals[#finals + 1] = st end
         end
         for i = 1, #finals do
             local st = finals[i]

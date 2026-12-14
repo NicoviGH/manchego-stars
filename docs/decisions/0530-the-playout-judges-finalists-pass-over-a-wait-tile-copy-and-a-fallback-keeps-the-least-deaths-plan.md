@@ -10,10 +10,15 @@ issues: [764, 510]
 
 **Decided (2026-12-13, #764).** It amends ADR 0512: the playout judge still plays `M.FINAL` (4)
 plans, the best by rank, but `Planner.finalists` picks them. It passes over a plan that is a
-finalist's copy but for one unit's wait tile (the same acts in the same order, one unit's wait at
-another tile, every protected unit's death chance the same). Where no plan is admitted (the
-fallback), the plan with the least summed death chance (`rank.sum_die`) is a finalist too, in the
-last slot, if no finalist has it. The count never rises, so the cost does not.
+finalist's copy but for one unit's wait tile: the same acts in the same order, one unit's wait at
+another tile, the same `rank.max_die` and `rank.sum_die`, and neither tile in any known red's
+reach (`sight.threat`, the one reach owner; a reach covers every tile a red can move to and
+strike from). A tile a red reaches may block its way or draw its strike in the enemy phase the
+judge plays, which the model's equal odds do not see, so both plans stay. The rank's own pick is
+always a finalist and no copy of it stands beside it. Where no plan is admitted (the fallback),
+the plan with the least summed death chance is a finalist too, if no finalist has it. When the
+slots are full, the pick and the least plan each take the place of the lowest-ranked finalist (the
+plan the rank trusts least) that is not the other. The count never rises, so the cost does not.
 
 **Why.** The judge took the top four by rank, and the rank's tie-breaks (fog, hit points left, the
 acts' key) leave one good plan with several wait-tile variants right behind it. In the traces of
@@ -37,10 +42,9 @@ lookahead's own test holds and marches the same way).
    only stops the judge's four slots being spent on plans the rank already could not tell apart.
 5. No unit, chapter or turn in the rule; the witnesses are in "Why".
 
-**Measured** (vanilla Ch13, campaign s4003, resumed from `v332-v330-cs-s4003` at index 13, tag
-`df1`, `--attempts 3 --scout`). Control `ac0`: lost on turn 8 with 2 deaths, won with 3, won with 2.
-`df1`: attempt 1 won clean, 8 turns, 0 deaths, so the scout lap stopped after one attempt. The judge
-changed the pick in 1 of 15 decisions (`ac0`: 1 of 15, 2 of 20, 1 of 18). In 3 of the 15 decisions
-fewer than four plans were played, the slots a copy would have taken. One chapter and one attempt
-is a lead, not a verdict on its own; the unit test is the proof of the rule, the replay of its
-effect on the game that showed the problem (ADR 0430).
+**Measured** (vanilla Ch13, campaign s4003, resumed from `v332-v330-cs-s4003` at index 13; the
+numbers are in the PR). Where fewer than four plans were played, no more distinct plans existed:
+the walk fills from the whole ranked list, so there is nothing to backfill. The resume stops a
+chapter at its first clean clear, so a clean attempt 1 plays no attempt 2 or 3. One chapter is a
+lead, not a verdict; the unit test is the proof of the rule, the replay of its effect on the game
+that showed the problem (ADR 0430).
