@@ -580,22 +580,23 @@ local function costlyOnly(items)
     return types
 end
 
--- The weapon types a bag holds a costly weapon of, in name order, and how many uses of a cheap
--- weapon it holds of each (healthy ones only: a spent one is no cover). The story prep's stock
+-- The weapon types a bag holds a costly weapon of, in name order, how many uses of a cheap
+-- weapon it holds of each (healthy ones only: a spent one is no cover), and what a use of its
+-- cheapest costly weapon of each costs. The story prep's stock
 -- (M.shop's `stocking`) reads both: a fighter is covered for a type when those uses reach the
 -- wear a stop costs, not merely when it holds one cheap weapon (ADR 0534).
 local function costlyWear(items)
-    local costly, uses = {}, {}
+    local dear, uses = {}, {}
     for _, it in ipairs(items) do
         if cheapPick(it) then
-            if useCost(it) >= M.COSTLY_USE then costly[it.type] = true
+            if useCost(it) >= M.COSTLY_USE then dear[it.type] = math.min(dear[it.type] or math.huge, useCost(it))
             elseif healthy(it) then uses[it.type] = (uses[it.type] or 0) + (it.uses or 0) end
         end
     end
     local types = {}
-    for t in pairs(costly) do types[#types + 1] = t end
+    for t in pairs(dear) do types[#types + 1] = t end
     table.sort(types)
-    return types, uses
+    return types, uses, dear
 end
 
 -- The cheap weapons a skirmish fighter is sold (ADR 0527): for each type `u` holds only costly
@@ -941,13 +942,13 @@ function M.shop(gold, stock, party, short, cheap, stocking)
         local owed, types = {}, {}
         for _, f in ipairs(stocking.fighters) do
             -- cheapWants reads `canUse`: a unit without it is owed nothing, never an error
-            local held, uses = costlyWear(f.items)
+            local held, uses, dear = costlyWear(f.items)
             for _, s in ipairs(cheapWants(f, stock, {}, held)) do
                 -- covered only when its healthy cheap uses of the type reach a stop's wear
                 local need = stocking.wear - (uses[s.type] or 0)
                 if need > 0 then
                     if not owed[s.type] then owed[s.type] = {}; types[#types + 1] = s.type end
-                    table.insert(owed[s.type], { f = f, s = s, need = need })
+                    table.insert(owed[s.type], { f = f, s = s, need = need, dear = dear[s.type] })
                 end
             end
         end
@@ -964,35 +965,55 @@ function M.shop(gold, stock, party, short, cheap, stocking)
                 end
             end
         end
-        -- One copy to each owed fighter in turn, then the next copy to each still short: a stop's
-        -- gold covers every fighter's first copy before any second one, so no type is starved by the
-        -- name order (the replay's three Anima Fires, 1,680 gold, left no Iron Lance).
+        -- The copy that saves the most gold per gold paid goes first (the saving: what a use of the
+        -- costly weapon costs over a use of the cheap one, times the uses the copy covers of the
+        -- fighter's need), a copy already in the convoy being free. So every fighter's first copy
+        -- comes before any second one (it covers more), and a short purse is spent where the costly
+        -- weapon is dearest, not in name order (the replay's two Anima Fires and an item of
+        -- another type, 1,660 gold, left no Iron Lance).
+        local lowest = {}
+        local function priced(it)
+            if lowest[it.item] == nil then
+                lowest[it.item] = false
+                for _, u in ipairs(party) do
+                    local p = it.price[u.charId]
+                    if p and (not lowest[it.item] or p < lowest[it.item]) then lowest[it.item] = p end
+                end
+            end
+            return lowest[it.item] or nil
+        end
         local unbuyable = {}   -- the stock items no unit could buy now (gold or room): not asked again
-        local progress = true
-        while progress do
-            progress = false
+        while true do
+            local best, bestRatio, bestCopy
             for _, o in ipairs(entries) do
                 if o.need > 0 then
-                    local waiting = cheapestCopy(pool, o.f.charId, o.s.type)
-                    if waiting then
-                        o.need = o.need - pool[waiting].uses
-                        table.remove(pool, waiting)
-                        progress = true
-                    elseif space > 0 and not unbuyable[o.s.item] then
-                        local bought
-                        for _, r in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
-                            local before = #out
-                            buy(r.u, o.s)
-                            if #out > before then
-                                out[#out].convoy, out[#out].uses = true, o.s.maxUses
-                                space, bought = space - 1, true
-                                break
-                            end
-                        end
-                        unbuyable[o.s.item] = not bought or nil
-                        if bought then o.need = o.need - o.s.maxUses; progress = true end
+                    local copy = cheapestCopy(pool, o.f.charId, o.s.type)
+                    local ratio
+                    if copy then
+                        ratio = math.huge
+                    elseif space > 0 and not unbuyable[o.s.item] and priced(o.s) then
+                        ratio = (o.dear - useCost(o.s)) * math.min(o.need, o.s.maxUses) / priced(o.s)
+                    end
+                    if ratio and (not bestRatio or ratio > bestRatio) then best, bestRatio, bestCopy = o, ratio, copy end
+                end
+            end
+            if not best then break end
+            if bestCopy then
+                best.need = best.need - pool[bestCopy].uses
+                table.remove(pool, bestCopy)
+            else
+                local bought
+                for _, r in ipairs(roomiest(party, function(u) return room[u.charId] end)) do
+                    local before = #out
+                    buy(r.u, best.s)
+                    if #out > before then
+                        out[#out].convoy, out[#out].uses = true, best.s.maxUses
+                        space, bought = space - 1, true
+                        break
                     end
                 end
+                unbuyable[best.s.item] = not bought or nil
+                if bought then best.need = best.need - best.s.maxUses end
             end
         end
     end

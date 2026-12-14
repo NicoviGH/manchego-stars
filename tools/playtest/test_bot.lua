@@ -16586,6 +16586,10 @@ do
         for _, p in ipairs(mixed) do kinds[#kinds + 1] = p.item end
         table.sort(kinds)
     check(table.concat(kinds, ","), "1,20", "wear: a short purse buys each fighter's first copy before a second (one lance, one sword)")
+    -- one copy of gold: it goes where the costly weapon is dearest (a 120 sword over a 60 lance), not by name
+    local dearSword = { charId = 2, canUse = swordsman.canUse, items = { w(0x02, 30, { type = "sword", cost = 120, maxUses = 30 }) } }
+    local one = B.shop(368, twoTypes, { lancer, dearSword }, nil, nil, stocking({ lancer, dearSword }, nil, nil, nil, 78))
+    check(#one == 1 and one[1].item == 0x01, true, "wear: one copy of gold goes to the dearest costly weapon's type")
     end
     -- the skirmish prep takes a fresh copy once the held cheap one is spent (so the dear weapon goes)
     local spentLance = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,

@@ -51,10 +51,13 @@ lance was at 4 of 45 by the fourth, and no copy was left, so a Short Spear (50 a
 the trainee's Heavy Spear (75 a use) for 300. A fighter now counts as covered for a type it holds a costly
 weapon of only when its healthy cheap uses of the type (plus the cheap copies waiting in the convoy) reach
 `M.SKIRMISH_WEAR * M.SKIRMISHES_PER_STOP`, and the shop buys copies until they do (still last in the
-buying order, still the escort and `M.SKIRMISH_TRAINEES` per type, so it spends leftover gold only). The copies
-are bought one per owed fighter in turn, then the next to each still short: a first replay that bought type by
-type in name order spent 3,340 of 3,475 gold on three Anima Fires (560 each) and left no Iron Lance, and the
-first skirmish cost 902.
+buying order, still the escort and `M.SKIRMISH_TRAINEES` per type, so it spends leftover gold only). The copy
+that saves the most gold per gold paid is bought first (the saving: a use of the fighter's costly weapon less a
+use of the cheap one, times the uses the copy covers of its need; a copy already in the convoy is free), so every
+fighter's first copy comes before a second and a short purse goes where the costly weapon is dearest. A first
+replay that bought type by type in name order spent 3,340 of 3,475 gold on three Anima Fires (560 each) and left
+no Iron Lance (first skirmish 902); a second, round by round, spent 1,660 on two Anima Fires and an item of
+another type, with the same result.
 `M.SKIRMISH_WEAR` is 13: the 75th percentile of the cheap-weapon uses (priced under `M.COSTLY_USE` a use)
 one fighter swung of one weapon in one skirmish, over the 94 fighter-weapon rows of the first stop's six
 skirmishes in `sim/vanilla/c25b145e3745`'s campaign `chp4-l828-g764-cs-s4003` Ch12-start runs (cst3, cst5,
