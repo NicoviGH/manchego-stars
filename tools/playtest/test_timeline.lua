@@ -363,5 +363,176 @@ do
     check(c(4) and c(4).phase, 2, "a record filed before `known` is read as it stands")
 end
 
+-- ---- the job record (#849, R9 step 1) ----
+
+-- a job's readings and ending, as the recorder keeps them, for M.jobWhy
+local function job(ending, turns) return { key = "visit:1,1", turns = turns, ending = ending } end
+do
+    local why = Timeline.jobWhy
+    check(why(job({ how = "taken", turn = 3 }, {})), nil, "jobWhy: a goal taken has no cause")
+    check(why(job({ how = "closed", turn = 4 }, { { turn = 1 }, { turn = 2 } })), "unassigned",
+          "jobWhy: no reading had a holder: unassigned")
+    local held = { { turn = 1, charId = 34, turns = 3, admitted = true } }
+    check(why(job({ how = "closed", turn = 4 }, held), { { charId = 34, faction = "blue", turn = 2 } }),
+          "holder_died", "jobWhy: its holder fell before it was lost")
+    check(why(job({ how = "closed", turn = 4 }, held), { { charId = 34, faction = "blue", turn = 6 } }),
+          nil, "jobWhy: a holder that fell after the loss is no cause, and in time, under the cap, nothing else said")
+    check(why(job({ how = "closed", turn = 2 }, held)), "late",
+          "jobWhy: the holder's way ended after the last turn it could be had on: late")
+    check(why(job({ how = "closed", turn = 2 }, { { turn = 1, charId = 34 } })), "late",
+          "jobWhy: a holder with no way in time is late")
+    check(why(job({ how = "closed", turn = 4 }, { { turn = 1, charId = 34, turns = 2, admitted = false } })),
+          "forfeited", "jobWhy: in time, its best plan over the cap: forfeited")
+    -- the Ch9 witness: held in time, then dropped in reach once hurt
+    check(why(job({ how = "closed", turn = 5 }, {
+        { turn = 3, charId = 34, turns = 2, admitted = true },
+        { turn = 4, was = { charId = 34, turns = 1, admitted = false, hp = 2 } } })), "forfeited",
+        "jobWhy: dropped by its holder while in reach: forfeited")
+    check(why(job({ how = "closed", turn = 5 }, {
+        { turn = 3, charId = 34, turns = 2, admitted = true },
+        { turn = 4, was = { charId = 34, admitted = false } } })), "forfeited",
+        "jobWhy: in time once, then its way over the cap with no way in time left: forfeited")
+    check(why(job({ how = "closed", turn = 5 }, {
+        { turn = 3, charId = 34, turns = 2, admitted = true },
+        { turn = 4, was = { charId = 6, turns = 1, admitted = false } } })), nil,
+        "jobWhy: another unit's dropped price is not the holder's")
+    check(why(job({ how = "left_map", turn = 9 }, {
+        { turn = 7, charId = 4, turns = 2, admitted = true, status = "closed" } })), "forfeited",
+        "jobWhy: the decision's plan gave the goal up while its holder was in time: forfeited")
+    check(why(job({ how = "stalled" }, { { turn = 1, charId = 4, turns = 9, admitted = true } })),
+          "stalled", "jobWhy: the record's stall")
+    check(why(job({ how = "closed", turn = 4 }, {
+        { turn = 1, charId = 4, turns = 2, admitted = true, status = "stalled" } })),
+          "stalled", "jobWhy: a ledger stall")
+end
+
+-- the recorder on synthetic events: holders from a chain or a sending, keys by character, the
+-- setup, a death's job and the move that exposed it
+do
+    local function u(id, charId, faction, x, y, hp, items)
+        return { id = id, charId = charId, classId = 1, faction = faction, x = x, y = y, hp = hp,
+                 items = items }
+    end
+    local tl = Timeline.of({
+        { t = "start", info = { team = { units = { { charId = 34, why = "forced", forced = true,
+                                                     group = "flier" } } } },
+          style = { aggression = "bold", claims = { "c#0" } } },
+        { t = "phase", phase = "player", turn = 1,
+          units = { u(1, 34, "blue", 19, 1, 20, { 1, 2 }), u(2, 4, "blue", 19, 3, 26, { 3 }),
+                    u(154, 18, "red", 2, 23, 18) } },
+        { t = "plan", turn = 1, goals = { { id = 1, x = 11, y = 15 } },
+          ledger = { { id = "visit:11,15", kind = "visit", status = "feasible", closes_on = 4 },
+                     { id = "recruit:154", kind = "recruit", status = "feasible" } },
+          march = { { id = 1, best = { admitted = true, max_die = 0 } },
+                    { id = 2, best = { admitted = false, max_die = 0.4 } } },
+          jobs = { { id = 1, charId = 34, goal = "visit:11,15", kind = "visit", x = 11, y = 15,
+                     turns = 4, chance = 0.6, loss = 0 },
+                   { id = 2, charId = 4, goal = 154, kind = "recruit", x = 2, y = 23, turns = 5,
+                     chance = 0.5, loss = 10, chosen = 1 } } },
+        -- a second decision the same turn is not a reading
+        { t = "plan", turn = 1, jobs = { { id = 2, charId = 4, goal = "visit:11,15", kind = "visit",
+                                           x = 11, y = 15, turns = 2, chosen = 1 } } },
+        { t = "act", phase = "player", turn = 1, id = 1, act = "wait", from = { x = 19, y = 1 },
+          to = { x = 14, y = 10 } },
+        { t = "phase", phase = "enemy", turn = 1,
+          units = { u(1, 34, "blue", 14, 10, 20), u(2, 4, "blue", 19, 3, 26), u(154, 18, "red", 2, 23, 18) } },
+        { t = "act", phase = "enemy", turn = 1, id = 154, to = { x = 13, y = 10 },
+          fell = { { id = 1, charId = 34, faction = "blue", killer = 18, killerId = 154,
+                     phase = "enemy", turn = 1 } } },
+        { t = "phase", phase = "player", turn = 2,
+          units = { u(2, 4, "blue", 19, 3, 26), u(154, 18, "red", 13, 10, 18) } },
+        { t = "end", record = {
+            deaths = { { id = 1, charId = 34, faction = "blue", turn = 1, phase = "enemy",
+                         killer = 18, killerId = 154 } },
+            explore = { { kind = "visit", x = 11, y = 15, status = "closed", known = true,
+                          seen_phase = 3, seen_by = 167, seen_class = 66, closed_phase = 3 } },
+            recruits = { owed = { 18 }, joined = {} },
+            missed_recruits = { { charId = 18, reason = "left_map", boardTurn = 9 } },
+            deployed = { 34, 4 }, trades = {}, bag = {} } },
+    })
+    local byKey = {}
+    for _, j in ipairs(tl.jobs) do byKey[j.key] = j end
+    local v, r = byKey["visit:11,15"], byKey["recruit:18"]
+    check(v and #v.turns, 1, "one reading a turn: the turn's first decision")
+    check(v and v.turns[1].charId, 34, "a goal's holder: the unit the decision sent to it, with no chain")
+    check(v and v.turns[1].hp, 20, "with its HP at that player phase")
+    check(v and v.turns[1].closes, 4, "and the ledger's closing")
+    check(r and r.turns[1].charId, 4, "a recruit job keyed by its character, its holder the chain's")
+    check(r and r.turns[1].admitted, false, "with the holder's march")
+    check(r and r.turns[1].maxDie, 0.4, "and its worst death chance")
+    check(r and r.ending.how .. " " .. r.ending.turn, "left_map 8", "a departure's last turn to have it")
+    check(v and v.ending.how .. " " .. v.ending.turn .. " " .. v.ending.closer, "closed 3 167",
+          "a closing as the player saw it")
+    check(v and v.ending.why, "holder_died", "its holder fell before it closed")
+    local d = tl.deaths[1]
+    check(d and d.job, "visit:11,15", "a death keeps the job its unit held")
+    check(d and d.exposed and d.exposed.turn .. " " .. d.exposed.to.x .. "," .. d.exposed.to.y,
+          "1 14,10", "and the move that exposed it")
+    local s = tl.setup
+    check(s.aggression, "bold", "setup: the style played")
+    check(s.team[1].charId .. " " .. s.team[1].why, "34 forced", "setup: the prep's pick")
+    check(s.deployed[2], 4, "setup: the deploy order")
+    check(s.units[1].x .. "," .. s.units[1].y .. " " .. #s.units[1].items, "19,1 2",
+          "setup: each unit's start tile and bag")
+    Timeline.withPrep(tl, { buys = { { item = 1 } }, supply = {}, shop = "x" })
+    check(tl.setup.prep and #tl.setup.prep.buys, 1, "withPrep: campaign's buys on the setup")
+    check(tl.setup.prep.shop, nil, "only the buys and the supply")
+end
+
+-- review of #850: a holder's price is its own whole; a recruit had then fallen stays taken; a
+-- death's job is the first of its chain
+do
+    local function u(id, charId, faction, x, y) return { id = id, charId = charId, classId = 1,
+        faction = faction, x = x, y = y, hp = 20 } end
+    local tl = Timeline.of({
+        { t = "phase", phase = "player", turn = 1,
+          units = { u(1, 34, "blue", 1, 1), u(2, 4, "blue", 2, 2), u(154, 18, "red", 9, 9) } },
+        { t = "plan", turn = 1, goals = { { id = 1, x = 5, y = 5 } },
+          march = { { id = 1, best = { admitted = true, max_die = 0 } } },
+          jobs = { { id = 1, charId = 34, goal = "visit:5,5", kind = "visit", x = 5, y = 5, turns = 2 },
+                   { id = 2, charId = 4, goal = "visit:5,5", kind = "visit", x = 5, y = 5, chosen = 1 },
+                   { id = 2, charId = 4, goal = "visit:7,7", kind = "visit", x = 7, y = 7, chosen = 2 } } },
+        { t = "phase", phase = "enemy", turn = 1,
+          units = { u(1, 34, "blue", 1, 1), u(2, 4, "blue", 2, 2), u(154, 18, "red", 9, 9) } },
+        { t = "end", record = {
+            deaths = { { id = 2, charId = 4, faction = "blue", turn = 1, phase = "enemy" } },
+            explore = {}, recruits = { owed = { 18 }, joined = {} },
+            talks = { { target = 18, unit = 1, turn = 1, joined = true } },
+            missed_recruits = { { charId = 18, reason = "died_after_joining" } } } },
+    })
+    local byKey = {}
+    for _, j in ipairs(tl.jobs) do byKey[j.key] = j end
+    local v = byKey["visit:5,5"].turns[1]
+    check(v.charId, 4, "a chained holder outranks a sending")
+    check(v.turns, nil, "and its price is its own: no turns left from the unit sent")
+    check(v.admitted, nil, "nor the unit sent's march")
+    local r = byKey["recruit:18"].ending
+    check(r.how .. " " .. tostring(r.died) .. " " .. tostring(r.why), "taken true nil",
+          "a recruit had then fallen is a job taken, its death marked, no cause")
+    check(tl.deaths[1].job, "visit:5,5", "a death's job: the first of its chain, whatever the key order")
+end
+
+-- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to
+-- 2 HP on the way and the village given up in reach; Franz to Amelia, cut to 1 HP, and she left
+do
+    local tl = recorded("ch9-v344-s4003-a1")
+    local byKey = {}
+    for _, j in ipairs(tl.jobs) do byKey[j.key] = j end
+    local v, a, w = byKey["visit:11,15"], byKey["recruit:18"], byKey["visit:1,11"]
+    check(v and v.turns[1].charId, 34, "Ch9: the village's holder is Tana")
+    check(v and v.ending.how .. " " .. v.ending.turn, "closed 5", "Ch9: the village closed, seen on turn 5")
+    check(v and v.ending.why, "forfeited", "Ch9: forfeited: Tana dropped it in reach on 2 HP")
+    local drop
+    for _, rd in ipairs(v and v.turns or {}) do
+        if rd.turn == 4 then drop = rd.was end
+    end
+    check(drop and drop.hp .. " " .. drop.turns, "2 1", "Ch9: on turn 4, Tana one turn away on 2 HP")
+    check(w and w.ending.how .. " " .. w.ending.by, "taken 2", "Ch9: the other village taken, by Seth")
+    check(a and a.turns[2].charId, 4, "Ch9: Amelia's holder is Franz")
+    check(a and a.ending.how .. " " .. a.ending.why, "left_map forfeited", "Ch9: Amelia left, forfeited")
+    check(#tl.setup.deployed, 11, "Ch9: the deploy list")
+    check(tl.setup.aggression, "even", "Ch9: the style")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

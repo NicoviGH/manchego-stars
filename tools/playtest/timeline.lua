@@ -27,6 +27,25 @@
 --   closings  each village or chest another side closed: { x, y, phase (the enemy phase's turn),
 --             closer, closerClass, closerKey, item (what its closer took, when seen; false: seen taking none) }
 --   items     what the screen showed change hands: { kind = "theft"|"drop", turn, ... }
+--   setup     what the attempt was played with (#849, R9 step 1): { team = { { charId, why,
+--             group, forced } } (the prep's pick, the start's info.team), deployed (charIds, the
+--             deploy order), units = { { charId, x, y, items } } (each blue unit's start tile and
+--             bag, the first player phase), aggression, claims, trades, bag (botrun's records),
+--             prep (campaign.lua's buys and supply, M.withPrep; nil in a botrun-only record) }
+--   jobs      each goal the attempt had (#849): { key (M.goalKey: stable between attempts),
+--             kind, x, y, charId (a recruit's), turns = { { turn, charId (its holder: the unit
+--             whose chain took it, the first in a chain first), id, chain, turns (its player
+--             phases there, from that turn), chance, loss, hp (the holder's at that player
+--             phase), admitted, maxDie (the holder's march: whether its best plan was under the
+--             cap, and that plan's worst death chance), status, closes (the ledger's) } } (one
+--             reading a turn: its first decision's), ending = { how = "taken" | "closed" |
+--             "left_map" | "killed_before_talk" | ... (the record's reason), turn (the last
+--             player turn it could be had on, or the turn it was taken), by (who took it),
+--             closer, closerClass, killer, died (a recruit had, then fallen: still taken),
+--             why (a loss's cause, M.jobWhy: "unassigned",
+--             "holder_died", "late", "forfeited", "stalled", nil when the record does not say) } }
+--             A deaths entry gains `job` (the key of the job its unit held at its last reading)
+--             and `exposed` (its last player-phase act before it fell: { turn, act, from, to }).
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
 -- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
@@ -49,6 +68,143 @@ local boardTurnOf = M.boardTurnOf
 
 local tileKey = Board.tileKey
 
+-- A goal's key between attempts (#849): a recruit by its character (its slot is not the same on a
+-- retry, and an arrival not yet on the board has none), a tile goal by its kind and tile.
+function M.goalKey(kind, x, y, charId)
+    if kind == "recruit" then return "recruit:" .. tostring(charId) end
+    return tostring(kind) .. ":" .. tostring(x) .. "," .. tostring(y)
+end
+
+-- A job row's or a ledger row's goal key, at the reading's time (`charOf`: slot id -> charId): a
+-- planner's recruit goal is its slot ("154") or a pending arrival ("arrival:18"); a ledger's is
+-- "recruit:" before either; a tile goal's ledger id is its kind and tile already ("visit:1,11").
+-- nil for a reward row (its goals are rows of their own) or a slot no snapshot named.
+local function keyOfGoal(id, kind, x, y, charOf)
+    id = tostring(id)
+    if kind == "reward" then return nil end
+    if kind == "recruit" then
+        id = id:gsub("^recruit:", "")
+        local c = id:match("^arrival:(%d+)$")
+        c = c and tonumber(c) or charOf[tonumber(id)]
+        return c and M.goalKey("recruit", nil, nil, c) or nil
+    end
+    if x and y then return M.goalKey(kind, x, y) end
+    return id
+end
+
+-- Why a goal that was not taken was lost (#849), from its readings and its ending: the cause a
+-- retry changes the setup for. "unassigned": no unit held it at any reading; "holder_died": its
+-- last holder fell before it was lost. Then the last holder's reads up to the loss (each reading
+-- it held the goal on, and its own price on each reading that dropped it, `was`): a read is in
+-- time when its way there ends by the last turn the goal could be had on (no `turns`: the
+-- planner saw no way in time). "forfeited": once it had been in time, a read had its best plan
+-- over the cap (the march not `admitted`), dropped the job though in time, or had the decision's
+-- plan give the goal up (the ledger's `closed`); "late": no read was ever in time; "stalled":
+-- the ledger read it stalled; nil: none of these.
+function M.jobWhy(job, deaths)
+    local e = job.ending
+    if not e or e.how == "taken" then return nil end
+    local held
+    for _, r in ipairs(job.turns) do
+        if r.charId and (not e.turn or r.turn <= e.turn) then held = r end
+    end
+    if not held then return "unassigned" end
+    for _, d in ipairs(deaths or {}) do
+        if d.charId == held.charId and d.faction == "blue" and (not e.turn or d.turn <= e.turn) then
+            return "holder_died"
+        end
+    end
+    local was = false
+    for _, r in ipairs(job.turns) do
+        if not e.turn or r.turn <= e.turn then
+            local p = r.charId == held.charId and r
+                or (not r.charId and r.was and r.was.charId == held.charId and r.was) or nil
+            if p then
+                local ok = p.turns ~= nil and (not e.turn or r.turn + p.turns - 1 <= e.turn)
+                local dropped = p ~= r
+                if (ok or was) and (p.admitted == false or (dropped and ok)
+                                    or r.status == "closed") then
+                    return "forfeited"
+                end
+                was = was or ok
+            end
+        end
+    end
+    if e.turn and not was then return "late" end
+    if e.how == "stalled" then return "stalled" end
+    for _, r in ipairs(job.turns) do
+        if r.status == "stalled" then return "stalled" end
+    end
+    return nil
+end
+
+-- The jobs of an attempt (#849): each goal's readings, in the order first read, and its ending
+-- off the end record (`rec`): a tile by botrun's explore summary, a recruit by its Talk or its
+-- missed_recruits reason (`redFell`: charId -> the kill that took a red, for a recruit killed
+-- before its Talk). A goal the record names that no decision read is a job too, with no readings.
+local function jobRecord(readings, rec, redFell)
+    local jobs, byKey = {}, {}
+    local function jobOf(k, kind, x, y, charId)
+        local j = byKey[k]
+        if not j then
+            j = { key = k, kind = kind, x = x, y = y, charId = charId, turns = {} }
+            jobs[#jobs + 1], byKey[k] = j, j
+        end
+        return j
+    end
+    for _, rd in ipairs(readings) do
+        local keys = {}
+        for k in pairs(rd.rows) do keys[#keys + 1] = k end
+        table.sort(keys)
+        for _, k in ipairs(keys) do
+            local row = rd.rows[k]
+            local j = jobOf(k, row.kind, row.x, row.y, row.charId)
+            j.turns[#j.turns + 1] = row.reading
+        end
+    end
+    for _, e in ipairs(rec.explore or {}) do
+        local j = jobOf(M.goalKey(e.kind, e.x, e.y), e.kind, e.x, e.y)
+        if e.status == "visited" or e.status == "opened" then
+            j.ending = { how = "taken", turn = e.turn, by = e.by }
+        elseif e.status == "closed" then
+            -- what a player saw (ADR 0386), as the closings above read it
+            local phase, by, class = e.closed_phase, e.closed_by, e.closer_class
+            if e.known ~= nil then phase, by, class = e.seen_phase, e.seen_by, e.seen_class end
+            j.ending = { how = "closed", turn = phase, closer = by, closerClass = class }
+        else
+            j.ending = { how = e.status }
+        end
+    end
+    local function recruit(c)
+        return jobOf(M.goalKey("recruit", nil, nil, c), "recruit", nil, nil, c)
+    end
+    for _, c in ipairs(rec.recruits and rec.recruits.owed or {}) do recruit(c) end
+    for _, t in ipairs(rec.talks or {}) do
+        if t.joined ~= false and t.target then
+            recruit(t.target).ending = { how = "taken", turn = t.turn, by = t.unit }
+        end
+    end
+    for _, c in ipairs(rec.recruits and rec.recruits.joined or {}) do
+        local j = recruit(c)
+        j.ending = j.ending or { how = "taken" }
+    end
+    for _, m in ipairs(rec.missed_recruits or {}) do
+        local e = { how = m.reason }
+        -- one that joined and then fell was had: the job was done, its death is the deaths' own
+        if m.reason == "died_after_joining" then
+            e = recruit(m.charId).ending or { how = "taken" }
+            e.died = true
+        end
+        if m.reason == "left_map" and m.boardTurn then
+            e.turn = m.boardTurn - 1
+        elseif m.reason == "killed_before_talk" and redFell[m.charId] then
+            e.turn, e.killer = redFell[m.charId].turn, redFell[m.charId].killer
+        end
+        recruit(m.charId).ending = e
+    end
+    return jobs
+end
+
 -- A recorder: feed(ev) takes each trace event in order, result() returns the timeline.
 function M.recorder()
     local open = {}        -- slot id -> the segment of the unit in it now
@@ -61,6 +217,15 @@ function M.recorder()
     local record
     local first = true
     local prevSlots = {}   -- the slots the last frame held
+    -- the job record's inputs (#849)
+    local start            -- the `start` event: the prep's team pick and the style played
+    local opening          -- the first player phase's blue units: start tiles and bags
+    local hpAt = {}        -- turn -> { [slot id] = hp }, each player phase's
+    local charOf = {}      -- slot id -> charId, as the latest snapshot showed it
+    local readings = {}    -- each turn's first decision with jobs: { turn, rows }
+    local lastMove = {}    -- slot id -> its latest player-phase act { turn, act, from, to }
+    local exposed = {}     -- blue or green slot id -> its lastMove when it fell
+    local redFell = {}     -- charId -> { killer, turn }: a red a kill took (a recruit's end)
 
     local function segOf(u, turn, phase)
         local at = arrivedAt[u.id]
@@ -82,6 +247,11 @@ function M.recorder()
         for _, d in ipairs(list or {}) do
             killed[d.id] = { killer = d.killer, killerId = d.killerId, turn = d.turn,
                              phase = d.phase }
+            if d.faction == "blue" or d.faction == "green" then
+                exposed[d.id] = exposed[d.id] or lastMove[d.id]
+            elseif d.charId then
+                redFell[d.charId] = redFell[d.charId] or { killer = d.killer, turn = d.turn }
+            end
             if (d.faction == "blue" or d.faction == "green") and d.killerId then
                 local s = open[d.killerId]
                 killerAt[d.id] = actedTo[d.killerId]
@@ -92,8 +262,22 @@ function M.recorder()
 
     local function snapshot(ev)
         local now = {}
+        if ev.phase == "player" then
+            local hp = {}
+            hpAt[ev.turn] = hpAt[ev.turn] or hp
+            if not opening then
+                opening = {}
+                for _, u in ipairs(ev.units or {}) do
+                    if u.faction == "blue" then
+                        opening[#opening + 1] = { charId = u.charId, x = u.x, y = u.y, items = u.items }
+                    end
+                end
+            end
+            for _, u in ipairs(ev.units or {}) do hp[u.id] = u.hp end
+        end
         for _, u in ipairs(ev.units or {}) do
             now[u.id] = u
+            charOf[u.id] = u.charId
             if u.faction == "blue" or u.faction == "green" then
                 lastTile[u.id] = { x = u.x, y = u.y, hp = u.hp, classId = u.classId }
             end
@@ -152,7 +336,87 @@ function M.recorder()
 
     local function act(ev)
         if ev.id and ev.to then actedTo[ev.id] = { x = ev.to.x, y = ev.to.y } end
+        if ev.phase == "player" and ev.id then
+            lastMove[ev.id] = { turn = ev.turn, act = ev.act, from = ev.from, to = ev.to }
+        end
         fell(ev.fell)
+    end
+
+    -- a decision's jobs (#849), the turn's first decision that priced them. A goal's holder is
+    -- the unit whose chain took it (`chosen`, the first in a chain first), else the unit the
+    -- decision sent to it (`goals`, Bot.candidates' exploring: a chain is not every sending), read
+    -- with its march and the ledger. A goal with no holder this reading keeps its last holder's
+    -- own price (`was`): a job dropped in reach, its way over the cap, is a forfeit, not a late
+    -- arrival. Keys are read now, while the slots still hold who they held
+    local holderOf = {}    -- goal key -> the slot id of its latest holder
+    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie" }
+    local function plan(ev)
+        if not ev.jobs or not ev.turn then return end
+        local last = readings[#readings]
+        if last and last.turn == ev.turn then return end
+        local march, ledger, rows, sent = {}, {}, {}, {}
+        for _, m in ipairs(ev.march or {}) do march[m.id] = m.best end
+        for _, r in ipairs(ev.ledger or {}) do
+            local k = keyOfGoal(r.id, r.kind, nil, nil, charOf)
+            if k then ledger[k] = r end
+        end
+        for _, g in ipairs(ev.goals or {}) do
+            if not g.stage then sent[g.id] = tileKey(g.x, g.y) end
+        end
+        local hp = hpAt[ev.turn] or {}
+        local function price(j)
+            local m = march[j.id]
+            return { charId = j.charId, id = j.id, chain = j.chosen, turns = j.turns,
+                     chance = j.chance, loss = j.loss, hp = hp[j.id],
+                     admitted = m and m.admitted, maxDie = m and m.max_die }
+        end
+        local own = {}       -- goal key -> { [slot id] = that unit's price row }
+        for _, j in ipairs(ev.jobs) do
+            local tile = j.kind ~= "recruit"
+            local k = keyOfGoal(j.goal, j.kind, tile and j.x or nil, tile and j.y or nil, charOf)
+            if k then
+                local row = rows[k]
+                if not row then
+                    local l = ledger[k] or {}
+                    local c = not tile and tonumber(k:match("^recruit:(%d+)$")) or nil
+                    row = { key = k, kind = j.kind, x = tile and j.x or nil,
+                            y = tile and j.y or nil, charId = c,
+                            reading = { turn = ev.turn, status = l.status, closes = l.closes_on } }
+                    rows[k] = row
+                end
+                own[k] = own[k] or {}
+                own[k][j.id] = j
+                local r = row.reading
+                local at = j.at or { x = j.x, y = j.y }
+                local goes = sent[j.id] ~= nil and at.x and sent[j.id] == tileKey(at.x, at.y)
+                local rank = j.chosen or (goes and math.huge) or nil
+                if rank and (not r.rank or rank < r.rank) then
+                    -- the new holder's price whole: a field it lacks is not the old holder's
+                    for _, f in ipairs(PRICE) do r[f] = nil end
+                    for f, v in pairs(price(j)) do r[f] = v end
+                    r.rank = rank
+                end
+            end
+        end
+        for k, row in pairs(rows) do
+            local r = row.reading
+            r.rank = nil
+            if r.charId then
+                holderOf[k] = r.id
+            elseif holderOf[k] and own[k][holderOf[k]] then
+                r.was = price(own[k][holderOf[k]])
+            end
+        end
+        -- a ledger goal no unit priced this decision is a reading too: it had no holder
+        for k, l in pairs(ledger) do
+            if not rows[k] then
+                local x, y = k:match(":(%-?%d+),(%-?%d+)$")
+                local c = l.kind == "recruit" and tonumber(k:match("^recruit:(%d+)$")) or nil
+                rows[k] = { key = k, kind = l.kind, x = tonumber(x), y = tonumber(y), charId = c,
+                            reading = { turn = ev.turn, status = l.status, closes = l.closes_on } }
+            end
+        end
+        readings[#readings + 1] = { turn = ev.turn, rows = rows }
     end
 
     local self = {}
@@ -160,6 +424,8 @@ function M.recorder()
         local t = ev.t
         if t == "phase" then snapshot(ev)
         elseif t == "act" then act(ev)
+        elseif t == "plan" then plan(ev)
+        elseif t == "start" then start = ev
         elseif t == "fell" then fell(ev.fell)
         elseif t == "event" and ev.kind == "arrive" then
             arrivedAt[ev.id] = { charId = ev.charId, x = ev.x, y = ev.y }
@@ -251,7 +517,8 @@ function M.recorder()
                                         hp = at.hp, x = at.x, y = at.y, turn = d.turn,
                                         phase = d.phase, killer = d.killer,
                                         killerClass = d.killerClass, killerKey = k and k.key or nil,
-                                        killerTile = killerAt[d.id], predicted = d.predicted }
+                                        killerTile = killerAt[d.id], predicted = d.predicted,
+                                        exposed = exposed[d.id] }
             end
         end
         local closings = {}
@@ -277,9 +544,46 @@ function M.recorder()
                                             closerKey = closer and closer.key or nil, item = item }
             end
         end
-        return { units = units, deaths = deaths, closings = closings, items = items }
+        local jobs = jobRecord(readings, rec, redFell)
+        -- each death's job: the one its unit held at its last reading up to its death
+        for _, d in ipairs(deaths) do
+            local held, at, chain
+            for _, j in ipairs(jobs) do
+                for _, r in ipairs(j.turns) do
+                    -- the latest reading first, then the first job of its chain
+                    if r.charId == d.charId and r.turn <= d.turn and (not at or r.turn > at
+                            or (r.turn == at and (r.chain or math.huge) < (chain or math.huge))) then
+                        held, at, chain = j.key, r.turn, r.chain
+                    end
+                end
+            end
+            d.job = held
+        end
+        for _, j in ipairs(jobs) do
+            if j.ending then j.ending.why = M.jobWhy(j, deaths) end
+        end
+        local info, style = start and start.info or {}, start and start.style or {}
+        local team = {}
+        for _, u in ipairs(info.team and info.team.units or {}) do
+            team[#team + 1] = { charId = u.charId, why = u.why, group = u.group, forced = u.forced }
+        end
+        local setup = { team = team, deployed = rec.deployed, units = opening or {},
+                        aggression = style.aggression or (rec.style or {}).aggression,
+                        claims = style.claims or (rec.style or {}).claims,
+                        trades = rec.trades, bag = rec.bag }
+        return { units = units, deaths = deaths, closings = closings, items = items,
+                 setup = setup, jobs = jobs }
     end
     return self
+end
+
+-- campaign.lua's prep for an attempt (its buys and supply) onto that attempt's timeline's setup:
+-- botrun never sees the prep, campaign.lua never reads a trace, and the record has one owner.
+function M.withPrep(timeline, prep)
+    if timeline and timeline.setup and prep then
+        timeline.setup.prep = { buys = prep.buys, supply = prep.supply }
+    end
+    return timeline
 end
 
 -- The timeline of a whole list of trace events.

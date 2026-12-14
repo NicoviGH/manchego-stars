@@ -144,7 +144,7 @@ local function fakeGame(o)
                      deaths = deaths, trace = "t" .. g.attempt,
                      -- botrun's timeline of the attempt, tagged by its number
                      timeline = { tag = g.attempt, units = {}, deaths = {}, closings = {},
-                                  items = {} },
+                                  items = {}, setup = {} },
                      clear = { won = won, lost = deaths,
                                recruits_missing = out == "spoiled" and { 0x30 } or {},
                                rewards_missing = {} } }
@@ -1242,6 +1242,10 @@ local function test_a_retry_is_given_the_earlier_timelines()
     end
     check(tags(g.plays[2].style.memory), "1", "attempt 2: attempt 1's timeline")
     check(tags(g.plays[3].style.memory), "1,2", "attempt 3: both failures', oldest first")
+    -- the job record's setup (#849): campaign.lua's prep rides on each timeline it keeps
+    local kept = g.plays[3].style.memory.attempts[1]
+    check(kept.setup.prep ~= nil and type(kept.setup.prep.buys), "table",
+          "a kept timeline's setup carries the attempt's prep buys")
     local keys = {}
     for k in pairs(g.plays[3].style) do keys[#keys + 1] = k end
     table.sort(keys)
@@ -1500,7 +1504,7 @@ local function skirmishGame(tries, growth, gain, cap, extra)
             end
             return { outcome = (out == "lost" or out == "crashed") and out or "won", turns = 5, deaths = deaths,
                      kills = { ["4"] = 3 }, trace = "s" .. n, steered = 2,
-                     timeline = { try = n } }
+                     timeline = { try = n, setup = {} } }
         end
         return play(style, claims, attempt, pick, dice)
     end
@@ -1779,6 +1783,8 @@ local function test_a_blocked_walk_fights_a_skipped_band_again()
           "blocked: the retry plays on later dice")
     check(g.skirmishPlays[3] and g.skirmishPlays[3].style.memory ~= nil, true,
           "blocked: the retry remembers the failed tries")
+    local tl = g.skirmishPlays[3] and g.skirmishPlays[3].style.memory.attempts[1]
+    check(tl and tl.setup.prep ~= nil, true, "blocked: a skirmish try's timeline keeps its prep (#849)")
 end
 test_a_blocked_walk_fights_a_skipped_band_again()
 
