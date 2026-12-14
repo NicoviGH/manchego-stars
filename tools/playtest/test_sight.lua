@@ -3192,6 +3192,134 @@ do
     check(Sight.windowWorst({ hit = 80, dmg = 8, crit = 10, hits = 1 }), 24,
           "windowWorst: a red that may crit kills a unit at 18 HP with an 8 blow")
     check(Sight.windowWorst({ hit = 0, dmg = 12, crit = 10, hits = 2 }), 0, "windowWorst: no hit, no blow")
+    -- pilers (ADR 0532): a red whose worst blow takes the HP alone is the one to probe; with none, the
+    -- fewest reds, the most expected first, whose EXPECTED blows reach the HP (the Ch13 s4003 and
+    -- Ch16 s4007 deaths: three or four enemies each struck the unit the earlier blows left low, the
+    -- last killed it, and no one of them could at the HP the first blow left); never a crowd of weak
+    -- ones that could reach it only if every blow landed and crit
+    local function pile(hp, ...)
+        local reach = {}
+        for i, w in ipairs({ ... }) do reach[i] = { id = i, worst = w[1], mean = w[2] } end
+        local ids, kind = Sight.pilers(reach, hp)
+        return table.concat(ids, ",") .. "/" .. tostring(kind)
+    end
+    check(pile(12, { 5, 4 }, { 12, 3 }, { 3, 2 }), "2/alone", "pilers: one red that takes the HP alone is the only one named")
+    check(pile(12, { 5, 5 }, { 7, 4 }, { 6, 3 }), "1,2,3/pile", "pilers: none alone, together expected to: the three")
+    check(pile(12, { 5, 3 }, { 8, 9 }, { 6, 3 }), "2,1/pile", "pilers: the fewest, the most expected first")
+    check(pile(12, { 9, 2 }, { 9, 2 }, { 9, 2 }, { 9, 2 }), "/nil",
+          "pilers: four weak reds whose worst blows reach 12 and whose expected blows total 8 name none")
+    check(pile(12, { 5, 5 }, { 4, 0 }, { 3, 4 }, { 3, 3 }), "1,3,4/pile", "pilers: a red with no expected blow is left out")
+    check(pile(12), "/nil", "pilers: no red reaches it, none")
+    check(Sight.windowMean({ hit = 50, dmg = 10, crit = 0, hits = 2 }), 10, "windowMean: hit chance times damage times blows")
+    check(Sight.windowMean({ hit = 100, dmg = 10, crit = 10, hits = 1 }), 12, "windowMean: a crit adds two more damages at its chance")
+    check(Sight.windowMean({ hit = 0, dmg = 10, crit = 10, hits = 1 }), 0, "windowMean: no hit, none")
+    -- probeReds on a stub board: the reds after a strike, the unit at (5, 5) left at 12 HP. Only a
+    -- red whose MOV and reach cover its tile is asked for a blow; the ones named are those
+    local asked = {}
+    local function board(reds)
+        asked = {}
+        local ids, kind = Sight.probeReds(5, 5, 12, reds, function(r)
+            asked[#asked + 1] = r.id
+            return r.worst, r.mean
+        end)
+        return table.concat(ids, ",") .. "/" .. tostring(kind) .. " asked " .. table.concat(asked, ",")
+    end
+    local reds = {
+        { id = 1, x = 5, y = 7, mov = 4, reach = 1, worst = 6, mean = 5 },    -- 2 away
+        { id = 2, x = 9, y = 5, mov = 3, reach = 1, worst = 6, mean = 4 },    -- 4 away: reaches 4
+        { id = 3, x = 5, y = 0, mov = 4, reach = 1, worst = 30, mean = 30 },  -- 5 away: reaches 5
+        { id = 4, x = 0, y = 0, mov = 5, reach = 2, worst = 99, mean = 99 },  -- 10 away: out of reach
+        { id = 5, x = 4, y = 4, mov = 3, reach = 1, worst = 4, mean = 4 },    -- 2 away
+    }
+    check(board(reds), "3/alone asked 1,2,3,5", "probeReds: one that kills alone is named; the one out of reach is never asked")
+    table.remove(reds, 3)
+    check(board(reds), "1,2,5/pile asked 1,2,5", "probeReds: none alone, the three in reach expected to take 13")
+    reds[1].mean, reds[2].mean = 2, 2
+    check(board(reds), "/nil asked 1,2,5", "probeReds: expected 8, a pile-on is not read")
+    -- the gate matches the group: a pile-on is played when the reds together struck the unit in no
+    -- way of the likelier phase, not when only one of them did (nor when the group did, in one way)
+    local function way(...)
+        local strikes = { { enemy = 9, target = 11 } }
+        for _, e in ipairs({ ... }) do strikes[#strikes + 1] = { enemy = e, target = 11 } end
+        return { strikes = strikes }
+    end
+    check(Sight.piled({ 2, 3 }, { way(2, 3) }, 1, 11), true, "piled: both on the unit in one way")
+    check(Sight.piled({ 2, 3 }, { way(2), way(3) }, 1, 11), false, "piled: one in each way is no pile-on")
+    check(Sight.piled({ 2, 3 }, { way(2) }, 1, 11), false, "piled: one of the two")
+    check(Sight.piled({ 2, 3 }, { way(2, 3) }, 1, 12), false, "piled: another unit")
+    check(Sight.piled({}, { way(2, 3) }, 1, 11), false, "piled: an empty group is none")
+    -- phaseWays: enemy A's 41% hit leaves unit 11 at 18; reds 2 and 3 deal 9 each and strike unit 12
+    -- at 24 HP, unit 11 at 18 or less: the second takes it at 9 HP (a kill, new). Neither alone could
+    -- kill at 18: the group is a pile-on, probed once, and a way of its own
+    do
+        local hp
+        local function sandbox(fn) local kept = hp; local out = fn(); hp = kept; return out end
+        local function phase(piled)
+            hp = 24
+            local out, _, unprobed, probes = Sight.phaseWays(3, function(k, done)
+                if k == 1 then
+                    local t = { enemy = 1, target = 11, targetHp = hp, felled = 0, takenWorst = 6,
+                                takenDist = { [0] = 0.59, [6] = 0.41 }, counterDist = { [0] = 1 },
+                                hurt = function(to) hp = to end }
+                    t.harder = Sight.hitSplit(t)
+                    if t.harder then t.harder.cands, t.harder.pile = { 2, 3 }, piled end
+                    return t, Sight.chain(done, t), function() end
+                end
+                local on11 = hp <= 18
+                local t = { enemy = k, target = on11 and 11 or 12, targetHp = on11 and hp or 30,
+                            takenWorst = 9, takenDist = { [9] = 1 }, felled = 0 }
+                if on11 then hp = hp - 9 end
+                return t, Sight.chain(done, t), function() end
+            end, sandbox)
+            return #out, unprobed, probes
+        end
+        local ways, unprobed, probes = phase(true)
+        check(ways .. "/" .. unprobed .. "/" .. probes, "2/0/1", "pile ways: the pile-on a hit makes is a way, one probe")
+        local saved = Sight.PILE_PROBES
+        Sight.PILE_PROBES = 0
+        ways, unprobed, probes = phase(true)
+        Sight.PILE_PROBES = saved
+        check(ways .. "/" .. unprobed .. "/" .. probes, "1/1/0", "pile ways: past the pile-on budget the likeliest HP stands, counted")
+        -- the probe is tied to the group's gate (M.piled), not to any one red's (M.unstruck): the harder
+        -- blow comes first, then red 1, whose counter may be killed (a split), then reds 2 and 3, which
+        -- choose by that split. "together": both of them strike unit 11 in every way, so the pile-on is
+        -- already played and no probe is opened. "apart": red 2 strikes it in one way and red 3 in the
+        -- other, so each has struck it somewhere (an unstruck gate: no probe) and never both in one
+        -- way (the group's: a probe)
+        local function gated(mode)
+            hp = 24
+            local dead1 = false
+            local function sb(fn)
+                local keepHp, keepDead = hp, dead1
+                local out = fn()
+                hp, dead1 = keepHp, keepDead
+                return out
+            end
+            local _, _, unprobed, opened = Sight.phaseWays(4, function(k, done)
+                local t
+                if k == 1 then
+                    t = { enemy = 9, target = 11, targetHp = hp, felled = 0, takenWorst = 6,
+                          takenDist = { [0] = 0.59, [6] = 0.41 }, counterDist = { [0] = 1 },
+                          hurt = function(to) hp = to end }
+                    t.harder = Sight.hitSplit(t)
+                    if t.harder then t.harder.cands, t.harder.pile = { 2, 3 }, true end
+                elseif k == 2 then
+                    t = { enemy = 1, target = 12, targetHp = 30, felled = 0.5, takenWorst = 1,
+                          takenDist = { [1] = 1 } }
+                    return t, Sight.chain(done, t), function() dead1 = true end
+                else
+                    local red = k - 1
+                    local on11 = mode == "together" or (red == 2) ~= dead1
+                    t = { enemy = red, target = on11 and 11 or 12, targetHp = 30, felled = 0,
+                          takenWorst = 9, takenDist = { [9] = 1 } }
+                end
+                return t, Sight.chain(done, t), function() end
+            end, sb)
+            return opened .. "/" .. unprobed
+        end
+        check(gated("together"), "0/0", "pile ways: the group already on the unit in every way opens no probe")
+        check(gated("apart"), "1/0", "pile ways: the group never together opens one, though each red struck it somewhere")
+    end
     -- the target's HP is written through the phase's own wound(), the deciding side told
     local wrote
     Sight.hurter(function(addr, hp, decides) wrote = addr .. "/" .. hp .. "/" .. tostring(decides) end,

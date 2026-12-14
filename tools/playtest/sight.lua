@@ -741,9 +741,13 @@ M.SPLIT_FLOOR = 1 / 64
 -- strike stays at its likeliest HP, as before, and the count of them (phaseWays' third result)
 -- rides on the result.
 M.HIT_PROBES = 4
+-- Of them, at most this many are for a pile-on (the reds together, ADR 0532): the likelier
+-- case of one red that kills alone keeps the rest of the budget.
+M.PILE_PROBES = 2
 function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
     floor = floor or M.SPLIT_FLOOR
     local unsplit, probes, unprobed = 0, 0, 0   -- probes: played, unprobed: past the budget
+    local piles = 0                              -- of the probes, for a pile-on
     local play, onward
     -- whether a split on chance q is played: the rarer side is at least `floor` of the plan
     local function splits(q, mass) return q > 0 and q < 1 and mass * math.min(q, 1 - q) >= floor end
@@ -788,12 +792,18 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
         local mainOut = sandbox(function() return play(k + 1, now, mass) end)
         -- the probe is worth its rest of the phase only when a red that could kill the unit at the
         -- harder blow's HP (h.cands) did not already strike it in the likelier phase
-        if not M.unstruck(h.cands, mainOut, #now, t.target) then return mainOut end
-        if probes >= M.HIT_PROBES then
+        -- or, for a pile-on, when its reds together have not struck it in one way of the likelier phase
+        if h.pile then
+            if M.piled(h.cands, mainOut, #now, t.target) then return mainOut end
+        elseif not M.unstruck(h.cands, mainOut, #now, t.target) then
+            return mainOut
+        end
+        if probes >= M.HIT_PROBES or (h.pile and piles >= M.PILE_PROBES) then
             unprobed = unprobed + 1
             return mainOut
         end
         probes = probes + 1
+        if h.pile then piles = piles + 1 end
         local mainUnsplit = unsplit - u0
         unsplit = u0
         local altOut = sandbox(function() t.hurt(h.hp); return play(k + 1, with(h.alt), mass * h.p) end)
@@ -837,6 +847,70 @@ function M.phaseWays(n, strikeAt, sandbox, floor, mass0, tail, done0)
         return { { p = 1, strikes = done } }
     end
     return play(1, done0 or {}, mass0 or 1), unsplit, unprobed, probes
+end
+
+-- The reds worth a probe (ADR 0526, ADR 0532) among those after a strike that reach its target:
+-- `reach` = { { id, worst, mean } } (their strongest blow on it, M.windowWorst, and what it is
+-- expected to take, M.windowMean), `hp` the HP a harder blow leaves it. A red whose worst blow takes
+-- that HP alone is the one that may switch to a kill: those, "alone". With none, the reds that
+-- could finish it together: each strikes the unit the earlier blows left low (the AI picks the weakest
+-- it can hurt) and the last kills it. They are the fewest reds, the most expected first, whose
+-- expected blows (their sum is an expected total, never the worst case: many weak reds each short of
+-- it do not make a likely pile) reach the HP: "pile". Pure -> the ids in order, the kind (nil, "alone"
+-- or "pile").
+function M.pilers(reach, hp)
+    local alone = {}
+    for _, r in ipairs(reach) do
+        if r.worst >= hp then alone[#alone + 1] = r.id end
+    end
+    if #alone > 0 then return alone, "alone" end
+    local by = {}
+    for _, r in ipairs(reach) do
+        if r.mean > 0 then by[#by + 1] = r end
+    end
+    table.sort(by, function(a, b)
+        if a.mean ~= b.mean then return a.mean > b.mean end
+        return a.id < b.id
+    end)
+    local ids, sum = {}, 0
+    for _, r in ipairs(by) do
+        ids[#ids + 1] = r.id
+        sum = sum + r.mean
+        if sum >= hp then return ids, "pile" end
+    end
+    return {}, nil
+end
+
+-- The reds among `reds` ({ { id, x, y, mov, reach } }, the ones after a strike in the phase's order) that
+-- reach the unit's tile (tx, ty) -- their MOV and longest weapon in Manhattan steps: a superset of
+-- their danger zone, read with no search -- and what they are worth as a probe (M.pilers) at `hp`.
+-- `blow(red)` -> its worst and expected blow on the unit, asked only of those that reach. -> ids, kind.
+function M.probeReds(tx, ty, hp, reds, blow)
+    local reach = {}
+    for _, o in ipairs(reds) do
+        if math.abs(o.x - tx) + math.abs(o.y - ty) <= o.mov + o.reach then
+            local worst, mean = blow(o)
+            reach[#reach + 1] = { id = o.id, worst = worst, mean = mean }
+        end
+    end
+    return M.pilers(reach, hp)
+end
+
+-- Whether some outcome of `main` has every red of `group` strike unit `target` after the `n` strikes
+-- up to and with the unit's: the pile-on is already played there. Pure.
+function M.piled(group, main, n, target)
+    for _, o in ipairs(main) do
+        local all = #group > 0
+        for _, id in ipairs(group) do
+            local struck = false
+            for i = n + 1, #o.strikes do
+                if o.strikes[i].enemy == id and o.strikes[i].target == target then struck = true end
+            end
+            if not struck then all = false end
+        end
+        if all then return true end
+    end
+    return false
 end
 
 -- Whether one of the reds `cands` has no strike on unit `target` in any outcome of `main` after the
@@ -4062,6 +4136,16 @@ function M.windowWorst(side)
     if side.hit <= 0 or side.dmg <= 0 then return 0 end
     return side.hits * side.dmg * (side.crit > 0 and 3 or 1)
 end
+-- What a red is expected to take off a unit by the same window: the hit chance times the damage times
+-- the blows, a crit adding two more damages at its own chance. The sum of these over the reds that
+-- reach a unit is what they do together, not the most they could (M.windowWorst, which every
+-- blow lands and crits); a pile-on is read off it. Pure.
+function M.windowMean(side)
+    if side.hit <= 0 or side.dmg <= 0 then return 0 end
+    local hit = math.min(side.hit, 100) / 100
+    local crit = math.min(math.max(side.crit, 0), 100) / 100
+    return hit * side.hits * side.dmg * (1 + 2 * crit)
+end
 
 -- The function a strike keeps as t.hurt: the target's HP written as the game would leave it, through
 -- the phase's own `wound` (which marks the deciding side's heal flags stale). Pure over `wound`.
@@ -5794,40 +5878,40 @@ function M.new(outer)
         -- it adds to is the one the way's last strike (`done`'s) left, or the phase's base; the
         -- strike's own is kept beside it (`after`, weak: never on the strike, which is logged)
         local after = setmetatable({}, { __mode = "k" })
-        -- the reds after position `k` of `list` that reach the unit at `addr` (their MOV and longest
-        -- weapon: a superset of their danger zone, read with no search) and whose strongest weapon
-        -- could take `hp` off it by the game's own forecast window (M.windowWorst): the ones that
-        -- could switch to it. The forecast is read once a phase for a red and a unit, in a sandbox of
-        -- its own: the blow does not depend on the HP the target is left at.
+        -- the reds after position `k` of `list` worth a probe on the unit at `addr` left at `hp`
+        -- (M.probeReds: those whose MOV and longest weapon reach it, a superset of their danger zone read
+        -- with no search, that could take `hp` off it alone by the game's own forecast window
+        -- (M.windowWorst), or together by its expected blows (M.windowMean)). The forecast is read once a
+        -- phase for a red and a unit, in a sandbox of its own: the blow does not depend on the HP the
+        -- target is left at.
         local blows = {}
         local function blowOn(o, target, addr)
             local key = o.id .. ">" .. target
             if blows[key] == nil then
-                local most = 0
+                local worst, mean = 0, 0
                 for _, w in ipairs(M.weapons(api, o, sandbox) or {}) do
                     local side = sandbox(function(call2, proc)
                         return forecast(call2, proc, { S.BattleGenerateSimulation,
                             { o.addr, addr, mem.u8(o.addr + UNIT_X), mem.u8(o.addr + UNIT_Y), w.slot } })
                     end)
-                    most = math.max(most, M.windowWorst(side))
+                    worst = math.max(worst, M.windowWorst(side))
+                    mean = math.max(mean, M.windowMean(side))
                 end
-                blows[key] = most
+                blows[key] = { worst, mean }
             end
-            return blows[key]
+            return blows[key][1], blows[key][2]
         end
         local function killers(target, addr, hp, list, k)
-            local out = {}
-            local tx, ty = mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y)
+            local reds = {}
             for j = (k or #(list or {})) + 1, #(list or {}) do
                 local o = decides(list[j])
-                if o and o.faction == "red" and o.items   -- a stand-in has no bag read: no probe
-                    and math.abs(mem.u8(o.addr + UNIT_X) - tx) + math.abs(mem.u8(o.addr + UNIT_Y) - ty)
-                        <= movOf(o) + Board.itemsReach(o.items)
-                    and blowOn(o, target, addr) >= hp then
-                    out[#out + 1] = o.id
+                if o and o.faction == "red" and o.items then   -- a stand-in has no bag read: no probe
+                    reds[#reds + 1] = { id = o.id, x = mem.u8(o.addr + UNIT_X), y = mem.u8(o.addr + UNIT_Y),
+                                        mov = movOf(o), reach = Board.itemsReach(o.items), unit = o }
                 end
             end
-            return out
+            return M.probeReds(mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y), hp, reds,
+                               function(r) return blowOn(r.unit, target, addr) end)
         end
         local function strike(e, id, target, side, done, list, k)
             local addr = mem.u32(S.gUnitLookup + target * 4)
@@ -5854,7 +5938,9 @@ function M.new(outer)
             if hit then
                 -- only a red that acts later, reaches the unit and could kill it at that HP is
                 -- worth a probe (ADR 0526); none, no way
-                hit.cands = killers(target, addr, hit.hp, list, k)
+                local kind
+                hit.cands, kind = killers(target, addr, hit.hp, list, k)
+                hit.pile = kind == "pile" or nil
                 if #hit.cands == 0 then hit = nil end
             end
             if hit then living.harder = hit end
