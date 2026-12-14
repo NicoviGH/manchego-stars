@@ -9585,6 +9585,26 @@ do
     end
     check(second(), "true", "redeem: a floor that rose with the admitted set would redeem it")
     check(second({}), "nil", "redeem: the decision's memo keeps the floor from rising")
+    -- the game-over bar too: the second phase raises an admitted plan's game over, and a bar that
+    -- rose with it would pass a plan the first phase barred
+    local function third(memo)
+        local z = rk(true, 0.8, 0, "z")
+        local r = rk(false, 0, 0.1, "r", { game_over = 0.1, first_game_over = 0.1 })
+        local set = { z, r }
+        Planner.rebase(set, nil, 0.05, memo)
+        z.game_over, z.first_game_over = 0.1, 0.1      -- the second phase
+        Planner.rebase(set, nil, 0.05, memo)
+        return tostring(r.redeemed)
+    end
+    check(third(), "true", "redeem: a game-over bar that rose with the admitted set would pass it")
+    check(third({}), "nil", "redeem: the memo keeps the game-over bar from rising")
+    -- a recruit is never bought with a reward no chance prices (a village's forfeit): the plan
+    -- that forfeits one more goal than the admitted does is refused, whatever the recruit odds
+    check(pick({ rk(true, 0.8, 0, "wait"), rk(false, 0, 0.057, "keep", { forfeits = 1 }) }), "wait",
+          "redeem: a plan that forfeits an unpriced goal the admitted plan keeps is refused")
+    check(pick({ rk(true, 0.8, 0, "wait", { forfeits = 2 }),
+                 rk(false, 0, 0.057, "keep", { forfeits = 1 }) }), "keep",
+          "redeem: and is redeemed where the admitted plan forfeits that goal too")
 end
 
 -- A plan over the death cap that keeps an owed recruit beats an admitted one that lets our

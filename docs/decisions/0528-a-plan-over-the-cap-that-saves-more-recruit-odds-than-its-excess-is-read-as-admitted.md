@@ -50,9 +50,10 @@ saved more than 0.011 of it, so nothing was left to redeem.
   the win, progress, value). A plan that costs more but forfeits fewer goals can win, as an admitted one does.
   With no plan admitted, or none that saves anything, the over-cap order (ADRs 0384, 0520) decides as before.
 - **The lookahead's prune** (a plan that does not outrank the best is not asked the second phase: a second
-  phase only worsens a rank) stays valid because `redeemed` cannot turn on later: `M.redeem` keeps the least
-  floor it read in the decision's stage (`redeemMemo`, reset when the stage moves), so the second phase
-  taking a plan out of the admitted set never raises the floor.
+  phase only worsens a rank) stays valid because `redeemed` cannot turn on later: `M.redeem` keeps, in the
+  decision's stage (`redeemMemo`, reset when the stage moves), the least of the floor, the game-over chances
+  (next phase and in all) and the unpriced-forfeit count it read, so a second phase that raises an admitted
+  plan's game over, or takes it out of the admitted set, never raises one of the three bars.
 - Recorded on the rank: `cap_exceed`, `cap_die`, `redeemed`, `unclean` (the price). botrun counts the plan
   played (`redeemed_plans`) and records a `redeemed_over_cap` anomaly a turn, for a redeemed plan has no
   `fallback_sacrifice`. Its `admit_stage` is 0. `admitted` itself is unchanged: the mend (it keeps mending a
@@ -64,11 +65,14 @@ saved more than 0.011 of it, so nothing was left to redeem.
 
 **What this changes in how plans are scored.** The pick changes only where a plan over the cap has a price
 below an admitted plan's recruit odds. Plans with no owed recruit at risk read as before; the test over the
-618 traces found 8 decisions in 53,744 (with the excess as price; the whole death chance finds fewer).
+618 traces found 8 decisions in 53,744 (counted with the excess as the price, the rule as first written; not
+recounted with the whole death chance, which the old traces lack). On the branch's replays of index 10 and 13
+(91 decisions, 4 attempts) the rule played 1 plan: index 10 attempt 1, turn 8, whole death chance 0.585 for
+a recruit it saved (`redeemed_plans`, the `redeemed_over_cap` anomaly).
 
 **The five tests (ADR 0396).**
 1. The quantities are the planner's: the stage's death reads, the chance our blows fell the recruit, the
-   game-over chances.
+   game-over chances, the count of goals forfeited.
 2. It is an ordering: nothing is banned, nothing admitted by name.
 3. It holds on every objective and style (each reads its own cap), and changes nothing without an owed
    recruit at risk.
@@ -80,8 +84,10 @@ below an admitted plan's recruit odds. Plans with no owed recruit at risk read a
 **The cases it does not price, and who owns them.**
 - A recruit an enemy strikes dead (`green_die`): the playouts count it (`st.pending`; `playoutRow: a pending
   recruit's death counts`), and no loss in the replays below was one.
-- A village or chest closed by a plan: no odds are computed, so ADR 0520's band prices it. An issue-owned gap,
-  not a guard: #764.
+- A village, chest or theft forfeited by a plan: no odds are computed (`Goals.forfeited` counts it in any
+  branch), so it cannot be priced against a recruit. **Guarded, not noted:** `M.redeem` refuses a plan that
+  forfeits more such goals than an admitted plan does (`forfeits` less the recruit's own), so a recruit is never
+  bought with a reward lost silently. Tested (`redeem: a plan that forfeits an unpriced goal...`).
 - Amelia's death in Ch9 attempt 3 by our counter on turn 9 with every plan that turn forfeiting her at
   0.92 or more: positioning on earlier turns, owned by #766.
 
@@ -95,7 +101,7 @@ below an admitted plan's recruit odds. Plans with no owed recruit at risk read a
   whose stratum falls under the strike's chance counts her dead, once (not again as `st.pending`'s).
 
 **Tests** (each fails with its part reverted):
-- `test_bot.lua` `redeem:` on ranks: 0.107 buys 0.8; 0.95 and an equal 0.8 do not; 0.107 is not bought for
+- `test_bot.lua` `redeem:` on ranks (the floor and game-over memos, the unpriced-goal refusal, among): 0.107 buys 0.8; 0.95 and an equal 0.8 do not; 0.107 is not bought for
   a 0.07 forfeit and is for 0.12; a plan that risks a game over the admitted do not is not redeemed; the dearer
   plan that forfeits fewer wins; the floor memo; no admitted plan, the over-cap order stands.
 - `test_bot.lua`, planned through `Planner.plan` (the `twr` T9 board: a plan about 0.107 over the cap that keeps
@@ -104,11 +110,14 @@ below an admitted plan's recruit odds. Plans with no owed recruit at risk read a
 - `test_botrun.lua`: `redeemed_plans` and the anomaly. `test_timeline.lua`: the recruit's new slot, the
   ally already present, the kill the same frame.
 
-**Replays (one each, ADR 0430), `--attempts 3 --scout` from `v332-v330-cs-s4003`, on `0368b2e7`, against the
+**Measured: replays (one each, ADR 0430), `--attempts 3 --scout` from `v332-v330-cs-s4003`, on `0368b2e7`, against the
 last numbers (`fg10`, `fg13`, before this review's fixes) and main (`fc10m`, `ac0`).**
-- Vanilla index 10: attempt 1 recruits Amelia on turn 8 (a redeemed plan), 1 death (unit 6, turn 4, rng_tail:
-  main's); attempt 2 loses her to left_map with unit 12's death over the cap (main's attempt 2 has it too);
-  attempt 3 loses her to our counter on turn 9, no death. Unchanged from `fg10`. Main: 1 death and no recruit,
-  1 death and recruited turn 11, clean and recruited turn 11. Not clean in 3 attempts; open (#766).
+- Vanilla index 10, against main plainly: **main's attempt 3 was clean and the branch's was not.** Branch
+  and main diverge in attempt 1 at turn 5 (a mend round started from a plan over the cap that kept her; main
+  is deterministic, its rerun matched move for move). Attempt 1: the branch recruits Amelia on turn 8, main
+  loses her. Attempt 2: branch 1 death (unit 12, over the cap) and Amelia left the map; main 1 death (the same)
+  and recruited on turn 11. Attempt 3: main clean, recruited turn 11; the branch lost her to our counter on
+  turn 9 (every plan that turn forfeited her at 0.92 or more), 0 deaths. Why attempt 3 differs is positioning on
+  earlier turns, owned by #766; no redeemed plan was played in attempts 2 and 3. The branch recruited her in attempt 1 by a redeemed plan; its one death there (unit 6, turn 4, rng_tail) is main's too. Not clean in 3 attempts; open (#766).
 - Vanilla index 13: **attempt 1 won clean, 0 deaths, 8 turns**, so the start ends there. `fg13` had 2, 3 and 1
   deaths in three attempts; main (`ac0`) 2, 3 and 2.

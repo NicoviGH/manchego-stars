@@ -519,28 +519,43 @@ end
 -- plan by the admitted keys, `fell_recruit` read as `unclean`, so a plan that costs more but
 -- forfeits fewer goals can win. With no admitted plan, or none that saves anything, the over-cap
 -- order (ADRs 0384, 0520) decides as before.
--- `memo` (the decision's, reset when its admission stage moves) keeps the least floor read: the
--- lookahead's second phase can take a plan out of the admitted set, and a floor that rose with it
--- would redeem a plan the first-phase rank had put behind, which the lookahead's prune assumes
--- cannot happen (a second phase only worsens a rank). Pure; clears the flags on every rank first.
+-- A plan that forfeits more goals no chance prices than an admitted plan (a village, a chest, a
+-- theft) is refused: a recruit is never bought with a reward the planner cannot price.
+-- `memo` (the decision's, reset when its admission stage moves) keeps the least floor, game over
+-- (next phase and in all) and unpriced count read: the lookahead's second phase can raise an
+-- admitted plan's game over or take it out of the admitted set, and a bar that rose with it would
+-- redeem a plan the first-phase rank had put behind, which the lookahead's prune assumes cannot
+-- happen (a second phase only worsens a rank). Pure; clears the flags on every rank first.
 function M.redeem(ranks, ok, memo)
-    local floor, go, first
+    local floor, go, first, other
+    -- the goals a plan forfeits that no chance prices (a village, a chest, a theft: Goals.forfeited
+    -- counts them in any branch): `forfeits` less the recruit's own, which `fell_recruit` prices
+    local function unpriced(r)
+        return (r.forfeits or 0) - ((r.fell_recruit or 0) > M.DUST and 1 or 0)
+    end
     for i, r in ipairs(ranks) do
         r.redeemed, r.unclean = nil, nil
         if (not ok or ok(i)) and r.admitted then
             floor = math.min(floor or math.huge, r.fell_recruit or 0)
             go = math.min(go or math.huge, r.game_over or 0)
             first = math.min(first or math.huge, r.first_game_over or 0)
+            other = math.min(other or math.huge, unpriced(r))
         end
     end
     if not floor then return end
+    -- the least of each seen this stage (see above): never raised by a second phase
     if memo then
-        floor = math.min(floor, memo.floor or math.huge)
-        memo.floor = floor
+        floor, go, first = math.min(floor, memo.floor or math.huge), math.min(go, memo.go or math.huge),
+                           math.min(first, memo.first or math.huge)
+        other = math.min(other, memo.other or math.huge)
+        memo.floor, memo.go, memo.first, memo.other = floor, go, first, other
     end
     for i, r in ipairs(ranks) do
+        -- a plan that forfeits more unpriced goals than an admitted plan does is refused: a recruit
+        -- is never bought with a village or chest the planner cannot price (ADR 0528)
         if (not ok or ok(i)) and not r.admitted and (r.cap_exceed or 0) > 0 and r.idle ~= 1
-            and (r.game_over or 0) <= go + M.DUST and (r.first_game_over or 0) <= first + M.DUST then
+            and (r.game_over or 0) <= go + M.DUST and (r.first_game_over or 0) <= first + M.DUST
+            and unpriced(r) <= other then
             local odds = 1 - (1 - (r.cap_die or 0)) * (1 - (r.fell_recruit or 0))
             if odds < floor - M.DUST then r.redeemed, r.unclean = true, odds end
         end
