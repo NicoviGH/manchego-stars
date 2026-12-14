@@ -778,7 +778,7 @@ end
 -- skirmish's: the units that fight it are also bought a cheap weapon of a type they hold only
 -- costly. `stocking` (M.fighters of the carried trainees; nil: none) is a story prep's, when a
 -- skirmish may follow it: those units are bought the same cheap weapons last of all, after the
--- keys, with the gold the rest left and never the slot a unit keeps free (ADR 0533). M.wanted
+-- keys, with the gold and the bag room the rest left (ADR 0533). M.wanted
 -- and M.armsWanted never pass it, so no sale is made to pay for it.
 function M.shop(gold, stock, party, short, cheap, stocking)
     local out, room = {}, {}
@@ -851,7 +851,7 @@ function M.shop(gold, stock, party, short, cheap, stocking)
     for _, u in ipairs(party) do
         if (stocking or {})[u.charId] then
             for _, s in ipairs(cheapWants(u, stock, {})) do
-                if room[u.charId] > 1 then buy(u, s) end
+                buy(u, s)
             end
         end
     end

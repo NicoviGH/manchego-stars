@@ -16477,11 +16477,15 @@ do
                     opens = { [1] = { chests = true } } }
     local keyed = B.shop(5100, keyStock, { shopper }, { chests = 1 }, nil, { [1] = true })
     check(#keyed == 1 and keyed[1].item == 0x60, true, "stock: the key bought first leaves 100, no Iron Lance")
-    -- a slot stays free: a bag of four buys none, a bag of three does
-    local four = { charId = 1, canUse = shopper.canUse, items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }),
-                   w(0x6C, 3, { kind = "other" }), w(0x6D, 3, { kind = "other" }) } }
-    four.items[2].vulnerary = true
-    check(#B.shop(10000, stock, { four }, nil, nil, { [1] = true }), 0, "stock: the fifth slot stays free")
+    -- a full bag buys none, the last free slot is used
+    local function bagOf(n)
+        local items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }) }
+        items[2].vulnerary = true
+        for i = 3, n do items[i] = w(0x70 + i, 3, { kind = "other" }) end
+        return { charId = 1, canUse = shopper.canUse, items = items }
+    end
+    check(#B.shop(10000, stock, { bagOf(5) }, nil, nil, { [1] = true }), 0, "stock: a full bag buys none")
+    check(#B.shop(10000, stock, { bagOf(4) }, nil, nil, { [1] = true }), 1, "stock: the last free slot is used")
     -- a cheap copy held already, or a type held in a cheap weapon: nothing
     local holder = { charId = 1, canUse = shopper.canUse,
                      items = { w(0x17, 30, SILVER), w(0x14, 40, IRON), w(0x6B, 3, { kind = "other" }) } }
