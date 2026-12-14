@@ -1099,7 +1099,7 @@ do
     -- stale for the deciding side: the staging's two writes come before the phase's order,
     -- and the fourth is a planned heal's (an ally read as wounded, no phase simulated). The
     -- experience count's two writes are to the simulation's battle units, no unit's (M.expOf).
-    -- wound()'s callers: a strike's target, its harder blow's HP (ADR 0526, t.hurt), its death (#743, t.kill), the lookahead's striker,
+    -- wound()'s callers: a strike's target, its death (#743, t.kill), the lookahead's striker,
     -- the army reply's killer, healFaction (a red phase start heals it: #709), and trapTick
     -- (the traps after the reds)
     local _, all = src:gsub("api%.write8%([^\n,]- %+ UNIT_HP,", "")
@@ -1109,7 +1109,7 @@ do
     local writes = all - onBattle
     check(onBattle, 2, "aiPhaseStart: the experience count writes the battle units' HP twice")
     local _, wounds = src:gsub("\n%s+wound%(", "")
-    check(writes == 4 and wounds == 7
+    check(writes == 4 and wounds == 6
           and src:find("api%.write8%(addr %+ UNIT_HP, hp%)%s+if decides then healStale = true end") ~= nil,
           true, "aiPhaseStart: a phase's own HP writes are wound()'s, the heal flags stale after")
     check(bodyOf("function s.strike("):find("function%(%) onlyTarget%(u, all%) end,%s*true%)") ~= nil,
@@ -3168,13 +3168,19 @@ do
           "hit ways: a red already on the unit is no switch")
     check(Sight.unstruck({ 2 }, { { strikes = { {}, { enemy = 2, target = 12 } } } }, 1, 11), true,
           "hit ways: a red on another unit may switch")
-    -- the Purge case: 14 might + 12 power at 3 def is far over 18; a 5-might blow at 12 power is 15
-    check(Sight.blowBound({ { might = 14, effective = false, magic = true } }, 12, 5, 3), 24,
-          "blowBound: might + 1 + power less the Res a magic blow meets")
-    check(Sight.blowBound({ { might = 5, effective = false, magic = false } }, 12, 8, 3), 10,
-          "blowBound: less the Def a physical one meets")
-    check(Sight.blowBound({ { might = 5, effective = true, magic = false } }, 12, 8, 3), 22,
-          "blowBound: an effective weapon is tripled")
+    -- what a red could take off a unit is the forecast window's own numbers (M.side): a double and a
+    -- brave weapon are more blows, a crit triples the damage, a blow that cannot hit takes nothing
+    check(Sight.windowWorst({ hit = 80, dmg = 12, crit = 0, hits = 1 }), 12, "windowWorst: one blow")
+    check(Sight.windowWorst({ hit = 80, dmg = 12, crit = 0, hits = 2 }), 24,
+          "windowWorst: a double kills a unit a single blow of 12 leaves at 18 HP")
+    check(Sight.windowWorst({ hit = 80, dmg = 8, crit = 10, hits = 1 }), 24,
+          "windowWorst: a red that may crit kills a unit at 18 HP with an 8 blow")
+    check(Sight.windowWorst({ hit = 0, dmg = 12, crit = 10, hits = 2 }), 0, "windowWorst: no hit, no blow")
+    -- the target's HP is written through the phase's own wound(), the deciding side told
+    local wrote
+    Sight.hurter(function(addr, hp, decides) wrote = addr .. "/" .. hp .. "/" .. tostring(decides) end,
+                 0x1234, true)(18)
+    check(wrote, "4660/18/true", "hurter: the HP goes through wound(), the side's heal flags marked")
     -- a hit that is the likeliest one is already played: no way of its own
     out = phase({ [0] = 0.3, [6] = 0.7 })
     check(#out, 1, "hit ways: the likelier hit is the board's own, no split")

@@ -554,7 +554,6 @@ M.SCRATCH_SIZE = 0x54        -- the forecast proc; EventInfo (0x1C) reuses the s
 -- struct Unit (include/bmunit.h): +00 pCharacterData, +0C state, +10/+11 xPos/yPos,
 -- +40 u16 ai_config. Its state bits are board.lua's (Board.US_*).
 local UNIT_STATE, UNIT_X, UNIT_Y, UNIT_HP, UNIT_AI_CONFIG = 0x0C, 0x10, 0x11, 0x13, 0x40
-local UNIT_POW, UNIT_DEF, UNIT_RES = 0x14, 0x17, 0x18   -- struct Unit (bmunit.h)
 M.UNIT_STATE, M.UNIT_X, M.UNIT_Y = UNIT_STATE, UNIT_X, UNIT_Y   -- the harness's probes'
 -- struct AiState (include/cp_common.h): +79 decideState, +7A dangerMapFilled, +7C unk7C (the
 -- staff AI's HP threshold), +7D combatWeightTableId; the weight table comes from ai_config
@@ -4054,18 +4053,19 @@ function M.phaseList(top, outcomes, unsplit, unprobed, probes)
     out.outcomes, out.unsplit, out.unprobed, out.probes = outcomes, unsplit, unprobed, probes
     return out
 end
--- The most a red's weapons can take off a unit with `def` and `res`, from the game's own formula
--- (ComputeBattleUnitAttack / Defense) less what a prefilter cannot read: terrain (which only
--- lowers it), crits, and a class's effectiveness (which only raises it: a miss, never a false
--- probe). `blows` are Board.itemBlow's of its bag, `pow` its Power; a triangle's +1 is counted.
--- Pure.
-function M.blowBound(blows, pow, def, res)
-    local most = 0
-    for _, b in ipairs(blows) do
-        local blow = (b.might + 1) * (b.effective and 3 or 1) + pow - (b.magic and res or def)
-        if blow > most then most = blow end
-    end
-    return most
+-- The most a strike read off the game's forecast window (M.side) can take off its target, by the
+-- window's own numbers: every blow of `hits` (a double or a brave weapon is more of them) at
+-- `dmg`, tripled when it may crit; 0 when it cannot hit. The same numbers strikeOf's played
+-- distribution is made from, so a prefilter and the judged blow have one owner. Pure.
+function M.windowWorst(side)
+    if side.hit <= 0 or side.dmg <= 0 then return 0 end
+    return side.hits * side.dmg * (side.crit > 0 and 3 or 1)
+end
+
+-- The function a strike keeps as t.hurt: the target's HP written as the game would leave it, through
+-- the phase's own `wound` (which marks the deciding side's heal flags stale). Pure over `wound`.
+function M.hurter(wound, addr, decides)
+    return function(hp) return wound(addr, hp, decides) end
 end
 
 -- Whether the player's unit `o` (Board.read's) is asleep or berserked once the next player
@@ -5760,27 +5760,39 @@ function M.new(outer)
         -- it adds to is the one the way's last strike (`done`'s) left, or the phase's base; the
         -- strike's own is kept beside it (`after`, weak: never on the strike, which is logged)
         local after = setmetatable({}, { __mode = "k" })
-        -- the reds after position `k` of `list` that reach the unit at `addr` (their MOV and
-        -- longest weapon: a superset of their danger zone, read with no search) and whose
-        -- weapons could take `hp` off it (M.blowBound): the ones that could switch to it
-        local power = {}
-        local function killers(e, addr, hp, list, k)
+        -- the reds after position `k` of `list` that reach the unit at `addr` (their MOV and longest
+        -- weapon: a superset of their danger zone, read with no search) and whose strongest weapon
+        -- could take `hp` off it by the game's own forecast window (M.windowWorst): the ones that
+        -- could switch to it. The forecast is read once a phase for a red and a unit, in a sandbox of
+        -- its own: the blow does not depend on the HP the target is left at.
+        local blows = {}
+        local function blowOn(o, target, addr)
+            local key = o.id .. ">" .. target
+            if blows[key] == nil then
+                local most = 0
+                for _, w in ipairs(M.weapons(api, o, sandbox) or {}) do
+                    local side = sandbox(function(call2, proc)
+                        call2({ { S.BattleGenerateSimulation, { o.addr, addr, mem.u8(o.addr + UNIT_X),
+                                                                mem.u8(o.addr + UNIT_Y), w.slot } },
+                                { S.InitBattleForecastBattleStats, { proc } } })
+                        return M.side(mem, S.gBattleActor, S.gBattleTarget, proc, PROC_HITS_A)
+                    end)
+                    most = math.max(most, M.windowWorst(side))
+                end
+                blows[key] = most
+            end
+            return blows[key]
+        end
+        local function killers(target, addr, hp, list, k)
             local out = {}
             local tx, ty = mem.u8(addr + UNIT_X), mem.u8(addr + UNIT_Y)
-            local def, res
             for j = (k or #(list or {})) + 1, #(list or {}) do
                 local o = decides(list[j])
-                if o and o.id ~= e.id and o.faction ~= "blue"
+                if o and o.faction == "red" and o.items   -- a stand-in has no bag read: no probe
                     and math.abs(mem.u8(o.addr + UNIT_X) - tx) + math.abs(mem.u8(o.addr + UNIT_Y) - ty)
-                        <= movOf(o) + Board.itemsReach(o.items) then
-                    -- the struct's own stats: a bonus on Power it leaves out lowers the bound (a
-                    -- miss, never a false probe), one on Def or Res raises it
-                    def = def or mem.s8(addr + UNIT_DEF)
-                    res = res or mem.s8(addr + UNIT_RES)
-                    power[o.id] = power[o.id] or mem.s8(o.addr + UNIT_POW)
-                    local blows = {}
-                    for _, it in ipairs(o.items or {}) do blows[#blows + 1] = Board.itemBlow(itemOf(it)) end
-                    if M.blowBound(blows, power[o.id], def, res) >= hp then out[#out + 1] = o.id end
+                        <= movOf(o) + Board.itemsReach(o.items)
+                    and blowOn(o, target, addr) >= hp then
+                    out[#out + 1] = o.id
                 end
             end
             return out
@@ -5792,9 +5804,7 @@ function M.new(outer)
             local now = M.chain(done, t)
             standOn(e, side.tile.x, side.tile.y)
             -- how the board takes the target at another HP: a harder blow's way (M.hitSplit)
-            t.hurt = function(hp)
-                wound(addr, hp, byId[target] ~= nil and byId[target].faction == e.faction)
-            end
+            t.hurt = M.hurter(wound, addr, byId[target] ~= nil and byId[target].faction == e.faction)
             -- a strike by the player's berserked unit (#660), marked for the planner: its
             -- striker is one of the player's, whose death to the counter is a loss
             t.berserk = e.faction == "blue" or nil
@@ -5812,7 +5822,7 @@ function M.new(outer)
             if hit then
                 -- only a red that acts later, reaches the unit and could kill it at that HP is
                 -- worth a probe (ADR 0526); none, no way
-                hit.cands = killers(e, addr, hit.hp, list, k)
+                hit.cands = killers(target, addr, hit.hp, list, k)
                 if #hit.cands == 0 then hit = nil end
             end
             if hit then living.harder = hit end
