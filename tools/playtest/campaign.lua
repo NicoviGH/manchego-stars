@@ -1212,7 +1212,9 @@ function M.run(api)
                     return "timeout", string.format("chapter %d attempt %d: %s", ch,
                         entry.attempts, tostring(rec.why))
                 end
-                -- its timeline kept for the retry (M.remember)
+                -- its timeline kept for the retry (M.remember), with this attempt's prep on its
+                -- setup (the job record, #849: botrun never sees the prep)
+                Bot.Timeline.withPrep(rec.timeline, prepped)
                 if not M.remember(memory.attempts, rec) then
                     entry.outcome = "crashed"
                     line(entry)
