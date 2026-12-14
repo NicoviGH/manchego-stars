@@ -83,3 +83,15 @@ them is open.
 - `test_bot.lua`, planned (the shape of the `twr` T9 board: a plan 0.107 over the cap that keeps the
   recruit against the wait her counter-kill forfeits): played with the rule, the wait without it; the
   same board with a 0.9 death or 0.04 saved plays the wait.
+
+**Replays (one each, ADR 0430), `--attempts 3 --scout` from `v332-v330-cs-s4003`, run on the rebased branch
+(`fd10`, `fd13`; the same results before the rebase). Control: main on the same start, `fc10m`.**
+- Vanilla index 10 (Amelia's chapter, `twr`): attempt 1 recruits Amelia on turn 8 (a redeemed plan, excess 0.438,
+  `twr` and main lose her, "killed_before_talk"); its one death (unit 6, turn 4, rng_tail, read 1.4%) is main's too.
+  Attempts 2 and 3 lose her to "left_map" on turn 12 with no death, no clean clear; main's attempt 3 is clean.
+  No redeemed plan was played in 2 and 3: the retry carries attempt 1's memory, her unit id differs
+  (158, main 156) and she is on the board only from turn 9. The cause is untested.
+- Vanilla index 13 (`ac0`): attempt 1, 2 deaths (turn 9, both over the cap) and Amelia recruited turn 4;
+  attempts 2 and 3 lose her ("killed_before_talk"), 0 deaths; a3 plays a redeemed plan on turn 3. None clean.
+  `ac0` had 2, 3 and 2 deaths; this is not yet a cleaner chapter.
+- Vanilla index 9 (not Amelia's chapter): attempt 1 one death, attempt 2 clean.
