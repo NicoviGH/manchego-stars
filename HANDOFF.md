@@ -15,9 +15,8 @@ log that used to sit here is in this file's git history and on the issues.
 
 ## Next session starts here (2026-12-14; main is 30f61004 + HANDOFF commits)
 
-**The primary checkout `/Users/Yonick/Projects/manchego-stars` is on the stale branch
-`feat/764-playout-judge`.** Its research docs are already on main. Switch it to main first
-(`git switch main && git pull`). The branch has nothing left to land.
+**The primary checkout is on main.** The stale `feat/764-playout-judge` is kept locally; its research docs
+are already on main.
 
 **Do next: a fresh lap of vanilla FE8 (Eirika route) from the Prologue on the current bot.** Run
 all four campaigns (s4002, s4003, s4005, s4007), as in records 0026/0027. Use
