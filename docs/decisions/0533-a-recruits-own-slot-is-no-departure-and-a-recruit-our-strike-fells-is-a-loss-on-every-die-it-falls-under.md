@@ -33,4 +33,14 @@ new slot is `turned`, an ally already present stays `left`, a kill the frame the
 lost on one die to a recruit felled on three, 4 deaths not 7 when the strike's recruit is also in
 `st.pending`).
 
+**Measured (ADR 0430, one replay).** Vanilla Ch9 (record index 10, Amelia's chapter), `montecarlo.py resume --game vanilla --campaigns v332-v330-cs-s4003 --chapter 10 --last 10 --attempts 3 --scout`, tag `fr10b`, on this branch (`9f88fef0`), against main's control `fc10m`:
+
+| Attempt | Main (`fc10m`) | This branch (`fr10b`) |
+|---|---|---|
+| 1 | Amelia `killed_before_talk`, 1 death (turn 4, unit 6, `rng_tail`) | the same |
+| 2 | Amelia recruited turn 11, 1 death (turn 4, unit 12, `over_cap`) | the same |
+| 3 | Amelia recruited turn 11, 0 deaths, clean | the same, clean (16 turns) |
+
+The branch plays main's games turn for turn on this record: the two fixes change nothing where Amelia is not recruited on attempt 1 (the Talk read only mattered once an attempt recruited her, as the redeem experiment did, and no plan here kills an owed recruit by its own strike). So the replay shows no regression and the clean attempt 3 stays; the unit tests above carry the proof of each fix.
+
 **Not changed (Nicolas, 2026-12-14, #845).** A plan over the unit-death cap is never read as admitted to save a recruit: a recruit is not worth the life of a unit, and the goal is a fully clean clear. A plan that trades a likely death for a recruit fails clean either way; Amelia's fix is earlier-turn positioning (#766). Do not rebuild `M.redeem`.
