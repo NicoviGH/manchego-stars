@@ -479,6 +479,39 @@ do
     check(tl.setup.prep.shop, nil, "only the buys and the supply")
 end
 
+-- review of #850: a holder's price is its own whole; a recruit had then fallen stays taken; a
+-- death's job is the first of its chain
+do
+    local function u(id, charId, faction, x, y) return { id = id, charId = charId, classId = 1,
+        faction = faction, x = x, y = y, hp = 20 } end
+    local tl = Timeline.of({
+        { t = "phase", phase = "player", turn = 1,
+          units = { u(1, 34, "blue", 1, 1), u(2, 4, "blue", 2, 2), u(154, 18, "red", 9, 9) } },
+        { t = "plan", turn = 1, goals = { { id = 1, x = 5, y = 5 } },
+          march = { { id = 1, best = { admitted = true, max_die = 0 } } },
+          jobs = { { id = 1, charId = 34, goal = "visit:5,5", kind = "visit", x = 5, y = 5, turns = 2 },
+                   { id = 2, charId = 4, goal = "visit:5,5", kind = "visit", x = 5, y = 5, chosen = 1 },
+                   { id = 2, charId = 4, goal = "visit:7,7", kind = "visit", x = 7, y = 7, chosen = 2 } } },
+        { t = "phase", phase = "enemy", turn = 1,
+          units = { u(1, 34, "blue", 1, 1), u(2, 4, "blue", 2, 2), u(154, 18, "red", 9, 9) } },
+        { t = "end", record = {
+            deaths = { { id = 2, charId = 4, faction = "blue", turn = 1, phase = "enemy" } },
+            explore = {}, recruits = { owed = { 18 }, joined = {} },
+            talks = { { target = 18, unit = 1, turn = 1, joined = true } },
+            missed_recruits = { { charId = 18, reason = "died_after_joining" } } } },
+    })
+    local byKey = {}
+    for _, j in ipairs(tl.jobs) do byKey[j.key] = j end
+    local v = byKey["visit:5,5"].turns[1]
+    check(v.charId, 4, "a chained holder outranks a sending")
+    check(v.turns, nil, "and its price is its own: no turns left from the unit sent")
+    check(v.admitted, nil, "nor the unit sent's march")
+    local r = byKey["recruit:18"].ending
+    check(r.how .. " " .. tostring(r.died) .. " " .. tostring(r.why), "taken true nil",
+          "a recruit had then fallen is a job taken, its death marked, no cause")
+    check(tl.deaths[1].job, "visit:5,5", "a death's job: the first of its chain, whatever the key order")
+end
+
 -- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to
 -- 2 HP on the way and the village given up in reach; Franz to Amelia, cut to 1 HP, and she left
 do

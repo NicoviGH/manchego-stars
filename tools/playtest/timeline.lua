@@ -41,7 +41,8 @@
 --             reading a turn: its first decision's), ending = { how = "taken" | "closed" |
 --             "left_map" | "killed_before_talk" | ... (the record's reason), turn (the last
 --             player turn it could be had on, or the turn it was taken), by (who took it),
---             closer, closerClass, killer, why (a loss's cause, M.jobWhy: "unassigned",
+--             closer, closerClass, killer, died (a recruit had, then fallen: still taken),
+--             why (a loss's cause, M.jobWhy: "unassigned",
 --             "holder_died", "late", "forfeited", "stalled", nil when the record does not say) } }
 --             A deaths entry gains `job` (the key of the job its unit held at its last reading)
 --             and `exposed` (its last player-phase act before it fell: { turn, act, from, to }).
@@ -189,6 +190,11 @@ local function jobRecord(readings, rec, redFell)
     end
     for _, m in ipairs(rec.missed_recruits or {}) do
         local e = { how = m.reason }
+        -- one that joined and then fell was had: the job was done, its death is the deaths' own
+        if m.reason == "died_after_joining" then
+            e = recruit(m.charId).ending or { how = "taken" }
+            e.died = true
+        end
         if m.reason == "left_map" and m.boardTurn then
             e.turn = m.boardTurn - 1
         elseif m.reason == "killed_before_talk" and redFell[m.charId] then
@@ -343,6 +349,7 @@ function M.recorder()
     -- own price (`was`): a job dropped in reach, its way over the cap, is a forfeit, not a late
     -- arrival. Keys are read now, while the slots still hold who they held
     local holderOf = {}    -- goal key -> the slot id of its latest holder
+    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie" }
     local function plan(ev)
         if not ev.jobs or not ev.turn then return end
         local last = readings[#readings]
@@ -384,6 +391,8 @@ function M.recorder()
                 local goes = sent[j.id] ~= nil and at.x and sent[j.id] == tileKey(at.x, at.y)
                 local rank = j.chosen or (goes and math.huge) or nil
                 if rank and (not r.rank or rank < r.rank) then
+                    -- the new holder's price whole: a field it lacks is not the old holder's
+                    for _, f in ipairs(PRICE) do r[f] = nil end
                     for f, v in pairs(price(j)) do r[f] = v end
                     r.rank = rank
                 end
@@ -538,11 +547,13 @@ function M.recorder()
         local jobs = jobRecord(readings, rec, redFell)
         -- each death's job: the one its unit held at its last reading up to its death
         for _, d in ipairs(deaths) do
-            local held, at
+            local held, at, chain
             for _, j in ipairs(jobs) do
                 for _, r in ipairs(j.turns) do
-                    if r.charId == d.charId and r.turn <= d.turn and (not at or r.turn >= at) then
-                        held, at = j.key, r.turn
+                    -- the latest reading first, then the first job of its chain
+                    if r.charId == d.charId and r.turn <= d.turn and (not at or r.turn > at
+                            or (r.turn == at and (r.chain or math.huge) < (chain or math.huge))) then
+                        held, at, chain = j.key, r.turn, r.chain
                     end
                 end
             end

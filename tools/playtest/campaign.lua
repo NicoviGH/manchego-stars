@@ -993,7 +993,9 @@ function M.run(api)
                 return true
             end
             -- a try that lost a unit or did not win: the world map before the walk is loaded back,
-            -- its timeline kept for the retry (M.remember; a crash or timeout ends the band below)
+            -- its timeline kept for the retry (M.remember; a crash or timeout ends the band below),
+            -- with this try's prep on its setup (the job record, #849)
+            Bot.Timeline.withPrep(rec.timeline, team)
             if not M.remember(cur.memory, rec) and rec.outcome ~= "crashed"
                     and rec.outcome ~= "timeout" then
                 return nil, string.format("skirmish at node %d try %d: no timeline in its record",
