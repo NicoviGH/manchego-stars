@@ -507,7 +507,8 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
             end
         end
         stocking = { fighters = fighters, escort = Bot.keeper(now, {}),
-                     limit = M.SKIRMISH_TRAINEES, convoy = stored or {} }
+                     limit = M.SKIRMISH_TRAINEES, convoy = stored or {},
+                     wear = M.SKIRMISH_WEAR * M.SKIRMISHES_PER_STOP }
     end
     local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap, stocking))
     if not ok then return nil, why, team end
@@ -665,6 +666,12 @@ M.SKIRMISH_PREFIX = "SKIRMISH "
 -- a trip with no band left spawns a new set (worldmap_main.c). Six: twice the most bands a stop
 -- shows; a skirmish costs 350 to 800 s of CPU over its tries (runs tr764c, tr764d)
 M.SKIRMISHES_PER_STOP = 6
+-- The cheap-weapon uses one fighter swings of one weapon type in one skirmish: the 75th percentile
+-- of the 94 fighter-weapon rows of the first stop's skirmishes in the Ch12-start replays of
+-- campaign chp4-l828-g764-cs-s4003 (cst3, cst5, cst6, cst7 and the lap itself; median 8, 90th 22,
+-- most 32), the rows priced under Prep.COSTLY_USE a use. Times SKIRMISHES_PER_STOP it is the wear
+-- the story prep stocks a fighter's cheap weapons up to (ADR 0534): 13 x 6 = 78 uses.
+M.SKIRMISH_WEAR = 13
 -- A skirmish fields the first SKIRMISH_TRAINEES of the trainees still behind (the stop's order:
 -- the most to gain first) and SKIRMISH_ESCORTS escorts, the strongest units, a forced lord among
 -- them: a wall of strong units around a trainee or two (docs/research 0010, GF-TRAINQA), the

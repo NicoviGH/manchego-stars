@@ -45,6 +45,22 @@ with a Silver Lance and a Zanbato because no Iron one was ever bought). This clo
    the dear weapon of each pick's type always goes, so a pick always has its slot and no capacity check
    is needed. The 0527 spare for the escort reads the same `cheapCopyFor`.
 
+**Stocked to the wear of a stop (Nicolas, 2026-12-14).** One cheap copy per fighter did not last a stop: in
+the Ch12-start replay the escort wore 21, 24 and 20 Iron Lance uses in the first three skirmishes, the
+lance was at 4 of 45 by the fourth, and no copy was left, so a Short Spear (50 a use) was swung for 650 and
+the trainee's Heavy Spear (75 a use) for 300. A fighter now counts as covered for a type it holds a costly
+weapon of only when its healthy cheap uses of the type (plus the cheap copies waiting in the convoy) reach
+`M.SKIRMISH_WEAR * M.SKIRMISHES_PER_STOP`, and the shop buys copies until they do (still last in the
+buying order, still the escort and `M.SKIRMISH_TRAINEES` per type, so it spends leftover gold only).
+`M.SKIRMISH_WEAR` is 13: the 75th percentile of the cheap-weapon uses (priced under `M.COSTLY_USE` a use)
+one fighter swung of one weapon in one skirmish, over the 94 fighter-weapon rows of the first stop's six
+skirmishes in `sim/vanilla/c25b145e3745`'s campaign `chp4-l828-g764-cs-s4003` Ch12-start runs (cst3, cst5,
+cst6, cst7 and the lap; median 8, 90th percentile 22, most 32). A stop has `M.SKIRMISHES_PER_STOP` (6)
+skirmishes in all five runs: 13 x 6 = 78 uses, two Iron Lances. (Per fighter across weapons the 75th is 20
+uses, 120 a stop; the per-type 78 is used because the shop buys by type.) `M.unarm` already takes a fresh
+copy at each skirmish when the held cheap weapon is under `M.SPARE` of a full one (`costlyOnly`,
+`stockedFor`), so a worn copy is replaced from the convoy.
+
 **The replay** (ADR 0430: the three starts of one campaign; store `sim/vanilla/c25b145e3745`,
 `chp4-l828-g764-cs-s4003`, each resumed at a start with `--start-only` the next one, one attempt: the
 story chapter and the skirmishes after it; "before" is the same bot with the story prep's stocking off).
