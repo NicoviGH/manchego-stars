@@ -625,24 +625,23 @@ local function test_a_story_prep_stocks_the_next_skirmish()
         return count, lines(g), g
     end
     local bought, ls, g = play({ 9, 1 })
-    check(bought, 4, "stock: the escort and the trainee are each owed two Iron Lances (a stop wears 78 uses, a lance holds 46)")
+    check(bought, 2, "stock: the escort and the trainee are each owed an Iron Lance")
     local rec = ls[1].prep[1].shop.bought[1]
     check(rec and rec.why, "stock", "stock: the shop record says why")
-    check(table.concat(g.calls, ","), "buy,give,buy,give,buy,give,buy,give", "stock: each goes on to the convoy")
+    check(table.concat(g.calls, ","), "buy,give,buy,give", "stock: each goes on to the convoy")
     check(play({ 9, 9 }), 0, "stock: no trainee behind the curve, no skirmish, nothing bought")
     -- by type, not by a predicted unit: five fighters hold only a Silver Lance, the stock covers the
     -- escort and SKIRMISH_TRAINEES of the rest, whichever the stop later trains
-    check(play({ 9, 1, 1, 1, 1 }), 2 * (1 + Campaign.SKIRMISH_TRAINEES),
+    check(play({ 9, 1, 1, 1, 1 }), 1 + Campaign.SKIRMISH_TRAINEES,
           "stock: the escort and SKIRMISH_TRAINEES of the four are stocked, no more")
     -- a copy already in the convoy counts toward them
     local copy = { id = 0x14, kind = "weapon", type = "lance", uses = 46, maxUses = 46, might = 7, usePrice = 8,
                    ["for"] = { [1] = { usable = true }, [2] = { usable = true }, [3] = { usable = true },
                                [4] = { usable = true }, [5] = { usable = true } } }
-    check(play({ 9, 1, 1, 1, 1 }, { convoy = { copy } }), 2 * (1 + Campaign.SKIRMISH_TRAINEES) - 1,
+    check(play({ 9, 1, 1, 1, 1 }, { convoy = { copy } }), Campaign.SKIRMISH_TRAINEES,
           "stock: a copy waiting in the convoy is one of them")
     -- a benched fighter is owed a copy as well (the roster rows the harness gives every unit)
-    -- three fighters are owed two copies each; the one fielded buyer has four free slots
-    check(play({ 9, 1, 1 }, { cap = 1 }), 4, "stock: the benched fighters are owed copies too (the buyer's room ends it)")
+    check(play({ 9, 1, 1 }, { cap = 1 }), 3, "stock: the benched fighters are owed a copy too")
     -- a convoy that refuses the weapon: the record says it was not stored
     local _, refused = play({ 9, 1 }, { giveFails = true })
     local first = refused[1].prep[1].shop.bought[1]

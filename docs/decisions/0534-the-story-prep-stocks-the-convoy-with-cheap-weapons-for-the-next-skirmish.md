@@ -45,28 +45,6 @@ with a Silver Lance and a Zanbato because no Iron one was ever bought). This clo
    the dear weapon of each pick's type always goes, so a pick always has its slot and no capacity check
    is needed. The 0527 spare for the escort reads the same `cheapCopyFor`.
 
-**Stocked to the wear of a stop (Nicolas, 2026-12-14).** One cheap copy per fighter did not last a stop: in
-the Ch12-start replay the escort wore 21, 24 and 20 Iron Lance uses in the first three skirmishes, the
-lance was at 4 of 45 by the fourth, and no copy was left, so a Short Spear (50 a use) was swung for 650 and
-the trainee's Heavy Spear (75 a use) for 300. A fighter now counts as covered for a type it holds a costly
-weapon of only when its healthy cheap uses of the type (plus the cheap copies waiting in the convoy) reach
-`M.SKIRMISH_WEAR * M.SKIRMISHES_PER_STOP`, and the shop buys copies until they do (still last in the
-buying order, still the escort and `M.SKIRMISH_TRAINEES` per type, so it spends leftover gold only). The copy
-that saves the most gold per gold paid is bought first (the saving: a use of the fighter's costly weapon less a
-use of the cheap one, times the uses the copy covers of its need; a copy already in the convoy is free), so every
-fighter's first copy comes before a second and a short purse goes where the costly weapon is dearest. A first
-replay that bought type by type in name order spent 3,340 of 3,475 gold on three Anima Fires (560 each) and left
-no Iron Lance (first skirmish 902); a second, round by round, spent 1,660 on two Anima Fires and an item of
-another type, with the same result.
-`M.SKIRMISH_WEAR` is 13: the 75th percentile of the cheap-weapon uses (priced under `M.COSTLY_USE` a use)
-one fighter swung of one weapon in one skirmish, over the 94 fighter-weapon rows of the first stop's six
-skirmishes in `sim/vanilla/c25b145e3745`'s campaign `chp4-l828-g764-cs-s4003` Ch12-start runs (cst3, cst5,
-cst6, cst7 and the lap; median 8, 90th percentile 22, most 32). A stop has `M.SKIRMISHES_PER_STOP` (6)
-skirmishes in all five runs: 13 x 6 = 78 uses, two Iron Lances. (Per fighter across weapons the 75th is 20
-uses, 120 a stop; the per-type 78 is used because the shop buys by type.) `M.unarm` already takes a fresh
-copy at each skirmish when the held cheap weapon is under `M.SPARE` of a full one (`costlyOnly`,
-`stockedFor`), so a worn copy is replaced from the convoy.
-
 **The replay** (ADR 0430: the three starts of one campaign; store `sim/vanilla/c25b145e3745`,
 `chp4-l828-g764-cs-s4003`, each resumed at a start with `--start-only` the next one, one attempt: the
 story chapter and the skirmishes after it; "before" is the same bot with the story prep's stocking off).
@@ -91,5 +69,15 @@ story chapter and the skirmishes after it; "before" is the same bot with the sto
 The take is shown to cut a skirmish's weapon gold. The buy of the first version (by predicted trainee)
 spent 360 to 820 gold of a story prep's without paying back, because the prediction missed: that is why
 the stock is by type, above. The convoy keeps what was bought for the next skirmish that needs it.
+
+**Tried and dropped: stocking to a stop's wear (Nicolas, 2026-12-14).** One cheap copy does not last a
+stop: in `cst7` the escort wore about 20 Iron Lance uses a skirmish, ran it down by the fourth and swung a
+Short Spear (50 a use). A rule that bought copies until each fighter's cheap uses reached a stop's wear
+(78 uses: the 75th percentile, 13, of 94 per-fighter-per-skirmish rows over six skirmishes) stocked two
+Iron Lances and two Iron Swords at the Ch12 prep (3,475 to 175 gold), and the stop's six skirmishes still
+cost 4,186 gold against 3,505 without it (`cst10` vs `cst6`; not the same fights), skirmishes 4 to 6
+still on the Short Spear. It spent a story prep's gold without paying back, so it was reverted. The
+escort's own swings (15 to 22 a skirmish, kills a trainee could take) are the lever left, a skirmish
+job question, not a shop one.
 
 **Not decided here.** A tuned `M.COSTLY_USE`.
