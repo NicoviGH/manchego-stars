@@ -16413,9 +16413,11 @@ do
                          { charId = 2, level = 9, expLevel = 29, items = { w(0x17, 30, SILVER) } } }
     local pool = { w(0x17, 30, SILVER), w(0x14, 40, IRON) }
     for _, it in ipairs(pool) do it["for"] = { [2] = { usable = true } } end
+    -- (the escort holds only the Silver Lance, so it takes the cheap copy as its stocked weapon,
+    -- ADR 0533, and the Silver goes: the Iron Lance is what it holds, not the costly one)
     local sp = B.unarm(keeperOnly, pool, { 1 })
-    check(#sp == 1 and sp[1].act == "take" and sp[1].item == 0x14, true,
-          "cheap: the escort's spare is the Iron Lance, not the costly one")
+    check(#sp == 2 and sp[1].act == "give" and sp[1].item == 0x17 and sp[2].act == "take" and sp[2].item == 0x14,
+          true, "cheap: the escort holding only the Silver Lance takes the Iron Lance and gives the Silver up")
     -- ... even when the costly one has more uses than the cheap one
     local pool2 = { w(0x17, 30, SILVER), w(0x14, 12, IRON) }
     for _, it in ipairs(pool2) do it["for"] = { [2] = { usable = true } } end
@@ -16508,24 +16510,45 @@ do
                      items = { w(0x17, 30, SILVER), w(0x14, 40, IRON), w(0x6B, 3, { kind = "other" }) } }
     holder.items[3].vulnerary = true
     check(#B.shop(10000, stock, { holder }, nil, nil, stocking({ holder })), 0, "stock: a unit holding a cheap copy buys none")
-    -- the skirmish's prep: the fighter takes the cheap copy the convoy holds, then M.unarm puts the Silver Lance away
+    -- the skirmish's prep: the fighter takes the cheap copy the convoy holds, and the Silver Lance goes
     local lonely2 = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse, items = { w(0x17, 30, SILVER) } }
     local cheapCopy = w(0x14, 46, IRON)
     cheapCopy.usable = nil
     cheapCopy["for"] = { [1] = { usable = true } }
-    local fetched = B.fetch({ lonely2 }, { cheapCopy }, { 1 })
-    check(#fetched == 1 and fetched[1].act == "take" and fetched[1].item == 0x14, true,
-          "fetch: the fighter takes the stocked Iron Lance")
+    local function said(acts)
+        local out = {}
+        for _, a in ipairs(acts) do out[#out + 1] = string.format("%s %d 0x%X", a.act, a.unit, a.item) end
+        return table.concat(out, ",")
+    end
+    check(said(B.unarm({ lonely2 }, { cheapCopy }, { 1 })), "give 1 0x17,take 1 0x14",
+          "fetch: the fighter takes the stocked Iron Lance and the Silver Lance goes")
+    -- the strike read sees the stocked weapon as held: the oracle is asked with it added
+    local asked
+    B.unarm({ lonely2 }, { cheapCopy }, { 1 }, function(id, away, added)
+        asked = asked or { away = #away, added = #(added or {}) }
+        return 1
+    end)
+    check(asked and asked.away == 1 and asked.added == 1, true, "fetch: the strike read holds the pick, less the Silver Lance")
+    -- ... and when the cheap bag answers fewer of the band, the fighter keeps the Silver and takes nothing
+    check(#B.unarm({ lonely2 }, { cheapCopy }, { 1 }, function(id, away, added) return (added and #added > 0) and 0 or 1 end),
+          0, "fetch: the cheap bag kills less of the band: nothing taken, nothing put away")
     local dear = w(0x14, 46, { type = "lance", cost = 60, maxUses = 30 })
     dear.usable = nil
     dear["for"] = { [1] = { usable = true } }
-    check(#B.fetch({ lonely2 }, { dear }, { 1 }), 0, "fetch: a costly convoy weapon is no cheap one")
+    check(#B.unarm({ lonely2 }, { dear }, { 1 }), 0, "fetch: a costly convoy weapon is no cheap one")
     local sword = w(0x01, 46, { type = "sword", cost = 8, maxUses = 46 })
     sword.usable = nil
     sword["for"] = { [1] = { usable = true } }
-    check(#B.fetch({ lonely2 }, { sword }, { 1 }), 0, "fetch: a cheap weapon of another type is not taken")
+    check(#B.unarm({ lonely2 }, { sword }, { 1 }), 0, "fetch: a cheap weapon of another type is not taken")
     local stronger = { charId = 5, level = 20, expLevel = 20, canUse = {}, items = { w(0x02, 35) } }
-    check(#B.fetch({ lonely2, stronger }, { cheapCopy }, { 2 }), 0, "fetch: nor for a unit that does not fight")
+    local wall = B.unarm({ lonely2, stronger }, { cheapCopy }, { 2 })
+    check(#wall == 1 and wall[1].why:find("wall", 1, true) ~= nil, true,
+          "fetch: a unit that does not fight takes nothing, its weapons go to the wall")
+    -- a full bag: the Silver Lance goes first, so the Iron Lance has its slot
+    local crowded = { charId = 1, level = 9, expLevel = 9, canUse = shopper.canUse,
+                      items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }), w(0x71, 3, { kind = "other" }),
+                                w(0x72, 3, { kind = "other" }), w(0x73, 3, { kind = "other" }) } }
+    check(said(B.unarm({ crowded }, { cheapCopy }, { 1 })), "give 1 0x17,take 1 0x14", "fetch: a full bag gives the costly lance first")
     -- back: each item the convoy still holds, to its holder
     local after = {
         { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },

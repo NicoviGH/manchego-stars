@@ -525,19 +525,14 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     -- a skirmish's wall (Bot.unarm): the escorts (all fielded but `unarm`, the trainees) put
     -- their weapons in the convoy, last, so the supply above does not hand them back
     if unarm and convoy then
-        -- the cheap weapons the convoy stocked for the fighters (ADR 0533) first, so the strike
-        -- read below sees them in the bags
         local now, stored = fieldedNow(true)
-        local fetched = Bot.fetch(now, stored or {}, unarm)
-        ok, why = apply(fetched)
-        if not ok then return nil, "fetch: " .. why, team end
-        for _, a in ipairs(fetched) do team.supply[#team.supply + 1] = a end
-        now, stored = fieldedNow(true)
         local note
         -- the strike read on the band's own units, as the team pick reads them (api.needs): the
-        -- enemy demands one unit's strike kills holding its bag less `away`
-        local function answered(charId, away)
-            local need = api.needs({ { charId = charId } }, nil,
+        -- enemy demands one unit's strike kills holding its bag, plus the stocked weapons it
+        -- would take (`added`), less `away`
+        local function answered(charId, away, added)
+            local need = api.needs({ { charId = charId } },
+                                   added and #added > 0 and { [charId] = added } or nil,
                                    #away > 0 and { [charId] = away } or nil, charId)
             local n = 0
             for _, d in ipairs(need.demands) do

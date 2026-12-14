@@ -1445,30 +1445,24 @@ function M.fighters(party, trainees)
     return out
 end
 
--- The cheap weapons the convoy holds for the skirmish's fighters (ADR 0533, stocked at the story
--- prep before): each fighter (M.fighters' units) holding a type only costly takes the cheapest
--- cheap weapon of it that it can use, most uses first. Before M.unarm, so the strike read it
--- takes sees the weapon in the bag; a full bag swaps through M.fullBag as the supply's takes do.
--- -> acts, the supply's shape. Pure.
-function M.fetch(party, convoy, trainees)
-    local want = M.fighters(party, trainees)
-    local L = ledger(party, convoy, true)
-    for _, u in ipairs(party) do
-        if want[u.charId] then
-            for _, t in ipairs(costlyOnly(L.bags[u.charId])) do
-                local best
-                for i, it in ipairs(L.pool) do
-                    if it.type == t and cheapCopyFor(it, u.charId)
-                            and (not best or useCost(it) < useCost(L.pool[best])
-                                or (useCost(it) == useCost(L.pool[best]) and it.uses > L.pool[best].uses)) then
-                        best = i
-                    end
-                end
-                if best then L.take(u.charId, best, "the skirmish's cheap weapon, stocked in the convoy") end
+-- The convoy's cheap weapons a skirmish fighter takes (ADR 0533, stocked at the story prep
+-- before): for each type its bag `held` only costly, the cheapest cheap copy it can use (the most
+-- uses breaks a tie). -> the convoy's slots, `L.pool` indices, highest first.
+local function stockedFor(L, charId)
+    local picks = {}
+    for _, t in ipairs(costlyOnly(L.bags[charId])) do
+        local best
+        for i, it in ipairs(L.pool) do
+            if it.type == t and cheapCopyFor(it, charId)
+                    and (not best or useCost(it) < useCost(L.pool[best])
+                        or (useCost(it) == useCost(L.pool[best]) and it.uses > L.pool[best].uses)) then
+                best = i
             end
         end
+        if best then picks[#picks + 1] = best end
     end
-    return L.acts
+    table.sort(picks, function(x, y) return x > y end)
+    return picks
 end
 
 -- The weapons in `bag` a skirmish fighter puts away (ADR 0527): per weapon type it holds, the
@@ -1541,20 +1535,39 @@ function M.unarm(party, convoy, trainees, answered)
                 end
             end
         elseif isTrainee[u.charId] or u.charId == keeper then
-            -- a fighter's costly weapons (ADR 0527): the convoy keeps them for the story
-            local away = costlier(L.bags[u.charId])
-            -- ... unless the cheap ones answer fewer of the band's units than the whole bag does
-            -- (`answered`: the strike read, api.needs: the enemy demands the unit's strike kills)
-            if answered and next(away) then
-                local gone = {}
-                for it in pairs(away) do gone[#gone + 1] = { id = it.id, uses = it.uses } end
-                if answered(u.charId, gone) < answered(u.charId, {}) then away = {} end
+            -- a fighter's costly weapons (ADR 0527): the convoy keeps them for the story, after it
+            -- takes the cheap copy the story prep stocked there for a type it holds only costly
+            -- (ADR 0533): the picks are read as held, so the dearer weapon of their type goes
+            local bag, picks = L.bags[u.charId], stockedFor(L, u.charId)
+            local view = copyList(bag)
+            local held, isPick = {}, {}
+            for _, i in ipairs(picks) do
+                held[i] = asHeld(L.pool[i], u.charId)
+                isPick[held[i]] = true
+                view[#view + 1] = held[i]
             end
-            for k = #L.bags[u.charId], 1, -1 do
-                if away[L.bags[u.charId][k]] then
+            local away = costlier(view)
+            -- ... unless the cheap ones answer fewer of the band's units than the whole bag does
+            -- (`answered`: the strike read, api.needs: the enemy demands the unit's strike kills,
+            -- holding the picks and without what goes)
+            if answered and (next(away) or #picks > 0) then
+                local gone, added = {}, {}
+                for it in pairs(away) do
+                    if not isPick[it] then gone[#gone + 1] = { id = it.id, uses = it.uses } end
+                end
+                for _, i in ipairs(picks) do added[#added + 1] = { id = L.pool[i].id, uses = L.pool[i].uses } end
+                if answered(u.charId, gone, added) < answered(u.charId, {}) then away, picks = {}, {} end
+            end
+            for k = #bag, 1, -1 do
+                if away[bag[k]] then
                     if not L.give(u.charId, k, "the skirmish's cheap weapons") then
                         return L.acts, CONVOY_FULL
                     end
+                end
+            end
+            for _, i in ipairs(picks) do
+                if not away[held[i]] then
+                    L.take(u.charId, i, "the skirmish's cheap weapon, stocked in the convoy")
                 end
             end
         end
