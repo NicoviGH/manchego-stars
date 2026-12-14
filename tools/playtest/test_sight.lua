@@ -4875,7 +4875,9 @@ do
                               chapter = function() return 1 end, turn = function() return 1 end,
                               board = function()
                                   boardReads = boardReads + 1
-                                  return { units = { { id = 1, charId = 1, addr = 0x100, x = 0, y = 0, onField = true } } }
+                                  return { units = { { id = 1, charId = 1, addr = 0x100, x = 0, y = 0, onField = true },
+                                                     { id = 0x81, charId = 3, classId = 4, faction = "red",
+                                                       addr = 0x200, x = 9, y = 9, onField = true, items = {} } } }
                               end })
     -- the pure reads the planner asserts the sight gives (planner.lua M.plan): a run's sight is
     -- this one, never the module (k764e crashed on turn 1 without counterAt here)
@@ -4922,6 +4924,20 @@ do
               "arrived: a slot with no stamp is not an arrival (and no slot entry names it)")
         sight.arrived({ { id = 5, charId = 3, classId = 4, turn = 7 } })
         check(refreshes, 1, "arrived: an unchanged stamp refreshes nothing")
+        -- ADR 0529: a start unit keeps the tile the chapter placed it on, the garrison's, not
+        -- where it stands now; a re-told stamp (a promotion) keeps it; an arrival in the slot is
+        -- none
+        sight.arrived({ { id = 0x81, charId = 3, classId = 4, turn = 0, x = 2, y = 3 } })
+        local function placed()
+            local out = {}
+            for _, g in ipairs(sight.garrison()) do out[#out + 1] = string.format("%X@%d,%d", g.id, g.x, g.y) end
+            return table.concat(out, " ")
+        end
+        check(placed(), "81@2,3", "garrison: a start red on its placement tile")
+        sight.arrived({ { id = 0x81, charId = 3, classId = 4, turn = 0 } })
+        check(placed(), "81@2,3", "garrison: a re-told start red keeps its tile")
+        sight.arrived({ { id = 0x81, charId = 3, classId = 4, turn = 7 } })
+        check(placed(), "", "garrison: an arrival in the slot is no placed red")
         sight.refresh = plain
     end
 

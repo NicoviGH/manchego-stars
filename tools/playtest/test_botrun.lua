@@ -1051,11 +1051,13 @@ do
             return {}
         end,
     }
-    local told = {}
+    local told, tiles = {}, {}
     local make = g.api.sight
     g.api.sight = function()
         local s = make()
-        s.arrived = function(list) for _, e in ipairs(list) do told[e.id] = e.turn end end
+        s.arrived = function(list)
+            for _, e in ipairs(list) do told[e.id], tiles[e.id] = e.turn, e.x and (e.x .. "," .. e.y) end
+        end
         return s
     end
     Botrun.run(g.api)
@@ -1065,10 +1067,12 @@ do
     check(byChar[0x82].arrival, r.arrivals_seen[1].boardTurn, "an arrival in sight is kept with its turn")
     check(told[0x82], r.arrivals_seen[1].boardTurn, "the sight is told the arrival's turn")
     check(told[0x83], told[0x82], "a fogged arrival is told its turn too")
+    check(tiles[0x82], nil, "an arrival is told no placement tile")
     for _, u in ipairs(rout()) do
         if u.faction == "red" then
             check(byChar[u.charId].arrival, nil, "a red on the field at the start has no arrival")
             check(told[u.id], 0, "and the sight is told turn 0")
+            check(tiles[u.id], u.x .. "," .. u.y, "and the tile the chapter placed it on (ADR 0529)")
         end
     end
 end
@@ -2610,6 +2614,10 @@ do
     local entry = { protected = { { id = 1, die = 0.9, capDie = 0.1, capWear = 0.6 } } }
     check(Botrun.capMax(entry, 1) .. " " .. Botrun.capMax(entry, 2) .. " " .. Botrun.capMax(entry),
           "0.6 0.1 0.1", "capMax: stage 1 the wear's read, stage 2 and the default the next phase's")
+    -- stage 3 the next phase's with the fog read taken out (ADR 0529): 0.6 = 1 - 0.8 * 0.5
+    local fogged = { protected = { { id = 1, die = 0.6, capDie = 0.6, fog = 0.5, bare = 0.2 } } }
+    check(string.format("%.2f %.2f", Botrun.capMax(fogged, 3), Botrun.capMax(fogged, 2)), "0.20 0.60",
+          "capMax: stage 3 reads the death without its fog")
 end
 
 -- test_only_a_protected_death_has_a_cap (FR-009): the cap is on blue units and on units whose
@@ -2724,10 +2732,13 @@ do
             end,
         }
         Botrun.run(g.api)
-        return recordOf(g).stage2_admits
+        local r = recordOf(g)
+        return r.stage2_admits, r.stage3_admits
     end
     check(count(2), 1, "stage 2: the plan it admitted is counted")
     check(count(1), 0, "stage 2: a stage 1 plan is not")
+    check(select(2, count(3)), 1, "stage 3: the plan it admitted is counted (ADR 0529)")
+    check(count(3), 0, "stage 3: and not as stage 2's")
 end
 
 -- test_fallback_anomaly_names_its_stage (ADR 0517): the playout judge can play a plan over the cap

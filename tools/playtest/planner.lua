@@ -28,9 +28,9 @@
 --      for each unit's chance to die there (a green one's when it spoils the clear, M.greenPaid;
 --      a recruit our counter fells loses its goal; a unit whose death ends the game costs the
 --      chapter), its
---      expected damage. A unit left beside ground it cannot see also meets one strike from the
---      strongest enemy seen so far, stood at the fog's edge: its own rank key, not its chance
---      to die (M.outranks' `fog`).
+--      expected damage. A unit left where an unseen red the chapter placed or brought on may
+--      reach it also meets that red's strike, by the chance the red is there (Bot.fogRead):
+--      part of its chance to die (ADR 0529).
 --      The plans are then ranked, not summed (ADR 0384): one whose protected units (every
 --      blue, and any unit whose death ends the game) each die at no more than the style's cap
 --      (M.CAPS) outranks any that does not. With none under it, the one least likely to end
@@ -86,7 +86,8 @@
 -- (bot.lua's action shape) or nil when no unit can act, and the plan's record { score, acts
 -- (an attack act carries `die`: its counter's chance to kill the attacker),
 -- expect, enemies, judged, predict (each blue and green unit's phase; `green` marks one, `fog`
--- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead); and
+-- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead; its
+-- protected entry's `die` holds it, this entry's `die` is the phase's alone, ADR 0529); and
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
 -- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
 -- player units it strikes, sorted),
@@ -115,7 +116,8 @@
 -- `wear` is unknown), both recorded, neither ranked (ADR 0517), admitted1 / admitted2 (the
 -- verdict of each admission stage, `admitted` the decision's stage's), admit_stage (on the
 -- played plan: the stage that admitted it, 0 for a fallback; ADR 0517), fog (the fog read's
--- summed chance to kill, where the chapter goes on), key }, forfeited = the ids it
+-- summed chance to kill, where the chapter goes on: recorded, ranked through each unit's death,
+-- ADR 0529), key }, forfeited = the ids it
 -- closes (a row's, "owed:<unit id>" or "stolen:<unit id>"), ledger = Goals.ledger's rows as the plan leaves them (what it forfeits `closed`),
 -- seizeJudged / seizeAdmitted = whether any plan judged took the Seize, and one within the
 -- cap, stuck = Bot.candidates' record of the goals units are blocked from, fallback =
@@ -179,7 +181,8 @@
 -- opts.budget = { decision, attempt, wear } (optional): the lookahead calls this decision may
 -- spend, and the wear's calls left this attempt.
 -- opts.seen = unit slot -> charId, every red a board showed out of fog this attempt (optional,
--- botrun's): the fog rule's strongest enemy is one of these; without it, one in sight.
+-- botrun's): the fog read prices the reds not among these (Bot.fogRead); without it, the
+-- reds out of sight.
 -- opts.rest = the act keys (M.key) of the plan in hand not yet played (optional; botrun's on a
 -- replan): judged as one more plan, kind "rest", its acts as this board still offers them.
 -- opts.diag = "deep" (a diagnostic replay's, FR-019): every decision's finalists meet the
@@ -412,12 +415,10 @@ function M.admits(d, cap) return d <= cap + M.DUST end
 -- the rank would see). The score after the progress, so a unit chips, heals or kills only
 -- from as forward a tile as its march: the advisory panel's decision, on Nicolas's
 -- instruction (ADR 0384's amendment of 2026-11-02, research record 0024, which has the
--- numbers; why the reverse order lost more units is open, #565). Then the fog (#510 PR A step
--- 4): the summed chance the fog's strike kills a unit, on the ways the plan does not end the
--- chapter (Bot.fogRead), less first. A tie-breaker only: inside the cap it froze the bot on
--- Ch6, and ranked right after admission it held the army back from the fog until the Bael
--- reached the Civilians (#510 comments 6780781911, 6781704202); a first attempt cannot know
--- what the fog hides, a retry can (PR B). Last the largest death chance, the summed one, more
+-- numbers; why the reverse order lost more units is open, #565). The fog read (Bot.fogRead)
+-- is no key of its own: it is in each unit's death, which admission and the over-cap order read
+-- (ADR 0529; it ranked here last, after `value`, from #510 PR A until then). Last the largest
+-- death chance, the summed one, more
 -- HP left, and the acts as a stable key. The wear (`wear`, `wear_unread`) ranks nowhere: it
 -- only admits, at the first of admission's two stages (ADR 0517, which put it back there).
 local ADMITTED = { { "forfeits", 1 }, { "fell_recruit", 1 }, { "complete", -1 }, { "behind", 1 },
@@ -434,7 +435,7 @@ end
 
 function M.outranks(a, b)
     if a.admitted ~= b.admitted then return a.admitted end
-    local order = { { "fog", 1 }, { "max_die", 1 }, { "sum_die", 1 }, { "hp_left", -1 },
+    local order = { { "max_die", 1 }, { "sum_die", 1 }, { "hp_left", -1 },
                     { "key", 1 } }
     local lead = {}
     if not a.admitted then
@@ -949,6 +950,25 @@ local function waitCopy(a, b, calm)
     if math.abs(a.rank.max_die - b.rank.max_die) > M.DUST
         or math.abs(a.rank.sum_die - b.rank.sum_die) > M.DUST then return false end
     return calm(at[1].x, at[1].y) and calm(at[2].x, at[2].y)
+end
+-- calm(x, y) for M.finalists: a tile is calm when no red we know of reaches it (a lazily read
+-- set: sight.threat over ctx.enemies and ctx.threats), nor may an unseen one the fog read
+-- prices (`fog`, Bot.fogRead's: its own reach read, ADR 0529). No sight.threat: none is calm.
+function M.calmOf(sight, ctx, fog)
+    local reaches
+    return function(x, y)
+        if not sight.threat or (fog and fog.reaches(x, y)) then return false end
+        if not reaches then
+            reaches = {}
+            for _, l in ipairs({ ctx.enemies, ctx.threats }) do
+                for _, e in ipairs(l) do reaches[#reaches + 1] = sight.threat(e) end
+            end
+        end
+        for _, r in ipairs(reaches) do
+            if r(x, y) > 0 then return false end
+        end
+        return true
+    end
 end
 -- The finalists (ADR 0530): the best `n` of `sts` (the complete plans judged, in rank order)
 -- that tell the judge something. A plan that is a finalist's copy but for one unit's wait tile
@@ -2746,12 +2766,12 @@ function M.plan(Bot, board, sight, style, opts)
     end
 
     -- judge one complete plan against the enemy phase the AI would play
-    -- The fog read (Bot.fogRead, #510 PR A step 4): each unit's chance to die to one strike
-    -- from the strongest enemy seen so far, stood at the fog's edge. It never enters the cap,
-    -- which reads the enemies in sight only (priced inside it, it froze the bot on Ch6: #510
-    -- comment 6780781911); it breaks ties after everything else the rank reads (M.outranks'
-    -- `fog`) and orders the best plan's acts (below).
-    local fogDie = (offer and Bot.fogRead(board, sight, opts and opts.seen) or ctx.fogRead()).die
+    -- The fog read (Bot.fogRead, ADR 0529): each unit's chance to die to the strikes of the
+    -- unseen reds the chapter placed or brought on, each by the chance it is in reach. It joins
+    -- the unit's death in the phase (protect, below), so the cap reads it, and orders the best
+    -- plan's acts (below).
+    local fog = offer and Bot.fogRead(board, sight, opts and opts.seen) or ctx.fogRead()
+    local fogDie = fog.die
     -- what this call costs, over every plan it judges: the enemy phases judged, and the
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
     local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
@@ -2823,7 +2843,8 @@ function M.plan(Bot, board, sight, style, opts)
     end
     -- The rank's admission (FR-009 to FR-011): each protected unit's death chance against its
     -- cap. admit() runs once the phase is judged, again after the wear, the idle rule and the
-    -- lookahead. Its two stages (ADR 0517, amending ADR 0515): stage 1 reads the next enemy
+    -- lookahead. Its stages (ADR 0517, amending ADR 0515; stage 3 ADR 0529, below at restage()):
+    -- stage 1 reads the next enemy
     -- phase and the wear (`pr.capWear`, ADRs 0421, 0495), stage 2 the next phase alone
     -- (`pr.capDie`, set on the first call with `pr.first` and the rank's `first_*`; ADR 0515,
     -- amending ADRs 0470, 0421 and 0495). A unit a retry remembers losing has either read
@@ -2846,6 +2867,7 @@ function M.plan(Bot, board, sight, style, opts)
     -- the death a protected unit's admission reads at the decision's stage
     local function readOf(pr)
         if stage == 1 then return Board.capDieWear(pr) end
+        if stage == 3 then return Board.capDieFree(pr) end
         return capDieOf(pr)
     end
     -- sets what the decision's stage reads off a plan's kept verdicts (admit() made them)
@@ -2859,6 +2881,7 @@ function M.plan(Bot, board, sight, style, opts)
         if firstCall then rank.first_game_over = rank.game_over end
         rank.max_exceed, rank.sum_exceed, rank.max_die, rank.sum_die = 0, 0, 0, 0
         local under1, under2, capExceed1, capExceed2 = true, true, 0, 0
+        local under3, capExceed3 = true, 0
         for _, pr in ipairs(st.protected) do
             -- the next phase's reading is kept (ADR 0515): the wear and the lookahead raise
             -- `pr.die` after this call, never `capDie`; stage 1's, `capWear`, follows the wear
@@ -2869,6 +2892,10 @@ function M.plan(Bot, board, sight, style, opts)
             local capOver = M.admits(capDie, pcap) and 0 or capDie - pcap
             local wearDie = Board.capDieWear(pr)
             local wearOver = M.admits(wearDie, pcap) and 0 or wearDie - pcap
+            local freeDie = Board.capDieFree(pr)
+            local freeOver = M.admits(freeDie, pcap) and 0 or freeDie - pcap
+            capExceed3 = math.max(capExceed3, freeOver)
+            under3 = under3 and freeOver == 0
             capExceed2 = math.max(capExceed2, capOver)
             capExceed1 = math.max(capExceed1, wearOver)
             under2 = under2 and capOver == 0
@@ -2907,14 +2934,16 @@ function M.plan(Bot, board, sight, style, opts)
             return idleOn and not advancing(st)
                 and not (excess == 0 and M.setsLow(nearOf(st), bestNear))
         end
-        local idle1, idle2 = idleAt(capExceed1), idleAt(capExceed2)
+        local idle1, idle2, idle3 = idleAt(capExceed1), idleAt(capExceed2), idleAt(capExceed3)
         -- a plan whose wear the budget skipped has no wear read to pass: unknown is no safe
         -- (ADR 0517), so only stage 2 can admit it
         if rank.wear_unread == 1 then under1 = false end
         -- both stages' verdicts, idle read now, kept: a stage move only picks one (settle())
         st.stages = { { capExceed = capExceed1, idle = idle1, admitted = under1 and not idle1 },
-                      { capExceed = capExceed2, idle = idle2, admitted = under2 and not idle2 } }
+                      { capExceed = capExceed2, idle = idle2, admitted = under2 and not idle2 },
+                      { capExceed = capExceed3, idle = idle3, admitted = under3 and not idle3 } }
         rank.admitted1, rank.admitted2 = st.stages[1].admitted, st.stages[2].admitted
+        rank.admitted3 = st.stages[3].admitted
         settle(st)
     end
     -- One enemy phase outcome's strikes on `units` ({ id, charId, hp, maxhp?, back?, fought?,
@@ -3454,13 +3483,18 @@ function M.plan(Bot, board, sight, style, opts)
                 end
             end
         end
-        -- the fog's strike, after the phase: on the HP the phase is expected to leave. Its own
-        -- number, never the unit's chance to die (the cap's). Read here, not when the rank
-        -- first reaches it: M.outranks runs inside table.sort, and a sandbox call there yields
+        -- the fog's strikes, after the phase: on the HP the phase is expected to leave. Joined
+        -- to the unit's death below (protect, ADR 0529). Read here, not when the rank first
+        -- reaches it: M.outranks runs inside table.sort, and a sandbox call there yields
         -- across a C call (every scout-ch6 run crashed so, review of #598)
         st.fogBy, st.fogSum = {}, 0
-        -- the fog read of unit `u` on (x, y) at `hp`, paid into the plan's sum
+        -- whether the plan ends the chapter (a plan that wins meets no enemy phase)
+        local won = winOf(st, fell)
+        -- the fog read of unit `u` on (x, y) at `hp`, paid into the plan's sum. None is asked
+        -- where the plan wins for certain: its fog is paid at 0, and a strike is a game read
+        -- (#843's cost). A unit the phase leaves no HP is read none by the fog read itself
         local function addFog(u, x, y, hp)
+            if won >= 1 then return end
             local f = fogDie(u, x, y, hp)
             if f > 0 then st.fogBy[u.id], st.fogSum = f, st.fogSum + f end
         end
@@ -3478,8 +3512,8 @@ function M.plan(Bot, board, sight, style, opts)
         end
         -- A joined recruit meets no fog read: the fog's strike (Bot.fogRead, sight.strike) is
         -- read on the real board, where she is still red and no red strikes her, and her blue
-        -- unit lives only inside the judged phase. The fog is a tie-breaker (M.outranks); her
-        -- death in the phase is read in full above
+        -- unit lives only inside the judged phase. Her death in the phase is read in full
+        -- above
         st.predict = {}
         for _, g in ipairs(greens) do
             if M.greenPaid(st, g, gated) then
@@ -3639,6 +3673,11 @@ function M.plan(Bot, board, sight, style, opts)
         -- (M.SKIRMISH_TRAINEE_TURNS), so it ranks inside the progress order
         st.trainedProgress = M.skirmishProgress(W, style, st.trained)
         gain = gain + st.trainedProgress
+        -- the fog read's unseen strikes on each unit, on the ways the plan does not end the
+        -- chapter: a plan that wins this turn meets no enemy phase (ADR 0529). The one owner of
+        -- the fog's part of a death: greenDie, protect() and the mend's risky units read it
+        st.fogPaid = {}
+        for id, f in pairs(st.fogBy) do st.fogPaid[id] = f * (1 - won) end
         local greenDie = 0
         for _, g in ipairs(greens) do
             -- a game-over green is admission's, not here. A recruit's death is a forfeit too, and
@@ -3646,11 +3685,11 @@ function M.plan(Bot, board, sight, style, opts)
             -- without its chance every plan that risks the recruit at all ties, and one that
             -- lowers it ranks no higher (vanilla Ch2's Ross, 37% in every turn-1 plan, #510).
             -- The forfeit ranks first, so this only breaks ties among plans that forfeit alike
+            -- with the fog read's unseen strikes on it (ADR 0529), as a player unit's
             if not gameOver[g.charId] and M.greenPaid(st, g, gated) then
-                greenDie = greenDie + (die[g.id] or 0)
+                greenDie = greenDie + M.either(die[g.id] or 0, st.fogPaid[g.id] or 0)
             end
         end
-        local won = winOf(st, fell)
         local rank = { admitted = true, forfeits = #st.forfeited, fell_recruit = fellRecruit, complete = won,
                        progress = gain, green_die = greenDie, value = judged, game_over = 0,
                        max_exceed = 0, sum_exceed = 0, max_die = 0, sum_die = 0, hp_left = 0,
@@ -3667,9 +3706,15 @@ function M.plan(Bot, board, sight, style, opts)
             for id in pairs(w.dead) do played[id] = true end
             for id in pairs(w.hp) do played[id] = true end
         end
+        -- The fog read's unseen strikes (Bot.fogRead, st.fogBy) join it as a strike apart from
+        -- the phase's, `1 - (1 - phase)(1 - fog)` (ADR 0529): the cap admits on it, the over-cap
+        -- order and botrun's grading read it. Its own part is kept (`fog`) for the record.
         local function protect(u, hp)
             local o = st.fought[u.id] and st.fought[u.id].die or 0
-            local d, branches = (die[u.id] or 0) + o, {}
+            local fog = st.fogPaid[u.id] or 0
+            -- the phase's and the counter's, summed, are a chance: at most 1 before the fog joins
+            local bare = math.min(1, (die[u.id] or 0) + o)
+            local d, branches = M.either(bare, fog), {}
             for i = 1, #ways do
                 local p = wayP[i] or 0
                 if p > 0 then
@@ -3686,7 +3731,9 @@ function M.plan(Bot, board, sight, style, opts)
             -- `counter`: the part of `die` that is the plan's own acts' counters, resolved by the
             -- enemy phase; botrun grades a later death given the unit lived through it (#737)
             st.protected[#st.protected + 1] = { id = u.id, charId = u.charId, die = d,
-                                                counter = o, branches = branches, cap = cap }
+                                                counter = o, branches = branches, cap = cap,
+                                                fog = fog > 0 and fog or nil,
+                                                bare = fog > 0 and bare or nil }
             rank.hp_left = rank.hp_left + (hp - (taken[u.id] or 0))
         end
         for _, p in ipairs(planned) do
@@ -3869,11 +3916,19 @@ function M.plan(Bot, board, sight, style, opts)
     -- The decision's admission stage (ADR 0517): 1 while any plan the game lets be played passes
     -- the wear-inclusive read, else 2. Moving it only re-picks every plan's stage from the
     -- verdicts admit() kept for both, so none is read again against a later idle rule or best.
+    -- Stage 3 (ADR 0529) where no plan passes stage 2 but one does with the fog read taken out:
+    -- the fog is a spread estimate over unseen tiles, so a plan over the cap for it alone is
+    -- admitted before any falls back; inside the stage the fog still counts in each death
+    -- (`max_die`, `sum_die`). With none admitted there either, stage 2 stands and the fallback's
+    -- order (its numbers, the fog in them) is the one before ADR 0529.
     local function restage()
-        local want = 2
+        local any = {}
         for _, j in ipairs(judgedPlans) do
-            if j.ok and j.st.rank.admitted1 then want = 1 break end
+            if j.ok then
+                for k = 1, 3 do any[k] = any[k] or j.st.rank["admitted" .. k] end
+            end
         end
+        local want = any[1] and 1 or any[2] and 2 or any[3] and 3 or 2
         if want ~= stage then
             stage = want
             for _, j in ipairs(judgedPlans) do settle(j.st) end
@@ -4382,10 +4437,17 @@ function M.plan(Bot, board, sight, style, opts)
             end
             return out
         end
-        -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid)
+        -- a green whose death spoils nothing is no reason to mend (#788, M.greenPaid). A unit's
+        -- death is the one the cap reads: a protected unit's (Board.capDie, the fog in it, ADR
+        -- 0529), a paid green's the phase's with its fog; a plan over the cap for its fog alone
+        -- has its fogged unit try its other acts
+        local capped = {}
+        for _, pr in ipairs(base.protected or {}) do capped[pr.id] = Board.capDie(pr) end
         for _, p in ipairs(base.predict) do
-            if p.die > 0 and not p.phantom
+            local d = capped[p.id] or M.either(p.die, (base.fogPaid or {})[p.id] or 0)
+            if d > 0 and not p.phantom
                     and not (p.green and not M.greenPaid(base, p, gated)) then
+                if d ~= p.die then p = setmetatable({ die = d }, { __index = p }) end
                 risky[#risky + 1] = p
             end
         end
@@ -4807,22 +4869,7 @@ function M.plan(Bot, board, sight, style, opts)
         local clock, rows, failed = os.clock(), {}, nil
         local ranked = {}
         for i, j in ipairs(idx) do ranked[i] = judgedPlans[j].st end
-        -- a tile is calm when no red we know of reaches it (a lazily read set: sight.threat)
-        local reaches
-        local function calm(x, y)
-            if not sight.threat then return false end
-            if not reaches then
-                reaches = {}
-                for _, l in ipairs({ ctx.enemies, ctx.threats }) do
-                    for _, e in ipairs(l) do reaches[#reaches + 1] = sight.threat(e) end
-                end
-            end
-            for _, r in ipairs(reaches) do
-                if r(x, y) > 0 then return false end
-            end
-            return true
-        end
-        local finals, rest = M.finalists(ranked, M.FINAL, calm, best)
+        local finals, rest = M.finalists(ranked, M.FINAL, M.calmOf(sight, ctx, fog), best)
         local nFinal = #finals
         if opts.playoutAll then   -- the plans past the finalists follow them, in rank order
             for _, st in ipairs(rest) do finals[#finals + 1] = st end
@@ -4911,7 +4958,7 @@ function M.plan(Bot, board, sight, style, opts)
     best.fallback = (not best.rank.admitted and best.rank.max_exceed > 0)
         and "FALLBACK_SACRIFICE" or nil
     -- the stage that admitted the played plan: 1 the wear-inclusive read, 2 the next phase's
-    -- alone, 0 none (ADR 0517; a fallback is stage 3 in the ADR's count)
+    -- alone, 3 the next phase's with the fog read taken out (ADR 0529), 0 none (ADR 0517)
     best.rank.admit_stage = best.rank.admitted and stage or 0
     -- the stage the decision stood at: a plan the playout judge picks over the cap while stage 1
     -- holds was refused on the wear read, not the next phase's (botrun's fallback anomaly)

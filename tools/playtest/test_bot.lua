@@ -525,7 +525,7 @@ local function sightOf(o)
             return h or nil
         end
     end
-    -- the fog read's strike (sight.strike with `from`, the fog's edge): o.fogStrike(u, e, x, y,
+    -- the fog read's strike (sight.strike with `from`, a tile the red may stand on): o.fogStrike(u, e, x, y,
     -- fx, fy) answers it; a strike with no `from` is the fake's own
     if o.fogStrike then
         local own = s.strike
@@ -537,6 +537,9 @@ local function sightOf(o)
     -- the arrivals the turn events bring (sight.arrivalUnits) and the turn botrun stamped each
     -- red unit on (sight.arrivalOf): o.arrivals, o.arrivedOn[id]
     if o.arrivals then s.arrivalUnits = function() return o.arrivals end end
+    -- the reds the chapter placed before turn 1 (sight.garrison): o.garrison, each
+    -- { id, charId, x, y (its placement tile), mov, reach }
+    if o.garrison then s.garrison = function() return o.garrison end end
     if o.arrivedOn then s.arrivalOf = function(u) return o.arrivedOn[u.id] end end
     if o.maxHp then
         s.maxHps = function(units)
@@ -11181,49 +11184,281 @@ do
           "mend rounds: the audit says the planner before had none under the cap")
 end
 
--- test_fog_ranks_and_does_not_gate (#510 PR A step 4, as reworked: comment 6780781911): a
--- unit ending beside unseen ground meets one strike from the strongest enemy seen so far, stood
--- on the nearest unseen tile (sight.fogStrike). Here that strike kills A half the time from
--- (0,0), three tiles from the fog; (0,9) is out of FOG_REACH. The strike is its own rank key
--- (`fog`), never A's chance to die: the plan beside the fog is still under the cap, and careful
--- walks away from the fog only because the fog key ranks it after (0,9). An enemy never seen
--- (opts.seen) is no one's strongest.
+-- test_the_fog_prices_a_placed_red_in_the_cap (#764, ADR 0529; vanilla Ch11 s4005 turn 2, l828:
+-- a Pegasus Knight died to a bow Bonewalker the chapter placed in fog, read at 0). A stands
+-- beside the fog tile where Y stood when the chapter began; Y has not been seen since. On turn 2 it
+-- has moved once (MOV 2), and every unseen tile it could be on is within its MOV + reach of (0,0):
+-- its strike, which kills A half the time, is part of A's death there, so careful's cap refuses
+-- (0,0) and A walks to (0,9). A red seen this attempt is the judged phase's, never asked here.
 do
     local A = blue(0x01, 0, 0, 0, { minRange = false })
     local X = red(0x81, 9, 9, { minRange = false })
-    local Y = red(0x82, 9, 8, { minRange = false, fogged = true })
+    local Y = red(0x82, 4, 0, { minRange = false, fogged = true })
     local asked = {}
     local o = {
         reach = { [0x01] = tiles({ 0, 0 }, { 0, 9 }) },
-        unseen = { { x = 3, y = 0 }, { x = 14, y = 0 } },
+        unseen = { { x = 3, y = 0 }, { x = 4, y = 0 }, { x = 14, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 9, y = 9, mov = 5, reach = 1 },
+                     { id = 0x82, charId = 0x82, x = 3, y = 0, mov = 2, reach = 2 } },
         fogStrike = function(u, e, x, y, fx, fy)
             asked[#asked + 1] = string.format("%X@%d,%d<%d,%d", e.id, x, y, fx, fy)
             return { takenDist = { [0] = 0.5, [99] = 0.5 } }
         end,
         enemyPhase = function() return {} end,
     }
-    local a, plan = Planner.plan(B, boardOf(A, X, Y), sightOf(o), style("careful"),
+    local board = boardOf(A, X, Y)
+    board.turn = 2
+    local a, plan = Planner.plan(B, board, sightOf(o), style("careful"),
                                  { seen = { [0x81] = 0x81 } })
-    check(at(a), "0,9", "fog: careful steps away from the unseen")
+    check(at(a), "0,9", "fog: careful steps away from the placed red's reach")
     local rank
     for _, c in ipairs(plan and plan.considered or {}) do
         if c.acts[1] == "1>wait@0,0>nil" then rank = c.rank end
     end
-    check(rank and rawget(rank, "fog"), 0.5,
-          "fog: beside it, the strike's chance to kill is the fog key, read before any sort")
-    check(rank and rank.max_die, 0, "fog: not the unit's chance to die")
-    check(rank and rank.admitted, true, "fog: the cap reads the enemies in sight only")
+    check(rank and rank.max_die, 0.5, "fog: beside the fog, the placed red's strike is A's death")
+    check(rank and rank.admitted, false, "fog: and the cap refuses it")
+    check(rank and rawget(rank, "fog"), 0.5, "fog: the read is still recorded")
     local others = {}
     for _, q in ipairs(asked) do
-        if not q:find("^81@") then others[#others + 1] = q end
+        if not q:find("^82@") then others[#others + 1] = q end
     end
-    check(#asked > 0 and #others, 0, "fog: only the enemy seen so far is asked")
-    check(asked[1] and asked[1]:match("<(.*)$"), "3,0", "fog: from the nearest unseen tile")
+    check(#asked > 0 and #others, 0, "fog: only the red no one has seen is asked")
+    check(asked[1] and asked[1]:match("<(.*)$"), "3,0", "fog: from the nearest tile it may be on")
+    -- the read alone: Y on its placement tile on turn 1 strikes from there, for certain; a red
+    -- placed far from A that cannot have come within reach reads nothing
+    asked = {}
+    board.turn = 1
+    check(B.fogRead(board, sightOf(o), { [0x81] = 0x81 }).die(A, 0, 0, 20), 0.5,
+          "fog read: on turn 1 a placed red stands on its tile")
+    check(table.concat(asked, " "), "82@0,0<3,0", "fog read: and strikes from there")
+    asked = {}
+    check(B.fogRead(board, sightOf(o), { [0x81] = 0x81 }).die(A, 0, 9, 20), 0,
+          "fog read: a placed red out of reach reads none")
 end
 
--- test_the_fog_key_breaks_ties_only (#510 PR A step 4, Nicolas 2026-11-10): the fog read
--- orders plans only after everything else the rank reads (goals, the win, progress, value),
--- under the cap and over it.
+-- test_the_fog_is_none_on_a_plan_that_wins (PR #843 review): a plan that ends the chapter this
+-- turn meets no enemy phase, so the fog read on it is none, in the cap as in the record. The lord
+-- seizes (4,4), beside a placed red that kills it half the time; careful still seizes.
+do
+    local L = blue(0x01, 0, 0, 0, { charId = 0x0F, minRange = false })
+    local G = red(0x82, 6, 4, { minRange = false, fogged = true })
+    local o = {
+        objective = { kind = "seize", tile = { x = 4, y = 4 }, lord = 0x0F },
+        reach = { [0x01] = tiles({ 0, 0 }, { 4, 4 }) },
+        unseen = { { x = 6, y = 4 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 6, y = 4, mov = 1, reach = 1 } },
+        enemyPhase = function() return {} end,
+    }
+    o.fogStrike = function() return { takenDist = { [0] = 0.5, [99] = 0.5 } } end
+    -- every death the planner asks of the fog read on (4,4): the wait there, not the seize
+    local read, asked = B.fogRead, 0
+    B.fogRead = function(...)
+        local f = read(...)
+        local die = f.die
+        f.die = function(u, x, y, hp)
+            if x == 4 and y == 4 then asked = asked + 1 end
+            return die(u, x, y, hp)
+        end
+        return f
+    end
+    local a, plan = Planner.plan(B, boardOf(L, G), sightOf(o), style("careful"))
+    B.fogRead = read
+    check(a and a.act, "seize", "fog: a plan that wins meets no fog, the lord seizes")
+    check(plan and plan.rank.max_die, 0, "fog: and its death reads none")
+    -- a read that cannot change a death is not asked (#843's cost): the seize wins for certain,
+    -- so only the wait on (4,4) asks
+    check(asked, 1, "fog: the winning plan asks the fog read nothing")
+end
+
+-- test_a_unit_that_dies_for_certain_asks_no_fog_strike (#843's cost): the enemy phase kills A
+-- wherever it stands, so the fog cannot change its death: the phase leaves it no HP, and the fog
+-- read reads none there (its `hp <= 0`), so the hidden placed red beside it is asked no strike.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local X = red(0x81, 9, 9, { minRange = false })
+    local G = red(0x82, 2, 0, { minRange = false, fogged = true })
+    local asked = 0
+    local o = {
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+        unseen = { { x = 2, y = 0 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 2, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function() asked = asked + 1 return { takenDist = { [99] = 1 } } end,
+        enemyPhase = function()
+            return { { enemy = 0x81, target = 0x01, takenHit = 100, takenDmg = 99, takenHits = 1,
+                       strikerHp = 20 } }
+        end,
+    }
+    local _, plan = Planner.plan(B, boardOf(A, X, G), sightOf(o), style("careful"))
+    check(plan and plan.rank.max_die, 1, "fog: A dies for certain without the fog")
+    check(asked, 0, "fog: so no fog strike is asked")
+end
+
+-- test_a_placed_reds_strike_is_asked_by_level_and_ai (PR #843 review): two placed reds of one
+-- class and items but another level, or another AI (one holds its tile, one roams), strike
+-- unlike: each is asked; the same level and AI share one strike.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local asked = 0
+    local function read(l2, ai2)
+        asked = 0
+        local G1 = red(0x84, 3, 0, { minRange = false, fogged = true, classId = 5, level = 3 })
+        local G2 = red(0x85, 4, 0, { minRange = false, fogged = true, classId = 5, level = l2 })
+        local s = sightOf({
+            unseen = { { x = 3, y = 0 }, { x = 4, y = 0 } },
+            garrison = { { id = 0x84, charId = 0x84, x = 3, y = 0, mov = 1, reach = 3, ai = "0/0/0" },
+                         { id = 0x85, charId = 0x85, x = 4, y = 0, mov = 1, reach = 3, ai = ai2 } },
+            fogStrike = function() asked = asked + 1; return { takenDist = { [0] = 1 } } end,
+        })
+        B.fogRead(boardOf(A, G1, G2), s, {}).die(A, 0, 0, 20)
+        return asked
+    end
+    check(read(3, "0/0/0"), 1, "kit: one level and AI, one strike")
+    check(read(9, "0/0/0"), 2, "kit: another level is asked")
+    check(read(3, "0/3/0"), 2, "kit: another AI is asked")
+end
+
+-- test_planner_mends_a_plan_over_the_cap_for_its_fog (PR #843 review): A's Vulnerary at (1,0) is
+-- its best act by its own score, and the beam (BEAM = 1) keeps only that; a placed red no one has
+-- seen reaches (1,0), not (0,0). The phase reads no death there, the fog does: the mend reads the
+-- capped death, tries A's other acts and holds at (0,0).
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false, hp = 10, maxhp = 20 })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local o = {
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }) },
+        field = function() return { [0] = { [0] = 40, [1] = 20 } } end,
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 1 } },
+        fogStrike = function() return { takenDist = { [99] = 1 } } end,
+        enemyPhase = function() return {} end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    local a, plan = Planner.plan(B, boardOf(A, G), sightOf(o), style("careful"))
+    Planner.BEAM = beam
+    check(at(a) .. " " .. tostring(plan and plan.kind), "0,0 mend",
+          "mend: a plan over the cap for its fog alone is mended")
+end
+
+-- test_the_fog_read_is_none_without_fog (PR #843 review): with no tile hidden (a chapter with no
+-- fog: sight.unseen gives none) placed reds and arrivals read nothing and none is asked.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x81, 2, 0, { minRange = false })
+    local asked = 0
+    local s = sightOf({
+        unseen = {},
+        garrison = { { id = 0x81, charId = 0x81, x = 2, y = 0, mov = 5, reach = 2 } },
+        arrivals = { { charId = 0xA0, x = 1, y = 1, eventTurn = 1, boardTurn = 2, mov = 5, reach = 1,
+                       words = { 0 } } },
+        fogStrike = function() asked = asked + 1; return { takenDist = { [99] = 1 } } end,
+    })
+    check(B.fogRead(boardOf(A, G), s, nil).die(A, 0, 0, 20), 0, "no fog: the read is none")
+    check(asked, 0, "no fog: no strike asked")
+end
+
+-- test_the_fog_read_skips_a_red_seen_hidden_again_dead_or_in_sight (PR #843 review): a placed
+-- red counts once, only while no one has seen it: one seen and gone back into the fog is the
+-- judged phase's ghost (ADR 0455), one killed is none, and one in sight now (botrun's `seen`, or
+-- with none the board's unfogged reds) is the judged phase's.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local asked = {}
+    local function read(G, seen)
+        asked = {}
+        local s = sightOf({
+            unseen = { { x = 2, y = 0 } },
+            garrison = { { id = 0x81, charId = 0x81, x = 2, y = 0, mov = 1, reach = 2 } },
+            fogStrike = function(u, e) asked[#asked + 1] = e.id; return { takenDist = { [99] = 1 } } end,
+        })
+        return B.fogRead(boardOf(A, G), s, seen).die(A, 0, 0, 20)
+    end
+    check(read(red(0x81, 2, 0, { minRange = false, fogged = true }), {}), 1,
+          "unseen: a placed red no one has seen is read")
+    check(#asked, 1, "unseen: once")
+    check(read(red(0x81, 2, 0, { minRange = false, fogged = true }), { [0x81] = 0x81 }), 0,
+          "unseen: one seen then hidden again is the ghost's, not read")
+    local D = red(0x81, 2, 0, { minRange = false, fogged = true })
+    D.dead = true
+    check(read(D, {}), 0,
+          "unseen: a dead one is none")
+    check(read(red(0x81, 2, 0, { minRange = false }), nil), 0,
+          "unseen: one in sight (no sightings given) is none")
+    check(#asked, 0, "unseen: and none of those is asked")
+end
+
+-- test_a_plan_over_the_cap_for_its_fog_alone_is_admitted_at_stage_3 (ADR 0529, #843): A has two
+-- tiles, both in a hidden placed red's reach, and nothing in sight strikes either. Every plan is
+-- over careful's cap through the fog alone, so no plan passes stages 1 or 2; with the fog taken
+-- out each passes, so stage 3 admits them, no fallback, and the fog still counts in the death the
+-- rank reads: the tile it reads less on is played.
+do
+    local A = blue(0x01, 0, 3, 3, { minRange = false })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local o = {
+        reach = { [0x01] = tiles({ 2, 1 }, { 4, 1 }) },   -- each two tiles from the fog
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function(u, e, x, y)
+            if x == 4 then return { takenDist = { [0] = 0.4, [99] = 0.6 } } end
+            return { takenDist = { [0] = 0.7, [99] = 0.3 } }
+        end,
+        enemyPhase = function() return {} end,
+    }
+    local a, plan = Planner.plan(B, boardOf(A, G), sightOf(o), style("careful"))
+    check(plan and plan.rank.admit_stage, 3, "stage 3: over the cap for the fog alone is admitted there")
+    check(plan and plan.fallback, nil, "stage 3: no fallback")
+    check(at(a), "2,1", "stage 3: the tile with less fog is played")
+end
+
+-- test_a_tile_only_a_hidden_placed_red_reaches_is_not_calm (#843, after #842): the finalists'
+-- calm tile is one no red reaches, the unseen ones the fog read prices too, through its own
+-- reach read. (1,0) is in no known red's reach but in a hidden placed red's; (9,9) in neither.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x81, 3, 0, { minRange = false, fogged = true })
+    local s = sightOf({
+        unseen = { { x = 3, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 3, y = 0, mov = 1, reach = 1 } },
+        fogStrike = function() return { takenDist = { [0] = 1 } } end,
+    })
+    s.threat = function() return function() return 0 end end
+    local fog = B.fogRead(boardOf(A, G), s, {})
+    local calm = Planner.calmOf(s, { enemies = {}, threats = {} }, fog)
+    check(calm(1, 0), false, "calm: a tile only a hidden placed red reaches is not calm")
+    check(calm(9, 9), true, "calm: a tile no red reaches is")
+end
+
+-- test_the_fog_reads_strikes_through_the_phase_memo (#843's cost): a placed red's strike is kept
+-- in the phase's cache (sight.cache) on the strike memo's exact key (strikeKey: every unit the
+-- AI can read, with its tile). The same board planned again asks the game nothing; a neighbour
+-- that moved is a board the strike can tell apart, so it is asked again.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local G = red(0x82, 2, 0, { minRange = false, fogged = true })
+    local asked = 0
+    local o = {
+        cache = {},
+        reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 5, 5 }) },
+        unseen = { { x = 2, y = 0 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 2, y = 0, mov = 1, reach = 2 } },
+        fogStrike = function() asked = asked + 1 return { takenDist = { [0] = 1 } } end,
+        enemyPhase = function() return {} end,
+    }
+    local sight = sightOf(o)
+    local function plan(bx, by)
+        local N = blue(0x02, 0, bx, by, { minRange = false })
+        Planner.plan(B, boardOf(A, N, G), sight, style("careful"))
+        return asked
+    end
+    local first = plan(5, 5)
+    check(first > 0, true, "phase memo: the first plan asks the strike")
+    check(plan(5, 5), first, "phase memo: the same board asks nothing more")
+    check(plan(5, 6) > first, true, "phase memo: a moved neighbour asks again")
+end
+
+-- test_the_fog_key_ranks_nowhere (#510 PR A step 4; ADR 0529): the fog read orders plans
+-- through each unit's death (admission, the over-cap order), never as a key of its own.
 do
     local function r(t)
         local base = { admitted = true, forfeits = 0, complete = 0, behind = 0, green_die = 0,
@@ -11238,8 +11473,8 @@ do
           true, "fog key: more progress outranks less fog")
     check(Planner.outranks(r { fog = 0.3, value = 5, key = "b" }, r { fog = 0.1 }), true,
           "fog key: after the value")
-    check(Planner.outranks(r { fog = 0.1, key = "b" }, r { fog = 0.3 }), true,
-          "fog key: alike otherwise, less fog first")
+    check(Planner.outranks(r { fog = 0.1, key = "b" }, r { fog = 0.3 }), false,
+          "fog key: no key of its own (ADR 0529: it is in each unit's death), the key decides")
     check(Planner.outranks(r { admitted = false, fog = 0.9, first_max_exceed = 0.1,
                                max_exceed = 0.1 },
                            r { admitted = false, fog = 0, first_max_exceed = 0.2,
@@ -11271,13 +11506,15 @@ do
     local A = blue(0x01, 0, 0, 0, { minRange = false })
     local U = blue(0x02, 1, 0, 9, { minRange = false })
     local X = red(0x81, 14, 9, { minRange = false })
+    local H = red(0x82, 2, 0, { minRange = false, fogged = true })
     local o = {
         reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }), [0x02] = tiles({ 0, 9 }, { 1, 9 }) },
         unseen = { { x = 2, y = 0 } },
+        garrison = { { id = 0x82, charId = 0x82, x = 2, y = 0, mov = 1, reach = 2 } },
         fogStrike = function(u) return { takenDist = { [0] = 0.99, [99] = 0.01 } } end,
         enemyPhase = function() return {} end,
     }
-    local a, plan = Planner.plan(B, boardOf(A, U, X), sightOf(o), style("bold"))
+    local a, plan = Planner.plan(B, boardOf(A, U, X, H), sightOf(o), style("bold"))
     check(a and a.unitId, 0x02, "fog order: the unit far from the fog acts first")
     check(plan and plan.acts[#plan.acts].unitId, 0x01, "fog order: the threatened one last")
     local played
@@ -11290,30 +11527,45 @@ do
           "fog order: the rank's key names the plan as played")
 end
 
--- test_the_fog_read_asks_a_free_tile_and_the_highest_level (#510 PR A, review of #598): the
--- strike comes from the nearest unseen tile no unit holds (a hidden unit's tile would put two
--- units on one cell), and of two seen enemies with one class and kit the higher level is asked.
+-- test_the_fog_read_asks_a_placed_red_from_a_free_tile_once_a_kit (ADR 0529, after #510 PR A's
+-- review of #598): a placed red strikes from an unseen tile its moves reach that no other unit
+-- holds (a hidden unit's tile would put two units on one cell), its own tile is free to it, and
+-- two placed reds of one class and kit are asked once for a tile, each counted by its own chance.
 do
     local A = blue(0x01, 0, 0, 0, { minRange = false })
-    local X = red(0x81, 9, 9, { minRange = false, level = 3 })
-    local Y = red(0x82, 9, 8, { minRange = false, level = 9 })
     local H = red(0x83, 2, 0, { minRange = false, fogged = true, classId = 99 })
+    local G = red(0x84, 3, 0, { minRange = false, fogged = true, classId = 5 })
     local asked = {}
-    local s = sightOf({
-        unseen = { { x = 2, y = 0 }, { x = 3, y = 0 } },
-        fogStrike = function(u, e, x, y, fx, fy)
-            asked[#asked + 1] = string.format("%X<%d,%d", e.id, fx, fy)
-            return { takenDist = { [0] = 1 } }
-        end,
-    })
-    B.fogRead(boardOf(A, X, Y, H), s, { [0x81] = 0x81, [0x82] = 0x82 }).die(A, 0, 0, 20)
-    check(table.concat(asked, " "), "82<3,0", "fog read: the free tile, the higher level")
-    -- the seen enemy itself hidden on the nearest unseen tile: asked from its own tile
+    local function sight(garrison)
+        return sightOf({
+            unseen = { { x = 2, y = 0 }, { x = 3, y = 0 }, { x = 4, y = 0 } },
+            garrison = garrison,
+            fogStrike = function(u, e, x, y, fx, fy)
+                asked[#asked + 1] = string.format("%X<%d,%d", e.id, fx, fy)
+                return { takenDist = { [12] = 1 } }   -- 12 of A's 20: one outlived, two not
+            end,
+        })
+    end
+    -- G placed on (4,0), one move of 1 by turn 2: (3,0) (its own) and (4,0); (2,0) is H's
+    local board = boardOf(A, H, G)
+    board.turn = 2
+    B.fogRead(board, sight({ { id = 0x84, charId = 0x84, x = 4, y = 0, mov = 1, reach = 3 } }), {})
+        .die(A, 0, 0, 20)
+    check(table.concat(asked, " "), "84<3,0", "fog read: a free tile, its own tile free to it")
+    -- two of one kit: one strike asked; together they kill
     asked = {}
-    local Z = red(0x84, 2, 0, { minRange = false, fogged = true, level = 20, classId = 5 })
-    B.fogRead(boardOf(A, X, Z), s, { [0x81] = 0x81, [0x84] = 0x84 }).die(A, 0, 0, 20)
-    table.sort(asked)
-    check(table.concat(asked, " "), "81<3,0 84<2,0", "fog read: an enemy's own tile is free to it")
+    local G2 = red(0x85, 4, 0, { minRange = false, fogged = true, classId = 5 })
+    local both = { { id = 0x84, charId = 0x84, x = 4, y = 0, mov = 1, reach = 3 },
+                   { id = 0x85, charId = 0x85, x = 4, y = 0, mov = 1, reach = 3 } }
+    local b2 = boardOf(A, H, G, G2)
+    b2.turn = 2
+    check(B.fogRead(b2, sight(both), {}).die(A, 0, 0, 20), 1,
+          "fog read: two placed reds' strikes together kill A")
+    check(table.concat(asked, " "), "84<3,0", "fog read: one strike asked for one kit")
+    -- seen this attempt: the judged phase's, not the fog read's
+    asked = {}
+    check(B.fogRead(b2, sight(both), { [0x84] = 0x84, [0x85] = 0x85 }).die(A, 0, 0, 20), 0,
+          "fog read: a placed red seen this attempt is none")
 end
 
 -- test_the_fog_read_sums_the_unseen_arrivals (#713 fix 3, ADR 0456): two arrivals no one has
@@ -11350,10 +11602,11 @@ do
     asked = {}
     check(B.fogRead(board, sight({ both[1] }, stamps), {}).die(A, 0, 0, 20), 0,
           "fog read: one arrival's strike alone leaves A alive")
-    -- P seen this attempt: it is the seen kit's strike (ADR 0400), never an arrival's too
+    -- P seen this attempt: the judged phase plays it (a ghost, ADR 0455), the fog read none
     asked = {}
     B.fogRead(board, sight(both, stamps), { [0x81] = 0xA0 }).die(A, 0, 0, 20)
-    check(table.concat(asked, " "), "A0<3,0 A1<4,0", "fog read: a seen arrival is no unseen one")
+    check(table.concat(asked, " "), "A1<3,0",
+          "fog read: a seen arrival is the judged phase's, no strike of the fog read's")
     -- an arrival that cannot have come within reach: loaded at (14,9) on turn 2, MOV 5
     asked = {}
     local far = { arrival(0xA0, 14, 9, 2, 2) }
@@ -11415,19 +11668,22 @@ end
 
 -- test_the_fog_read_never_stands_an_enemy_on_the_units_own_tile (#713, comment 7087475499: 91 of
 -- 4,492 reads in Ch19): the plan moves the unit onto an unseen tile the board leaves empty; the
--- seen kit strikes from the nearest OTHER unseen tile.
+-- placed red strikes from the nearest OTHER unseen tile it may be on.
 do
     local A = blue(0x01, 0, 1, 1, { minRange = false })   -- on (1,1); the plan moves it to (0,0)
-    local X = red(0x81, 9, 9, { minRange = false })
+    local G = red(0x81, 2, 0, { minRange = false, fogged = true })
     local asked = {}
     local s = sightOf({
         unseen = { { x = 0, y = 0 }, { x = 2, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 2, y = 0, mov = 2, reach = 2 } },
         fogStrike = function(u, e, x, y, fx, fy)
             asked[#asked + 1] = fx .. "," .. fy
             return { takenDist = { [0] = 1 } }
         end,
     })
-    B.fogRead(boardOf(A, X), s, { [0x81] = 0x81 }).die(A, 0, 0, 20)
+    local board = boardOf(A, G)
+    board.turn = 2
+    B.fogRead(board, s, {}).die(A, 0, 0, 20)
     check(table.concat(asked, " "), "2,0", "fog read: never from the unit's own tile")
 end
 
@@ -11438,10 +11694,11 @@ end
 do
     local A = blue(0x01, 0, 0, 0, { minRange = false })
     local G = blue(0x40, 5, 3, 0, { faction = "green", minRange = false })
-    local X = red(0x81, 14, 9, { minRange = false })
+    local X = red(0x81, 4, 0, { minRange = false, fogged = true })
     local o = {
         reach = { [0x01] = tiles({ 0, 0 }) },
         unseen = { { x = 4, y = 0 } },
+        garrison = { { id = 0x81, charId = 0x81, x = 4, y = 0, mov = 1, reach = 1 } },
         fogStrike = function(u) return { takenDist = { [0] = 0.5, [99] = 0.5 } } end,
         enemyPhase = function() return {} end,
     }

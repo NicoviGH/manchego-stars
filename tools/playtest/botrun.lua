@@ -902,19 +902,16 @@ end
 -- counters, from `die`, the chance of dying in either (`counter` the counters' part of it).
 -- The counters are resolved by the enemy phase: a unit that died in it lived through them, so
 -- a plan whose risk was all in a counter read its later death as unseen (#737's review).
-function M.givenCounter(die, counter)
-    counter = counter or 0
-    if counter <= 0 or counter >= 1 then return die end
-    return math.max(0, math.min(1, (die - counter) / (1 - counter)))
-end
+function M.givenCounter(die, counter) return Board.without(die, counter) end
 
 -- The largest death plan `plan` read for a protected unit as the admission stage that refused
 -- it reads it, 0 for a plan that protects none: stage 2 (the default) reads Board.capDie, the
 -- next phase alone (ADR 0470, 0515, except a unit a retry remembers losing, read over two
--- phases, ADR 0514), stage 1 Board.capDieWear, the wear in it (ADR 0517).
+-- phases, ADR 0514), stage 1 Board.capDieWear, the wear in it (ADR 0517), stage 3
+-- Board.capDieFree, the fog read taken out (ADR 0529).
 function M.capMax(plan, stage)
     local most = 0
-    local read = stage == 1 and Board.capDieWear or Board.capDie
+    local read = stage == 1 and Board.capDieWear or stage == 3 and Board.capDieFree or Board.capDie
     for _, pr in ipairs(plan and plan.protected or {}) do most = math.max(most, read(pr)) end
     return most
 end
@@ -1123,8 +1120,10 @@ function M.run(api)
                                 calls = 0, cpu_s = 0, wear = 0, wear_cpu_s = 0,
                                 wear_skipped = 0 },
                   -- the plans committed that stage 2 of admission admitted (the next phase's
-                  -- death alone, where no plan passed the wear-inclusive stage 1: ADR 0517)
-                  stage2_admits = 0,
+                  -- death alone, where no plan passed the wear-inclusive stage 1: ADR 0517), and
+                  -- stage 3 (that death with the fog read taken out, where none passed stage 2:
+                  -- ADR 0529)
+                  stage2_admits = 0, stage3_admits = 0,
                   seize_skips = {}, stall_events = {}, anomalies = {},
                   -- the experience reads checked against the game's award (ADR 0414), per kind:
                   -- a pass with none checked proves nothing
@@ -1450,8 +1449,8 @@ function M.run(api)
     -- stands on the board right after our door, chest or visit is that act's effect (#741), where
     -- a turn event's lands on the phase's first board, before any act we make
     local actNow
-    -- every red unit a board showed out of fog this attempt, slot -> charId: the planner's
-    -- strongest enemy seen so far, for its fog rule (Planner.plan's opts.seen, #510 PR A): the
+    -- every red unit a board showed out of fog this attempt, slot -> charId: the fog read
+    -- prices the unseen reds, the ones not here (Planner.plan's opts.seen, ADR 0529): the
     -- slot's current unit. What a retry may remember (rec.enemies_seen, ADR 0399) is every unit a
     -- board showed, kept by its whole key (Board.memoryKey): a unit killed and a reinforcement
     -- later loaded into its slot are both remembered
@@ -1547,15 +1546,18 @@ function M.run(api)
                     if not e and not a and from then
                         anomaly({ kind = "arrival_unstamped", turn = turn, charId = u.charId })
                     end
-                    local boardTurn
+                    local boardTurn, tx, ty
                     if from then
                         a, boardTurn = stamping(u.id, u.charId, u.classId, after)
                     else
                         a, boardTurn = { charId = u.charId, classId = u.classId, turn = 0 }, 0
                         arrivedOn[u.id] = a
+                        -- the tile the chapter placed it on, fogged or not: the garrison the
+                        -- fog read prices (sight.garrison, ADR 0529)
+                        tx, ty = u.x, u.y
                     end
                     told[#told + 1] = { id = u.id, charId = u.charId, classId = u.classId,
-                                        turn = boardTurn }
+                                        turn = boardTurn, x = tx, y = ty }
                     if e and not u.fogged then
                         -- `turn`: the player phase it arrives on, or the enemy phase's own
                         -- turn when it acted there. `by`: our act that loaded it. `timed`: a
@@ -2345,6 +2347,8 @@ function M.run(api)
                             commit = plan
                             if plan.rank and plan.rank.admit_stage == 2 then
                                 rec.stage2_admits = rec.stage2_admits + 1
+                            elseif plan.rank and plan.rank.admit_stage == 3 then
+                                rec.stage3_admits = rec.stage3_admits + 1
                             end
                             if plan.fallback then
                                 -- every plan was over the cap: the least likely to end the

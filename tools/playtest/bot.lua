@@ -515,7 +515,9 @@ end
 -- One unit across a chapter start's attempts (Board's, ADR 0399): campaign.lua holds Bot only
 M.memoryKey = Board.memoryKey
 
-M.FOG_REACH = 6    -- unseen ground this close to a unit may hide what can strike it
+-- The turn a red the chapter placed before turn 1 first acts: the enemy phase of turn 1. Before
+-- turn T's enemy phase it has moved T - 1 times (M.arrivalRegion's count, ADR 0529).
+M.GARRISON_TURN = 1
 -- The gold one use of a weapon the game gives no price costs a plan over the cheapest weapon
 -- that makes the same strike (#642): a Sacred Twin, Excalibur, the legendaries (ItemData
 -- costPerUse 0). PT_USEPRICE overrides it ("off": no price and no spares, the bot before
@@ -537,27 +539,63 @@ function M.useCharge(price, least, most, rare)
     return price - least
 end
 
--- The fog read (#510 PR A, plan comment 6779357154 step 4; #713 fix 3, ADR 0456): ground the
--- fog hides may hide what strikes a unit beside it, and the judged phase plays only the enemies
--- in sight (and the ghosts and remembered ones). A unit on (x, y) meets, summed (sight.odds of
--- every strike's damage together):
---   * one strike from the strongest enemy seen so far, stood on the nearest unseen tile within
---     FOG_REACH no other unit stands on (sight.strike's `from`: the game's AI choosing from
---     there, the unit its one target; a tile another hidden unit holds would put two units on
---     one cell of the map, while the enemy's own tile is where it stands). Seen so far is
---     `seen` (unit slot -> charId, botrun's: every red a board showed out of fog this attempt),
---     else the enemies in sight; of each class and kit the highest level is asked;
---   * one strike from each arrival the game's turn events bring on that no one has seen
---     (M.unseenArrivals over sight.arrivalUnits: each as the game loads it), stood where its
---     moves since it arrived could have taken it unseen, and counted by the chance it is within
---     reach (M.arrivalFrom): what a player knows of a wave is that the chapter brings it, not
---     where it went. Counted in full against every unit, every wave read as lethal on every tile
---     (#713 comment 7087475499: 0.66 to 0.88 on each tile Artur was offered).
+-- The fog read (#510 PR A; #713 fix 3, ADR 0456; #764, ADR 0529): what a player knows may stand
+-- unseen and strike a unit, which the judged phase does not play (it plays the enemies in sight,
+-- the ghosts and the ones a retry remembers). A unit on (x, y) meets, summed (sight.odds of every
+-- strike's damage together), one strike from each red no one has seen this attempt that the game's
+-- data says is on the field:
+--   * each red the chapter placed before turn 1 (sight.garrison: its placement tile, MOV and
+--     reach; M.unseenGarrison), as it stands in its slot;
+--   * each arrival the game's turn events bring on (M.unseenArrivals over sight.arrivalUnits: each
+--     as the game loads it).
+-- Each is stood where its moves since it came could have taken it unseen, and counted by the
+-- chance it is within its own MOV + reach there (M.arrivalRegion, M.arrivalFrom, M.present): a
+-- player knows the chapter's placements and waves, not where an unseen red went. Seen so far is
+-- `seen` (unit slot -> charId, botrun's: every red a board showed out of fog this attempt), else
+-- the enemies in sight. The planner reads it into each unit's death, so admission prices it
+-- (ADR 0529).
 -- -> { die(u, x, y, hp): the chance those strikes kill `u` at `hp`, 0 with none in reach;
--- unseen: every tile the fog hides; hidden: the same as a set (Board.tileSet) }. Its strikes are
--- memoised for the decision.
+-- reaches(x, y): whether any of those reds may strike (x, y); unseen: every tile the fog hides;
+-- hidden: the same as a set (Board.tileSet) }.
+-- Its strikes are kept for the decision: a placed red's by its kit (class, items, level, AI),
+-- one strike a kit and tile, from the first of its reds' tiles asked (an estimate: the tile it
+-- strikes from, and stats past its level's draw, may differ); an arrival's its own.
 -- A sight's odds (sight.odds), or none where a sight carries no odds (a test's bare board).
 local function oddsOf(sight) return sight.odds or function() return 0 end end
+
+-- Whether red `u` lives on the field and no one has seen it: not in `seen` (botrun's sightings;
+-- nil: the units in sight) and not known (`knows`, sight.knows: a retry remembers it, the judged
+-- phase plays it). A ghost was seen (ADR 0455), so it is none.
+local function unseenRed(u, seen, knows)
+    return u.onField and not u.dead
+        and not (seen and seen[u.id] == u.charId or not seen and not u.fogged)
+        and not (knows and knows(u))
+end
+
+-- The reds of `placed` (sight.garrison's: the chapter placed each before turn 1) a player has not
+-- seen (#764, ADR 0529): each still in its slot under its character, on the field, unseen
+-- (unseenRed). As an arrival of M.unseenArrivals: { a = { charId, x, y (its placement tile),
+-- eventTurn (M.GARRISON_TURN), mov, reach, kit }, unit }, `kit` what its strike reads: its
+-- class, items, level and AI.
+function M.unseenGarrison(placed, board, seen, knows)
+    local byId = {}
+    for _, u in ipairs(board.units) do byId[u.id] = u end
+    local out = {}
+    for _, g in ipairs(placed or {}) do
+        local u = byId[g.id]
+        if u and u.faction == "red" and u.charId == g.charId and unseenRed(u, seen, knows) then
+            local ids = {}   -- board.lua's items: { id, uses }
+            for _, it in ipairs(u.items or {}) do ids[#ids + 1] = it.id end
+            -- what its strike reads: its class, items, level (its stats) and AI (sight.garrison's)
+            local kit = string.format("%s:%s:L%s:%s", tostring(u.classId), table.concat(ids, ","),
+                                      tostring(u.level), tostring(g.ai))
+            out[#out + 1] = { unit = u, a = { charId = g.charId, x = g.x, y = g.y,
+                                              eventTurn = M.GARRISON_TURN, mov = g.mov,
+                                              reach = g.reach, kit = kit } }
+        end
+    end
+    return out
+end
 
 -- The arrivals of `arrivals` (sight.arrivalUnits') a player has not seen by `turn` (#713 fix 3,
 -- ADR 0456): each matched, by character and arrival turn (`arrivalOf`, sight.arrivalOf: the
@@ -583,10 +621,7 @@ function M.unseenArrivals(arrivals, board, turn, seen, knows, arrivalOf)
             local list = onBoard[a.charId .. "@" .. a.boardTurn]
             local u = list and table.remove(list, 1)
             if u then
-                local unseen = u.onField and not u.dead
-                    and not (seen and seen[u.id] == u.charId or not seen and not u.fogged)
-                    and not (knows and knows(u))
-                if unseen then out[#out + 1] = { a = a, unit = u } end
+                if unseenRed(u, seen, knows) then out[#out + 1] = { a = a, unit = u } end
             elseif a.boardTurn > turn then
                 out[#out + 1] = { a = a }
             end
@@ -656,90 +691,79 @@ function M.present(dist, chance)
     return out
 end
 
-function M.fogRead(board, sight, seen)
+function M.fogRead(board, sight, seen, ask)
     local unseen = sight.unseen and sight.unseen() or {}
-    local reps, kits, memo = {}, {}, {}
-    if #unseen > 0 and sight.strike then
-        for _, u in ipairs(board.units) do
-            local ok = u.faction == "red" and u.onField and not u.dead
-            if ok then
-                if seen then ok = seen[u.id] == u.charId else ok = not u.fogged end
-            end
-            local kit
-            if ok then
-                local ids = {}   -- board.lua's items: { id, uses }
-                for _, it in ipairs(u.items or {}) do ids[#ids + 1] = it.id end
-                kit = tostring(u.classId) .. ":" .. table.concat(ids, ",")
-            end
-            local had = kit and kits[kit]
-            if kit and not had then
-                kits[kit] = #reps + 1
-                reps[#reps + 1] = u
-            elseif had and (u.level or 0) > (reps[had].level or 0) then
-                reps[had] = u
-            end
-        end
-    end
+    local memo = {}
     -- the unit on each tile, hidden ones too (board.lua reads every unit's tile)
     local held = {}
     for _, u in ipairs(board.units) do
         if u.onField and not u.dead then held[tileKey(u.x, u.y)] = u.id end
     end
-    local arrivals = {}
-    if #unseen > 0 and sight.strike and sight.arrivalUnits then
-        arrivals = M.unseenArrivals(sight.arrivalUnits(), board, board.turn, seen, sight.knows,
-                                    sight.arrivalOf)
-        for _, p in ipairs(arrivals) do
+    -- every unseen red the game's data puts on the field: { a, unit, e (who strikes: the arrival
+    -- as loaded, or the placed red in its slot), key (its strike's memo key), region }
+    local threats = {}
+    if #unseen > 0 and sight.strike then
+        if sight.arrivalUnits then
+            local list = M.unseenArrivals(sight.arrivalUnits(), board, board.turn, seen,
+                                          sight.knows, sight.arrivalOf)
+            for i, p in ipairs(list) do
+                p.e, p.key = p.a, "arrival" .. i
+                threats[#threats + 1] = p
+            end
+        end
+        if sight.garrison then
+            for _, p in ipairs(M.unseenGarrison(sight.garrison(), board, seen, sight.knows)) do
+                p.e, p.key, p.kit = p.unit, "kit " .. p.a.kit, true
+                threats[#threats + 1] = p
+            end
+        end
+        for _, p in ipairs(threats) do
             p.region = M.arrivalRegion(p.a, p.unit, board.turn, unseen, held)
         end
     end
     local odds = oddsOf(sight)
-    local function struck(u, x, y, e, key, from)
-        local k = u.id .. "@" .. x .. "," .. y .. "/" .. key .. "<" .. from.x .. "," .. from.y
+    -- a placed red's strike is one per kit and tile (the header's estimate); an arrival's is
+    -- its own from each tile
+    local function struck(u, x, y, p, from)
+        local k = u.id .. "@" .. x .. "," .. y .. "/" .. p.key
+        if not p.kit then k = k .. "<" .. from.x .. "," .. from.y end
         local f = memo[k]
         if not f then
-            f = sight.strike(u, e, x, y, nil, from)
+            f = (ask or sight.strike)(u, p.e, x, y, nil, from)
             memo[k] = f
         end
         return f.takenDist
     end
     local function die(u, x, y, hp)
         if hp <= 0 then return 0 end
-        -- the strongest seen kit's strike, the one most likely to kill alone
-        local worst, worstDist, worstEdge = 0, nil, nil
-        for _, e in ipairs(reps) do
-            -- the nearest unseen tile in reach that no unit but `e` itself holds, never the
-            -- unit's own: the plan stands it there (the board's tiles are not the plan's)
-            local edge, near
-            for _, t in ipairs(unseen) do
-                local d = manhattan(t.x, t.y, x, y)
-                local by = held[tileKey(t.x, t.y)]
-                if d > 0 and d <= M.FOG_REACH and (not by or by == e.id) and (not near or d < near) then
-                    edge, near = t, d
-                end
-            end
-            if edge then
-                local dist = struck(u, x, y, e, e.id, edge)
-                local p = odds({ dist }, hp)
-                if not worstDist or p > worst then worst, worstDist, worstEdge = p, dist, edge end
-            end
-        end
-        local dists = { worstDist }
+        local dists = {}
         -- a tile one enemy is stood on for this read holds no other
         local used = {}
-        if worstEdge then used[tileKey(worstEdge.x, worstEdge.y)] = true end
-        for i, p in ipairs(arrivals) do
+        for _, p in ipairs(threats) do
             local from, chance = M.arrivalFrom(p.a, p.unit, board.turn, x, y, p.region, held, used)
             if from then
                 used[tileKey(from.x, from.y)] = true
-                dists[#dists + 1] = M.present(struck(u, x, y, p.a, "arrival" .. i, from), chance)
+                dists[#dists + 1] = M.present(struck(u, x, y, p, from), chance)
             end
         end
         if #dists == 0 then return 0 end
         return (odds(dists, hp))
     end
-    return { die = die, unseen = unseen, hidden = Board.tileSet(unseen) }
+    -- whether any unseen red read may stand within its reach of (x, y): the same region and
+    -- reach die() reads (M.arrivalFrom), with no strike asked
+    local function reaches(x, y)
+        for _, p in ipairs(threats) do
+            if M.arrivalFrom(p.a, p.unit, board.turn, x, y, p.region, held, {}) then
+                return true
+            end
+        end
+        return false
+    end
+    return { die = die, reaches = reaches, unseen = unseen, hidden = Board.tileSet(unseen) }
 end
+
+-- the phase's strike memo (defined below, with its exact key: strikeKey)
+local strike
 
 -- `opts`: botrun's memory of the run (M.candidates' opts), nil for none; the context keeps what
 -- every reader of it shares: `neverSeen`, the tiles never seen this attempt (objectiveTile's fog
@@ -760,7 +784,11 @@ local function context(board, sight, opts)
     -- the fog read (M.fogRead), built when first asked: ctx.seen is M.candidates' opts.seen
     local fog
     ctx.fogRead = function()
-        fog = fog or M.fogRead(board, sight, ctx.seen)
+        -- its strikes through the phase's memo (strike, strikeKey): a later decision on a board
+        -- the strike cannot tell apart asks the game nothing (#843's cost)
+        fog = fog or M.fogRead(board, sight, ctx.seen, function(u, e, x, y, slot, from)
+            return strike(ctx, u, e, x, y, slot, from)
+        end)
         return fog
     end
     for _, u in ipairs(board.units) do
@@ -911,7 +939,7 @@ local function attack(ctx, u, e, x, y, slot)
 end
 -- `from` (optional, { x, y }): `e` stood there first (sight.strike's own `from`), as a way's
 -- holder that struck a stop before reads from where that strike left it (legLive).
-local function strike(ctx, u, e, x, y, slot, from)
+function strike(ctx, u, e, x, y, slot, from)
     local ask = function() return ctx.sight.strike(u, e, x, y, slot, from) end
     local k = strikeKey(ctx, u, e, x, y, slot) .. (from and ("<" .. tileKey(from.x, from.y)) or "")
     -- PT_STRIKECHECK=1 only (sight.strikeCheck is the run's log, nil otherwise): a memo hit

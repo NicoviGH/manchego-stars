@@ -92,6 +92,10 @@ DOC_GLOBS = ['docs/**/*.md', 'AGENTS.md', 'CLAUDE.md', 'README.md', 'HANDOFF.md'
 # an ADR) happened because this scan covered docs only and the growth patterns were
 # too narrow to match the comment's phrasing -- both fixed below.
 DEAD_CONCEPTS = [
+    # retired by ADR 0529 (#764): the fog read no longer stands the strongest enemy seen so far
+    # at the nearest unseen tile within a fixed reach; it prices each unseen red the chapter
+    # placed or brought on, by the chance it is in its own reach, inside each unit's death
+    r'\bFOG_REACH\b', r'\bstrongest enemy seen so far\b', r"\bfrom the fog's edge\b",
     # retired by ADR 0523 (#764): a job's way reads each stop at the enemy phase it is stood on
     # (the coming phase: every red; a later one: the reds that hold their tile), not every stop
     # against the reds where they stand now. The exact retired line of routeLoss's comment, and
