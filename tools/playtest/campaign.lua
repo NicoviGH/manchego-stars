@@ -450,6 +450,15 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
     local stock = api.stock()
     -- a skirmish's fighters are also bought a cheap weapon of a type held only costly (ADR 0527)
     local cheap = unarm and Bot.fighters(fielded, unarm) or nil
+    -- A story prep a skirmish may follow stocks it (ADR 0533): the stop after the chapter fights
+    -- when the carried team has a trainee (M.skirmishTrainees), with the trainees and the armed
+    -- escort (Bot.fighters), so those of them fielded here are bought the cheap weapons last of
+    -- all. A story chapter's shop may be the last open one before the band or the tower floor.
+    local stocking
+    if not style.skirmish and not unarm and carried and api.growth then
+        local trainees = M.skirmishTrainees(Bot, api.growth(), carried)
+        stocking = trainees and Bot.fighters(fielded, trainees.ids) or nil
+    end
     local gap = Bot.wanted(stock, fielded, short, cheap) - gold0
     while gap > 0 do
         local weighed, stored = fieldedNow(true)
@@ -475,7 +484,7 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         gap = Bot.wanted(stock, fielded, short, cheap) - api.gold()
     end
     local gold1 = api.gold()
-    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap))
+    local ok, why = purchase(Bot.shop(gold1, stock, fielded, short, cheap, stocking))
     if not ok then return nil, why, team end
     local after = fieldedNow(false)
     local now = api.gold()

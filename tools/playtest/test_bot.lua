@@ -16464,6 +16464,29 @@ do
     check(#bought == 1 and bought[1].item == 0x14, true, "cheap: the shop buys the fighter an Iron Lance")
     check(#B.shop(10000, stock, { shopper }, nil, nil), 0, "cheap: and nothing for a story prep")
     check(#B.shop(10000, stock, { shopper }, nil, {}), 0, "cheap: nor for a unit that does not fight")
+    -- ADR 0533: a story prep stocks the fighters of the skirmish that may follow, after the keys
+    local stocked = B.shop(10000, stock, { shopper }, nil, nil, { [1] = true })
+    check(#stocked == 1 and stocked[1].item == 0x14 and stocked[1].why == "stock", true,
+          "stock: a story prep buys the skirmish fighter an Iron Lance")
+    check(#B.shop(10000, stock, { shopper }, nil, nil, { [2] = true }), 0, "stock: not for a unit that will not fight")
+    check(#B.shop(100, stock, { shopper }, nil, nil, { [1] = true }), 0, "stock: not past the gold (the Iron Lance is 368)")
+    check(B.wanted(stock, { shopper }, nil, nil), 0, "stock: the wanted plan never counts it, so no sale pays for it")
+    -- the keys come first: the gold a key took is not the stock's
+    local keyStock = { stockOf(0x14, 8, 368), stockOf(0x17, 60, 1800) }
+    keyStock[3] = { item = 0x60, kind = "other", price = { [1] = 5000 }, maxUses = 1,
+                    opens = { [1] = { chests = true } } }
+    local keyed = B.shop(5100, keyStock, { shopper }, { chests = 1 }, nil, { [1] = true })
+    check(#keyed == 1 and keyed[1].item == 0x60, true, "stock: the key bought first leaves 100, no Iron Lance")
+    -- a slot stays free: a bag of four buys none, a bag of three does
+    local four = { charId = 1, canUse = shopper.canUse, items = { w(0x17, 30, SILVER), w(0x6B, 3, { kind = "other" }),
+                   w(0x6C, 3, { kind = "other" }), w(0x6D, 3, { kind = "other" }) } }
+    four.items[2].vulnerary = true
+    check(#B.shop(10000, stock, { four }, nil, nil, { [1] = true }), 0, "stock: the fifth slot stays free")
+    -- a cheap copy held already, or a type held in a cheap weapon: nothing
+    local holder = { charId = 1, canUse = shopper.canUse,
+                     items = { w(0x17, 30, SILVER), w(0x14, 40, IRON), w(0x6B, 3, { kind = "other" }) } }
+    holder.items[3].vulnerary = true
+    check(#B.shop(10000, stock, { holder }, nil, nil, { [1] = true }), 0, "stock: a unit holding a cheap copy buys none")
     -- back: each item the convoy still holds, to its holder
     local after = {
         { charId = 1, items = { w(0x01, 40) } }, { charId = 2, items = { w(0x14, 30) } },

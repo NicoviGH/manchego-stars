@@ -514,6 +514,31 @@ local function cheapPick(it)
     return fighting(it) and (it.might or 0) > 0
 end
 
+-- The cheap weapons a skirmish fighter is sold (ADR 0527): for each weapon type `u` holds only in
+-- costly weapons (M.COSTLY_USE a use up) and is not `lacked` (bought above as an essential), the
+-- cheapest weapon of that type in the stock it can use, when that one is not costly. The one
+-- owner of that rule: a skirmish's prep (`wants`) and the story prep that stocks for the next
+-- skirmish (M.shop's `stocking`) both read it.
+local function cheapWants(u, stock, lacked)
+    local out = {}
+    local usable = function(s) return (u.canUse or {})[s.item] end
+    local held = {}
+    for _, it in ipairs(u.items) do
+        if cheapPick(it) then
+            held[it.type] = math.min(held[it.type] or math.huge, useCost(it))
+        end
+    end
+    local types = {}
+    for t in pairs(held) do types[#types + 1] = t end
+    table.sort(types)
+    for _, t in ipairs(types) do
+        local s = not lacked[t] and held[t] >= M.COSTLY_USE and cheapest(stock, u, function(s)
+            return usable(s) and s.type == t and (s.might or 0) > 0 end)
+        if s and useCost(s) < M.COSTLY_USE then out[#out + 1] = s end
+    end
+    return out
+end
+
 -- What the shop would buy for one unit, in order: a Vulnerary when it holds none, then for each
 -- weapon or staff type among the stock it can use that it is short of (lackedTypes, type names
 -- in order), the cheapest stock item of that type it can use. Bag room and gold are the
@@ -530,24 +555,11 @@ local function wants(u, stock, cheap)
         lacked[t] = true
         out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and s.type == t end)
     end
-    -- A skirmish fighter (`cheap`, M.fighters) holding a type only in costly weapons (M.COSTLY_USE)
-    -- is sold the cheapest weapon of that type it can use, when that one is not costly (ADR 0527):
-    -- M.unarm then puts the costly ones away. A unit already short of the type bought above.
+    -- A skirmish fighter (`cheap`, M.fighters) holding a type only in costly weapons is sold a
+    -- cheap one of it (cheapWants): M.unarm then puts the costly ones away. A unit already short
+    -- of the type bought above.
     if cheap then
-        local held = {}
-        for _, it in ipairs(u.items) do
-            if cheapPick(it) then
-                held[it.type] = math.min(held[it.type] or math.huge, useCost(it))
-            end
-        end
-        local types = {}
-        for t in pairs(held) do types[#types + 1] = t end
-        table.sort(types)
-        for _, t in ipairs(types) do
-            local s = not lacked[t] and held[t] >= M.COSTLY_USE and cheapest(stock, u, function(s)
-                return usable(s) and s.type == t and (s.might or 0) > 0 end)
-            if s and useCost(s) < M.COSTLY_USE then out[#out + 1] = s end
-        end
+        for _, s in ipairs(cheapWants(u, stock, lacked)) do out[#out + 1] = s end
     end
     return out
 end
@@ -762,9 +774,13 @@ end
 -- The shop's spend order, the one owner (Bot.arms asks it too, so the two cannot drift): bag
 -- room is FE8's five slots (Board.ITEM_COUNT), spent by every purchase in order; a unit with no
 -- usable weapon or staff keeps one slot free of a Vulnerary for what arms it. `short` (Bot.supply's
--- second value; nil: no keys bought) is bought last. `cheap` (M.fighters; nil: none) is a skirmish's:
--- the units that fight it are also bought a cheap weapon of a type they hold only costly.
-function M.shop(gold, stock, party, short, cheap)
+-- second value; nil: no keys bought) is bought after the arms. `cheap` (M.fighters; nil: none) is a
+-- skirmish's: the units that fight it are also bought a cheap weapon of a type they hold only
+-- costly. `stocking` (M.fighters of the carried trainees; nil: none) is a story prep's, when a
+-- skirmish may follow it: those units are bought the same cheap weapons last of all, after the
+-- keys, with the gold the rest left and never the slot a unit keeps free (ADR 0533). M.wanted
+-- and M.armsWanted never pass it, so no sale is made to pay for it.
+function M.shop(gold, stock, party, short, cheap, stocking)
     local out, room = {}, {}
     local why = "essential"
     for _, u in ipairs(party) do room[u.charId] = Board.ITEM_COUNT - #u.items end
@@ -829,6 +845,14 @@ function M.shop(gold, stock, party, short, cheap)
             if not bought then break end
             -- a key with no uses read still answers one lock, so the want always falls
             want = want - math.max(1, bought.maxUses or 1)
+        end
+    end
+    why = "stock"
+    for _, u in ipairs(party) do
+        if (stocking or {})[u.charId] then
+            for _, s in ipairs(cheapWants(u, stock, {})) do
+                if room[u.charId] > 1 then buy(u, s) end
+            end
         end
     end
     return out
