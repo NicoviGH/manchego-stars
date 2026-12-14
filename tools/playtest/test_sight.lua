@@ -5683,5 +5683,154 @@ do
     check(table.concat(got, " "), "- - - 7 8 9", "tickDead: a game that ended ticks nothing")
 end
 
+-- #569 (ADR 0525), through Sight.new and s.nextPhase over a fake game: a wave due on the next turn
+-- is stood in the lookahead's second enemy phase, the game's own list (BuildAiUnitList, here a
+-- walk of the red slots that hold a character) holds it, it decides, and its strike on a blue is
+-- in the phase's list, where the planner's die reads it. The first phase has no red: the strike is
+-- the wave's alone. Without the stand-in (no wave due, or the arrivals not stood) the list is empty.
+-- The game is faked at its calls (a hook per function, by name): the AI picks the blue, the
+-- simulation deals 8 of the blue's 20 HP.
+do
+    local m = fakeMem()
+    local BLUE_ID, WAVE_CHAR = 1, 0x80
+    local RAM = { gPlaySt = 0x02000000, gUnitLookup = 0x02001000, gUnitArrayRed = 0x02010000,
+                  gUnitArrayBlue = 0x02020000, gAiState = 0x02002000, gAiDecision = 0x02002100,
+                  gActiveUnit = 0x02002200, gActiveUnitId = 0x02002204, gBattleActor = 0x02003000,
+                  gBattleTarget = 0x02003100, gBattleStats = 0x02003200, gActionData = 0x02003300,
+                  sTrapPool = 0x02004000, gBmMapSize = 0x02005000, gBmMapUnit = 0x02005008,
+                  gBmMapHidden = 0x0200500C, gBmMapFog = 0x02005010, gBmMapTerrain = 0x02005014,
+                  gBmMapMovement = 0x02005018 }
+    local fnAt, fnName, nextFn = {}, {}, 0x08100000
+    local S = setmetatable({}, { __index = function(t, k)
+        if RAM[k] then return RAM[k] end
+        nextFn = nextFn + 0x10
+        rawset(t, k, nextFn); fnName[nextFn] = k
+        return nextFn
+    end })
+    -- the maps: 8 x 8, rows per pool as the game lays them (bmUnitMap's)
+    local W, H = 8, 8
+    m.w16(RAM.gBmMapSize, W); m.w16(RAM.gBmMapSize + 2, H)
+    for i, name in ipairs({ "gBmMapUnit", "gBmMapHidden", "gBmMapFog", "gBmMapTerrain", "gBmMapMovement" }) do
+        local rows, data = 0x02100000 + (i - 1) * 0x400, 0x02200000 + (i - 1) * 0x1000
+        for r = 0, H + 3 do m.w32(rows + r * 4, data + r * (W + 2)) end
+        m.w32(RAM[name], rows + 8)
+    end
+    local function cellOf(x, y) return 0x02200000 + (y + 2) * (W + 2) + x end
+    for k = 0, 0x31 do
+        m.w32(RAM.gUnitLookup + (0x81 + k) * 4, RAM.gUnitArrayRed + k * Board.UNIT_SIZE)
+    end
+    local BLUE = RAM.gUnitArrayBlue
+    m.w32(RAM.gUnitLookup + BLUE_ID * 4, BLUE)
+    m.w32(BLUE, 0x08801000); m.w32(BLUE + 4, 0x08807000)
+    m.w8(BLUE + 0x13, 20); m.w8(BLUE + 0x0B, BLUE_ID); m.w8(BLUE + 0x10, 2); m.w8(BLUE + 0x11, 2)
+    m.w8(cellOf(2, 2), BLUE_ID)
+    m.w8(RAM.gPlaySt + 0x0F, Sight.PHASES[3])   -- the red phase, as aiOrder's phase start leaves it
+    m.w16(RAM.gPlaySt + 0x10, 4)                -- turn 4
+    -- the wave: one unit loaded as the game's loader leaves it (class, HP), due in the next
+    -- phase's start (a red-phase event of this turn), landing beside the blue
+    local words = {}
+    for k = 1, Board.UNIT_SIZE // 2 do words[k] = 0 end
+    words[1], words[2] = 0x1000, 0x0880            -- its character, 0x08801000
+    words[10] = 20 << 8                            -- 0x13: HP 20
+    local wave = { { charId = WAVE_CHAR, classId = 9, level = 1, x = 3, y = 2, words = words,
+                     eventTurn = 4, phase = Sight.PHASES[3] } }
+    -- the game's functions
+    local hook = {}
+    function hook.BuildAiUnitList()   -- cp_order.c: every red slot with a character, in slot order
+        local n = 0
+        for id = 0x81, 0xB2 do
+            local a = m.u32(RAM.gUnitLookup + id * 4)
+            if m.u32(a) ~= 0 then m.w8(RAM.gAiState + n, id); n = n + 1 end
+        end
+        return n
+    end
+    function hook.AiDecideMain()      -- every red strikes the blue from the tile beside it
+        local D, DEC = RAM.gAiDecision, Board.AI_DEC
+        m.w8(D + DEC.ACTION, Board.AI_ACTION_COMBAT); m.w8(D + DEC.TARGET, BLUE_ID)
+        m.w8(D + DEC.X, 3); m.w8(D + DEC.Y, 2); m.w8(D + DEC.SLOT, 0); m.w8(D + DEC.PERFORMED, 1)
+        return 0
+    end
+    local cpu = fakeCpu(1)
+    cpu.frames = function(done, max)
+        local pc = cpu.read("pc")
+        local loop
+        if cpu.read32(pc) == Sight.LIST_STUB[1] then
+            loop = pc - Sight.LIST_STUB_AT
+            local at = cpu.read("r4")
+            while cpu.read32(at) ~= 0 do
+                local f = hook[fnName[cpu.read32(at) & ~1]]
+                cpu.write("r0", f and f() or 0)
+                at = at + 24
+            end
+        else
+            loop = cpu.read("lr") & ~1
+            local f = hook[fnName[pc]]
+            cpu.write("r0", f and f() or 0)
+        end
+        cpu.write("pc", loop + 4)
+        local marker = cpu.read32(loop + Sight.HALT_MARKER)
+        if cpu.read32(loop) == Sight.HALT_LOOP[1] and marker ~= 0 then cpu.write32(marker, marker) end
+        return done()
+    end
+    local blue = { id = BLUE_ID, charId = 1, classId = 1, faction = "blue", onField = true, addr = BLUE,
+                   x = 2, y = 2, hp = 20 }
+    local sight = Sight.new({ cpu = cpu, mem = noDefeatRows(S, m), write8 = m.w8, write16 = m.w16,
+        write32 = m.w32, SYM = S, Board = Board.bind(m, S), map = function() return W, H end,
+        chapter = function() return 1 end, turn = function() return 4 end,
+        board = function() return { units = { blue } } end })
+    -- the outermost sandbox's state load puts memory back; the fake CPU's does not, so each play
+    -- starts from the board as laid out above
+    local function reset()
+        for k = 0, 0x31 do
+            for at = 0, Board.UNIT_SIZE - 1 do m.w8(RAM.gUnitArrayRed + k * Board.UNIT_SIZE + at, 0) end
+        end
+        for y = 0, H - 1 do for x = 0, W - 1 do m.w8(cellOf(x, y), 0) end end
+        m.w8(cellOf(2, 2), BLUE_ID); m.w8(BLUE + 0x10, 2); m.w8(BLUE + 0x11, 2)
+        m.w16(RAM.gPlaySt + 0x10, 4)
+    end
+    local function strikes(due, hp)
+        reset()
+        sight.arrivalsDue = function() return {}, due end
+        return sight.nextPhase({ blues = { { unit = blue, x = 2, y = 2, hp = hp or 20 } }, reds = {} }, nil)
+    end
+    -- the exchange as the simulation plays it (M.known's breakpoints need the emulator): 8 HP dealt
+    -- for certain, nothing back
+    local known = Sight.known
+    Sight.known = function()
+        return { { [8] = 1 }, { [0] = 1 }, { { p = 1, dealt = 8, back = 0 } }, wear = {} }
+    end
+    local function play(due, hp)
+        local ok, out = pcall(strikes, due, hp)
+        assert(ok, out)
+        return out
+    end
+    local function who(out)
+        local t = out[1]
+        return #out .. (t and (" " .. t.enemy .. ">" .. t.target) or "")
+    end
+    local out = play(wave)
+    Sight.known = known
+    check(who(out), "1 129>1", "nextPhase: a red-phase wave due strikes the blue in the second phase")
+    Sight.known = function()
+        return { { [8] = 1 }, { [0] = 1 }, { { p = 1, dealt = 8, back = 0 } }, wear = {} }
+    end
+    -- a blue-phase wave lands before the army's reply and is on the field at the phase's start
+    local early = { { charId = WAVE_CHAR, classId = 9, level = 1, x = 3, y = 2, words = words,
+                      eventTurn = 5, phase = Sight.PHASES[1] } }
+    check(who(play(early)), "1 129>1", "nextPhase: a blue-phase wave of the next turn strikes too")
+    -- the die the planner reads: a blue at the blow's damage is killed by the wave's strike
+    local kill = play(wave, 8)
+    check(kill[1] and kill[1].dies, 1, "nextPhase: the wave's strike kills a blue at the damage's HP")
+    check(who(play(wave, 9)) .. " " .. tostring(play(wave, 9)[1].dies), "1 129>1 nil",
+          "nextPhase: one HP over the damage, the die reads no death")
+    -- the controls: no wave due, a wave not stood, none of them strikes
+    check(who(play({})), "0", "nextPhase control: no wave due, no strike")
+    local stand = Sight.standArrivals
+    Sight.standArrivals = function() return {} end
+    check(who(play(wave)), "0", "nextPhase control: a wave due but not stood in strikes nothing")
+    Sight.standArrivals = stand
+    Sight.known = known
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end
