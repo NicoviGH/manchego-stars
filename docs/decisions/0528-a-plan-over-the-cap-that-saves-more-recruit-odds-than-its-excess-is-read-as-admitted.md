@@ -95,3 +95,28 @@ them is open.
   attempts 2 and 3 lose her ("killed_before_talk"), 0 deaths; a3 plays a redeemed plan on turn 3. None clean.
   `ac0` had 2, 3 and 2 deaths; this is not yet a cleaner chapter.
 - Vanilla index 9 (not Amelia's chapter): attempt 1 one death, attempt 2 clean.
+
+**Leads settled (2026-12-14), and two more fixes in this PR.**
+- *Index 10 attempts 2 and 3 (confirmed: a bug, not redeem; fixed).* Branch and main first diverge in attempt 1
+  at turn 5, where redeem is the cause on purpose: a mend round's best was a plan over the cap that kept her,
+  so the mend went on to an admitted plan with no recruit risk (main is deterministic: its rerun matched move for
+  move). Attempt 2 then diverged at turn 4 because its memory differed. The memory was wrong: `Timeline.recorder`
+  read Amelia's Talk (red slot 155 emptied, her own blue entry loaded in slot 19) as `left`, so the retry dated her
+  gone from the turn she joined (her row closed at 8, main's at 11), her talker was sent elsewhere and she left
+  the map. Fixed in `timeline.lua` (a red whose character is now on our side in another slot is `turned`); the
+  test in `test_timeline.lua` fails without it. With the fix the retry's row closes at 11 again.
+- *Index 13 attempts 2 and 3 (confirmed: the playout judge, not admission; fixed).* Amelia was killed by our
+  own strike (`3>attack@12,7>149#2`, `fell_recruit` 0.99) in plans the rank put last. The rank had admitted plans
+  that kept her; the playout judge picked the killer because the playouts only play the enemy phase, so a
+  recruit our own blow fells never met a die and the plan read as 0 deaths against 1 for the plans that kept her.
+  `playoutRow` now counts each owed recruit our strike fells (`recruitHit`) as a loss on every die. Test fails
+  without it. No redeem plan was involved (an admitted plan with `fell_recruit` 0 existed in a2; in a3 the
+  rank's own first plans kept her).
+- *Recruits killed by an enemy's own strike (`green_die`): refuted as the cause of either case.* Their death
+  already counts in the playouts (`st.pending`), and neither case lost her to an enemy strike.
+- *Replays on the fixed branch (`fg10`, `fg13`), one each.* Index 10: attempt 1 recruits her on turn 8 (death:
+  unit 6, turn 4, as main's); attempt 2 loses her (left_map) with unit 12's death over the cap as main's attempt 2;
+  attempt 3 is killed_before_talk at turn 9 by our counter with every plan that turn forfeiting her at 0.92 or more.
+  Index 13: attempt 1 2 deaths, attempt 2 3, attempt 3 1; Amelia recruited only in attempt 1 (died_after_joining
+  for the other recruit, charId 14). **Not clean in any attempt, in either chapter: the fixes remove the three
+  defects found, not these losses, which are open.**

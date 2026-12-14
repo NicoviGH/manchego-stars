@@ -44,6 +44,23 @@ local function u(id, charId, classId, faction, x, y, hp, fogged)
              fogged = fogged }
 end
 
+-- A recruit whose red slot empties as her own blue entry loads in another slot (vanilla Ch10's
+-- Amelia: red 155, blue 19) is turned, not left; a red that leaves with the same charId nowhere
+-- on our side still is left.
+do
+    local tl = Timeline.of({
+        phase(7, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(155, 18, 4, "red", 2, 21, 1),
+                             u(0x83, 0x52, 9, "red", 7, 7, 18) }),
+        phase(8, "enemy", { u(1, 1, 2, "blue", 0, 0, 20), u(19, 18, 4, "blue", 3, 20, 1) }),
+        phase(9, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(19, 18, 4, "blue", 3, 20, 1) }),
+    })
+    local amelia = unitOf(tl, 18)
+    check(amelia and amelia.gone and amelia.gone.how, "turned", "a recruit's new slot is no departure")
+    check(amelia and amelia.gone and amelia.gone.side, "blue", "and says its new side")
+    local gone = unitOf(tl, 0x52)
+    check(gone and gone.gone and gone.gone.how, "left", "a red with no one of its character on our side left")
+end
+
 -- A red seen, one only in fog, a green recruited, a red that left, and our unit killed by a red
 -- that moved to strike: what each became, and the killer's tile.
 do

@@ -1232,6 +1232,14 @@ function M.playoutRow(st, gameOver, play)
     -- prices it (Goals.worth: one W.death), though it is no protected unit
     for _, pr in ipairs(st.pending or {}) do ids[#ids + 1] = pr.id end
     local row = { st = st, over = 0, deaths = 0, dice = {} }
+    -- an owed recruit the plan's own blow fells is a loss on every die as a death is (ADR 0528):
+    -- the playouts only play the enemy phase, so the strike that ends her never meets a die, and a
+    -- plan that kills her read as the one with no death (vanilla Ch13 s4003, Amelia: the playout
+    -- picked her killer over the plans that kept her, which lost a unit in one die)
+    local struck = 0
+    for _, p in pairs(st.recruitHit or {}) do struck = struck + p end
+    row.struck = struck > 0 and struck or nil
+    row.deaths = struck * M.PLAYOUT_DICE
     for k = 1, M.PLAYOUT_DICE do
         local wi = M.wayAt(st.playWays, (k - 0.5) / M.PLAYOUT_DICE)
         local w = st.playWays[wi]
