@@ -3042,6 +3042,15 @@ local function test_a_spare_from_another_bag_arms_the_unarmed()
                                               w(0x2C, "sword", 3, 20, users) } })
     check(acts(B.supply({ seth() }, {}, { mixed })), "give 5:2C, take 2:2C",
         "supply: a donor's top weapon of a type it holds twice stays, though it ranks lowest to give")
+    -- a unit that takes two convoy weapons and hands one on to a unit still unarmed hands over
+    -- what it never held on the board: the pick read the giver without it, and sight.holding
+    -- found no such item in its bag (vanilla s4002 after Ch16, lap v347: "holds no item 0x3A").
+    -- The weapon goes straight from the convoy to the one it arms.
+    local bare = unitOf(6, 6, 8, { items = {} })
+    local got2, gives2 = B.arms(0, {}, { seth(), bare }, { w(iron, "sword", 1, 35, users), w(steel, "lance", 2, 30, users) })
+    check(gives2[2], nil, "arms: a convoy weapon passed on is no give of the unit that took it")
+    check(csv(idsOf(got2[2] or {})), tostring(steel), "arms: the taker is read with the weapon it keeps")
+    check(csv(idsOf(got2[6] or {})), tostring(iron), "arms: the other is read with the one passed on")
     -- a unit's only weapon is never taken
     local solo = unitOf(5, 5, 8, { items = { w(iron, "sword", 1, 35, users) } })
     check(acts(B.supply({ seth() }, {}, { solo })), "", "supply: a unit's only weapon is never given away")
