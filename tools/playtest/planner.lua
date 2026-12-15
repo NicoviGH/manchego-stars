@@ -4992,10 +4992,11 @@ function M.plan(Bot, board, sight, style, opts)
         end
     end
     best.explore = offered
-    -- the recruit, village or chest each unit was sent to (Bot.candidates' exploring), by unit id
+    -- the recruit, village or chest each unit was sent to (Bot.candidates' exploring), by unit id;
+    -- a helper's names the goal it helps (Bot.sendHelpers, #849)
     best.goals = {}
     for id, t in pairs(ctx.exploreGoal or {}) do
-        best.goals[#best.goals + 1] = { id = id, x = t.x, y = t.y, stage = t.stage }
+        best.goals[#best.goals + 1] = { id = id, x = t.x, y = t.y, stage = t.stage, helps = t.helps }
     end
     table.sort(best.goals, function(a, b) return a.id < b.id end)
     -- each door memory says brings reds (Bot's releasesOf, #766): how many strikers its front

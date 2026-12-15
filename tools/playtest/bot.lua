@@ -4387,6 +4387,91 @@ local function sendStagers(ctx, barred)
 end
 M.sendStagers = sendStagers   -- for the tests: the stage job on a hand-built release
 
+-- R9 (#849, ADR 0536): a retry sends help with the goals its earlier attempts lost to the
+-- holder's way (Timeline.lessons: the attempts' own job record, never a chapter, unit or tile
+-- named here). A player whose village-visitor was cut down on the way sends a second unit with
+-- it next time, a healer one step behind if there is one; the same loss again with that help
+-- sent, another. Each helper follows the goal's holder (its march goal is the holder's tile, met
+-- beside it: Goals.STAGE), or the goal itself while no unit holds it: a recruit's where a talker
+-- was priced to meet him soonest (Goals.meetings), never the tile he is leaving. Helpers are the
+-- units this decision left free: no goal, may act, not a unit whose death ends the game
+-- (sendStagers' reason), not barred from the goal; the nearest first, a staff user first for a
+-- goal's first helper. They are sent before the doors' strikers: the record says this goal was
+-- lost for want of help, a door's strikers are its default reading. A ranking, never a ban (ADR
+-- 0396): the march is a pull, the planner still judges every act. `helps` names the goal on the
+-- helper's goal, for the trace.
+function M.sendHelpers(ctx, barred)
+    local lessons = Timeline.lessons(ctx.style and ctx.style.memory)
+    if next(lessons) == nil then return end
+    barred = barred or {}
+    local lords = M.gameOver(ctx.sight)
+    local blues = {}
+    for _, u in ipairs(ctx.blues) do blues[u.id] = u end
+    -- each goal open now, by its key, with its tile and its holder (if any)
+    local goals = {}
+    local open = {}
+    for _, t in ipairs(ctx.sight.explorable and openTiles(ctx) or {}) do
+        local k = Timeline.goalKey(t.kind, t.x, t.y)
+        goals[k] = { key = k, tile = { x = t.x, y = t.y }, t = t }
+        open[tileKey(t.x, t.y)] = goals[k]
+    end
+    for _, t in ipairs(recruitTargets(ctx)) do
+        if t.charId then
+            local k = Timeline.goalKey(RECRUIT, nil, nil, t.charId)
+            goals[k] = { key = k, tile = { x = t.x, y = t.y }, t = t, recruit = true }
+            -- the soonest meeting any talker was priced at (notePrice's `at`)
+            local soonest
+            for _, p in pairs(ctx.jobPrices or {}) do
+                if p.goal == t.id and p.kind == RECRUIT and p.at and p.turns
+                    and (not soonest or p.turns < soonest.turns
+                         or (p.turns == soonest.turns and p.id < soonest.id)) then
+                    soonest = p
+                end
+            end
+            if soonest then goals[k].tile = { x = soonest.at.x, y = soonest.at.y } end
+        end
+    end
+    for uid, g in pairs(ctx.exploreGoal) do
+        local c = ctx.jobs[uid]
+        local t = c and c[1] and c[1].t
+        local goal = t and t.charId and goals[Timeline.goalKey(RECRUIT, nil, nil, t.charId)]
+            or (not g.stage and open[tileKey(g.x, g.y)]) or nil
+        if goal and blues[uid] then goal.holder = blues[uid] end
+    end
+    local function free(u, goal)
+        return not ctx.exploreGoal[u.id] and not lords[u.charId] and not u.acted
+            and not isBarred(barred, u.id, goal.t)
+    end
+    local keys = {}
+    for k in pairs(lessons) do keys[#keys + 1] = k end
+    table.sort(keys)
+    for _, k in ipairs(keys) do
+        local l, goal = lessons[k], goals[k]
+        if goal and l.help > 0 then
+            local to = goal.holder and { x = goal.holder.x, y = goal.holder.y } or goal.tile
+            for n = 1, l.help do
+                local best, bestRank
+                for _, u in ipairs(ctx.actors) do
+                    if u ~= goal.holder and free(u, goal) then
+                        local d = marchLength(ctx, u, to)
+                        if d then
+                            local staff = n == 1 and ctx.sight.staves
+                                and #ctx.sight.staves(u) > 0 and 0 or 1
+                            if not bestRank or staff < bestRank[1]
+                                or (staff == bestRank[1] and d < bestRank[2]) then
+                                best, bestRank = u, { staff, d }
+                            end
+                        end
+                    end
+                end
+                if not best then break end
+                ctx.exploreGoal[best.id] = { x = to.x, y = to.y, kind = Goals.STAGE, stage = true,
+                                             helps = k }
+            end
+        end
+    end
+end
+
 local function exploring(ctx, sent, barred, triedIn)
     ctx.exploreGoal = {}
     -- each unit's chain of goals (jobs.lua), the first its exploreGoal: written for R3 (#767),
@@ -4507,6 +4592,7 @@ local function exploring(ctx, sent, barred, triedIn)
     end
     assign(talkPairs, function(t) return "talk>" .. t.id end, RECRUIT)
     if not ctx.sight.explorable then
+        M.sendHelpers(ctx, barred)
         sendStagers(ctx, barred)
         return
     end
@@ -4599,6 +4685,8 @@ local function exploring(ctx, sent, barred, triedIn)
         local t = open[tileKey(g.x, g.y)]
         if t and not g.door and quiet[t.id] then triedOn(t.id)[uid] = true end
     end
+    -- a retry's help for the goals it lost (R9, #849), before the doors' strikers take the rest
+    M.sendHelpers(ctx, barred)
     sendOpeners(ctx, barred)
     sendStagers(ctx, barred)
 end

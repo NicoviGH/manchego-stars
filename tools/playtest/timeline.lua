@@ -37,7 +37,8 @@
 --             whose chain took it, the first in a chain first), id, chain, turns (its player
 --             phases there, from that turn), chance, loss, hp (the holder's at that player
 --             phase), admitted, maxDie (the holder's march: whether its best plan was under the
---             cap, and that plan's worst death chance), status, closes (the ledger's) } } (one
+--             cap, and that plan's worst death chance), status, closes (the ledger's), helpers
+--             (the charIds Bot.sendHelpers sent with it, #849 step 2) } } (one
 --             reading a turn: its first decision's), ending = { how = "taken" | "closed" |
 --             "left_map" | "killed_before_talk" | ... (the record's reason), turn (the last
 --             player turn it could be had on, or the turn it was taken), by (who took it),
@@ -49,7 +50,7 @@
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
 -- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
--- M.threats, M.lossesFrom);
+-- M.threats, M.lossesFrom, M.lessons);
 -- nothing else keeps a copy of what an earlier attempt saw.
 
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
@@ -360,8 +361,13 @@ function M.recorder()
             local k = keyOfGoal(r.id, r.kind, nil, nil, charOf)
             if k then ledger[k] = r end
         end
+        local helpers = {}   -- goal key -> the charIds sent to help it (Bot.sendHelpers)
         for _, g in ipairs(ev.goals or {}) do
             if not g.stage then sent[g.id] = tileKey(g.x, g.y) end
+            if g.helps and charOf[g.id] then
+                helpers[g.helps] = helpers[g.helps] or {}
+                table.insert(helpers[g.helps], charOf[g.id])
+            end
         end
         local hp = hpAt[ev.turn] or {}
         local function price(j)
@@ -401,6 +407,7 @@ function M.recorder()
         for k, row in pairs(rows) do
             local r = row.reading
             r.rank = nil
+            r.helpers = helpers[k]
             if r.charId then
                 holderOf[k] = r.id
             elseif holderOf[k] and own[k][holderOf[k]] then
@@ -871,6 +878,36 @@ function M.lossesFrom(memory, turn)
                 and (turn == nil or (d.turn or 0) >= turn) then
             out = out or {}
             out[d.charId] = true
+        end
+    end
+    return out
+end
+
+-- The most helpers a goal is sent (#849, R9 step 2): the plan's escalation, as a player does it.
+-- The first loss a helper could have saved sends one (a healer when one is free); the same loss
+-- again, with that helper sent, sends a second. Past two the army is no longer fighting.
+M.HELPERS = 2
+
+-- What a retry changes for each goal its earlier attempts lost (#849, R9 step 2), by goal key
+-- (M.goalKey): { help (helpers to send with it: one for each attempt that lost it to its
+-- holder's way, M.jobWhy's "forfeited" or "holder_died", or a recruit killed before its Talk;
+-- at most M.HELPERS), why (the latest such loss's cause) }. A loss to a late arrival changes the
+-- prep's setup (step 3), not the jobs. "unassigned" and "stalled" change nothing yet: no lap
+-- attempt read has lost a goal so (#849). Counts never fall: an attempt that took it with its
+-- helpers and lost elsewhere keeps them (what worked is kept), and memory holds failed attempts
+-- only.
+function M.lessons(memory) return memo("lessons", memory, compute.lessons) end
+function compute.lessons(memory)
+    local out = {}
+    for _, tl in ipairs(attempts(memory)) do
+        for _, j in ipairs(tl.jobs or {}) do
+            local e = j.ending or {}
+            if e.why == "forfeited" or e.why == "holder_died" or e.how == "killed_before_talk" then
+                local l = out[j.key] or { help = 0 }
+                l.help = math.min(M.HELPERS, l.help + 1)
+                l.why = e.why or e.how
+                out[j.key] = l
+            end
         end
     end
     return out

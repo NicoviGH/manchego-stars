@@ -512,6 +512,35 @@ do
     check(tl.deaths[1].job, "visit:5,5", "a death's job: the first of its chain, whatever the key order")
 end
 
+-- R9 step 2 (#849): what a retry changes for each goal, and the helpers the record keeps
+do
+    local function att(...)
+        local jobs = {}
+        for _, j in ipairs({ ... }) do jobs[#jobs + 1] = { key = j[1], ending = { how = j[2], why = j[3] } } end
+        return { jobs = jobs }
+    end
+    local L = Timeline.lessons({ attempts = {
+        att({ "visit:1,1", "closed", "forfeited" }, { "visit:2,2", "closed", "late" },
+            { "recruit:18", "killed_before_talk", nil }),
+        att({ "visit:1,1", "closed", "holder_died" }, { "visit:3,3", "taken", nil }),
+        att({ "visit:1,1", "closed", "forfeited" }) } })
+    check(L["visit:1,1"] and L["visit:1,1"].help, 2, "lessons: one helper a loss, at most HELPERS")
+    check(L["visit:2,2"], nil, "lessons: a late loss is the prep's")
+    check(L["recruit:18"] and L["recruit:18"].help, 1, "lessons: a recruit killed before its Talk")
+    check(L["visit:3,3"], nil, "lessons: a goal taken teaches nothing")
+    check(next(Timeline.lessons(nil)) == nil, true, "lessons: no memory, none")
+    local tl = Timeline.of({
+        { t = "phase", phase = "player", turn = 1, units = {
+            { id = 1, charId = 34, classId = 1, faction = "blue", x = 1, y = 1, hp = 20 },
+            { id = 2, charId = 13, classId = 1, faction = "blue", x = 2, y = 2, hp = 20 } } },
+        { t = "plan", turn = 1, goals = { { id = 1, x = 5, y = 5 },
+                                          { id = 2, x = 1, y = 1, stage = true, helps = "visit:5,5" } },
+          jobs = { { id = 1, charId = 34, goal = "visit:5,5", kind = "visit", x = 5, y = 5, turns = 2 } } },
+        { t = "end", record = {} } })
+    local h = tl.jobs[1] and tl.jobs[1].turns[1].helpers
+    check(h and #h .. " " .. h[1], "1 13", "the record keeps a reading's helpers by character")
+end
+
 -- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to
 -- 2 HP on the way and the village given up in reach; Franz to Amelia, cut to 1 HP, and she left
 do
