@@ -732,10 +732,13 @@ local function observedUnit(unitId)
             | (class ~= 0 and ru32(class + 0x28) or 0),
     }
 end
-local function unitSelectKind(unitId, unit)
+-- `prep`: the prep screen is up. GetPlayerSelectKind (playerphase.c) reads the side whose
+-- units are moved as blue there, whatever gPlaySt.faction holds (0x40 on vanilla Ch9's prep
+-- map): read off the raw faction, Formation found no unit to pick
+local function unitSelectKind(unitId, unit, prep)
     if unitId == 0 then return "no_unit" end
     if not unit then return nil end
-    if (unitId & 0xC0) ~= faction() then return "no_control" end
+    if (unitId & 0xC0) ~= (prep and 0 or faction()) then return "no_control" end
     if (unit.state & 0x2) ~= 0 or (unit.attributes & 0x100000) ~= 0 then return "turn_ended" end
     if BOARD.statusHeld(unit.status) then return "no_control" end
     return "control"
@@ -929,7 +932,7 @@ local function observeController()
             unitFaction = unit < 0x40 and "blue" or (unit < 0x80 and "green" or "red")
         end
         local unitData = observedUnit(unit)
-        local selectKind = unitSelectKind(unit, unitData)
+        local selectKind = unitSelectKind(unit, unitData, observation.procs.sally ~= nil)
         -- a fact, not an error: while a chapter loads the map can hold bytes that are no unit
         -- for a frame or more (the size changed before the rows, or the cells before their
         -- fill); controller.lua's observation rule calls it malformed only on a live map
@@ -5485,8 +5488,14 @@ INSPECT.campaignApi = function(game, Campaign)
         for _, u in ipairs(blues()) do
             view.units[#view.units + 1] = { charId = u.charId, x = u.x, y = u.y, addr = u.addr }
         end
-        local made = {}
-        for _, p in ipairs(arrange(view) or {}) do
+        local made, asked = {}, arrange(view) or {}
+        local said = {}
+        for _, p in ipairs(asked) do
+            said[#said + 1] = string.format("0x%02X>(%d,%d)", p.charId, p.x, p.y)
+        end
+        log(string.format("campaign: formation asks %s (%d start tiles)",
+            #said > 0 and table.concat(said, " ") or "none", #view.tiles))
+        for _, p in ipairs(asked) do
             local u = standing(p.charId)
             if not u then return nil, string.format("char 0x%02X is not on the map", p.charId) end
             if u.x ~= p.x or u.y ~= p.y then
