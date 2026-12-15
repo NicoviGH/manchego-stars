@@ -3683,6 +3683,20 @@ do
     check(f and f.helps, "visit:8,0", "help: the same loss again sends a second")
     ctx = run({ attempts = { lost("late") } })
     check(ctx.exploreGoal[0x03], nil, "help: a late loss is the prep's, no helper")
+    -- a recruit no talker holds: the helper goes where a talker was priced to meet him soonest,
+    -- not to the tile he is leaving
+    ctx = run(nil)
+    ctx.style = { memory = { attempts = {
+        { jobs = { { key = "recruit:64", ending = { how = "killed_before_talk" } } } } } } }
+    ctx.onField = { { id = 0x40, charId = 0x40, x = 12, y = 5, faction = "green" } }
+    ctx.jobPrices = {
+        a = { id = 0x02, goal = 0x40, kind = "recruit", at = { x = 9, y = 5 }, turns = 3 },
+        b = { id = 0x04, goal = 0x40, kind = "recruit", at = { x = 6, y = 2 }, turns = 2 } }
+    ctx.exploreGoal = { [0x02] = ctx.exploreGoal[0x02] }
+    B.sendHelpers(ctx)
+    h = ctx.exploreGoal[0x03]
+    check(h and h.helps .. " " .. h.x .. "," .. h.y, "recruit:64 6,2",
+          "help: an unheld recruit's helper goes to his soonest meeting")
 end
 
 -- test_a_key_holder_opens_the_door_before_a_wall: the same cut, a door at (2,0) as well as a

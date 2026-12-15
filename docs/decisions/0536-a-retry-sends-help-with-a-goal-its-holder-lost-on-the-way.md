@@ -21,9 +21,12 @@ the visitor next time, a healer one step behind if there is one (research 0029).
    goal but failed elsewhere keeps its helpers (what worked is kept).
 2. **Who helps** (`Bot.sendHelpers`, after the jobs are paired and before the doors' strikers):
    the units the decision left free (no goal, may act, not a unit whose death ends the game, not
-   barred from the goal), the nearest first, a staff user first for a goal's first helper.
+   barred from the goal), the nearest first, a staff user first for a goal's first helper. They
+   are picked before the doors' strikers: the record says this goal was lost for want of help,
+   while a door's strikers are its default reading, so a remembered loss outranks them.
 3. **Where it goes**: the holder's tile, met beside it (`Goals.STAGE`), so it walks with the holder
-   and stands in reach to heal or to share the hits. While no unit holds the goal, the goal itself.
+   and stands in reach to heal or to share the hits. While no unit holds the goal, the goal itself:
+   for a recruit, the soonest meeting a talker was priced at, never the tile he is leaving.
    It is a march goal, a pull and never a ban (ADR 0396): the planner still judges every act.
 4. **What a lost goal's other causes change here**: none. `late` is the prep's (step 3: who is
    deployed, and from which tile). `unassigned` and `stalled` change nothing yet: no attempt of the
@@ -33,4 +36,8 @@ The trace's `goals` name the goal a helper helps (`helps`), and the job record k
 helpers, so a retry can tell a loss with help sent from one without.
 
 Proof: `test_bot.lua`'s `test_a_retry_sends_help_with_a_goal_it_lost` (fails without
-`sendHelpers`), and the replay of Ch9 s4003 attempts 1 to 3 on #849.
+`sendHelpers`), and the replay of Ch9 s4003 attempts 1 to 3 (lap v344's saved start, the
+campaign's own retries). Before, all three attempts lost the (11,15) village and Amelia. In the
+replay, attempt 2 (helpers for both) took the (11,15) village; attempt 3 took both villages and
+recruited Amelia on turn 10. She died on turn 11 to a plan that accepted her 99% death chance,
+which is the planner's, not the jobs' (#849).

@@ -4389,14 +4389,17 @@ M.sendStagers = sendStagers   -- for the tests: the stage job on a hand-built re
 
 -- R9 (#849, ADR 0536): a retry sends help with the goals its earlier attempts lost to the
 -- holder's way (Timeline.lessons: the attempts' own job record, never a chapter, unit or tile
--- named here). A player whose village-visitor was cut
--- down on the way sends a second unit with it next time, a healer one step behind if there is
--- one; the same loss again with that help sent, another. Each helper follows the goal's holder
--- (its march goal is the holder's tile, met beside it: Goals.STAGE), or the goal itself while no
--- unit holds it. Helpers are the units this decision left free: no goal, may act, not a unit whose
--- death ends the game (sendStagers' reason), not barred from the goal; the nearest first, a staff
--- user first for a goal's first helper. A ranking, never a ban (ADR 0396): the march is a pull,
--- the planner still judges every act. `helps` names the goal on the helper's goal, for the trace.
+-- named here). A player whose village-visitor was cut down on the way sends a second unit with
+-- it next time, a healer one step behind if there is one; the same loss again with that help
+-- sent, another. Each helper follows the goal's holder (its march goal is the holder's tile, met
+-- beside it: Goals.STAGE), or the goal itself while no unit holds it: a recruit's where a talker
+-- was priced to meet him soonest (Goals.meetings), never the tile he is leaving. Helpers are the
+-- units this decision left free: no goal, may act, not a unit whose death ends the game
+-- (sendStagers' reason), not barred from the goal; the nearest first, a staff user first for a
+-- goal's first helper. They are sent before the doors' strikers: the record says this goal was
+-- lost for want of help, a door's strikers are its default reading. A ranking, never a ban (ADR
+-- 0396): the march is a pull, the planner still judges every act. `helps` names the goal on the
+-- helper's goal, for the trace.
 function M.sendHelpers(ctx, barred)
     local lessons = Timeline.lessons(ctx.style and ctx.style.memory)
     if next(lessons) == nil then return end
@@ -4416,6 +4419,16 @@ function M.sendHelpers(ctx, barred)
         if t.charId then
             local k = Timeline.goalKey(RECRUIT, nil, nil, t.charId)
             goals[k] = { key = k, tile = { x = t.x, y = t.y }, t = t, recruit = true }
+            -- the soonest meeting any talker was priced at (notePrice's `at`)
+            local soonest
+            for _, p in pairs(ctx.jobPrices or {}) do
+                if p.goal == t.id and p.kind == RECRUIT and p.at and p.turns
+                    and (not soonest or p.turns < soonest.turns
+                         or (p.turns == soonest.turns and p.id < soonest.id)) then
+                    soonest = p
+                end
+            end
+            if soonest then goals[k].tile = { x = soonest.at.x, y = soonest.at.y } end
         end
     end
     for uid, g in pairs(ctx.exploreGoal) do

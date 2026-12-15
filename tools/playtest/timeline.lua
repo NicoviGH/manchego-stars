@@ -890,11 +890,12 @@ M.HELPERS = 2
 
 -- What a retry changes for each goal its earlier attempts lost (#849, R9 step 2), by goal key
 -- (M.goalKey): { help (helpers to send with it: one for each attempt that lost it to its
--- holder's way, M.jobWhy's "forfeited" or "holder_died", or a recruit killed before its Talk; at
--- most M.HELPERS), why (the latest such loss's cause) }. A loss to a late arrival changes the
+-- holder's way, M.jobWhy's "forfeited" or "holder_died", or a recruit killed before its Talk;
+-- at most M.HELPERS), why (the latest such loss's cause) }. A loss to a late arrival changes the
 -- prep's setup (step 3), not the jobs. "unassigned" and "stalled" change nothing yet: no lap
--- attempt read has lost a goal so (#849). Counts never fall: an attempt that took it with its helpers lost
--- elsewhere keeps them (what worked is kept), and memory holds failed attempts only.
+-- attempt read has lost a goal so (#849). Counts never fall: an attempt that took it with its
+-- helpers and lost elsewhere keeps them (what worked is kept), and memory holds failed attempts
+-- only.
 function M.lessons(memory) return memo("lessons", memory, compute.lessons) end
 function compute.lessons(memory)
     local out = {}
