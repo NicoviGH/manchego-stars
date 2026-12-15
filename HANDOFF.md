@@ -26,8 +26,11 @@ set from v344's Ch9 saves cleared Ch9 clean on all four campaigns (s4005 attempt
 attempt 3, s4002 attempt 4; v344 had none clean in 12 on s4003 and s4007), Nicolas's bar for a full
 lap. That set was stopped in Ch10 (its campaigns are `v347-v344-cs-s400N`, left off the dashboard).
 Step 4 (the style) waits on this lap's measure (#849's plan). The dashboard ("FE8 bot laps") shows
-only the army-growth lap (g764) and v347 now (Nicolas, 2026-12-15): rebuild with `lapview.py`, copy `lapview/laps.json` to this session's
-scratchpad, upload it to the artifact and point the `laps` dataset at the new blob.
+only the army-growth lap (g764) and v347 now (Nicolas, 2026-12-15): it refreshes itself every 15 minutes, with no model calls, through the
+`laps-board` mod (`~/.claude/dev-mods/cc8425a6-50e7-4df4-a5cc-722f8c8b4322/laps-board`, loaded only in the
+session that wrote it; `/laps-refresh` runs it once). The builder is `.agents/lapview/lapview.py`
+(gitignored), its log `.agents/lapview/mod.log`. In another session, rebuild and upload by hand or load
+the mod with `--plugin-dir`.
 
 **Lap v344 was killed** (2026-12-14, Nicolas: R9 supersedes it). Its finished attempts are in
 `resume-runs.jsonl` and its saved chapter starts stay under `references/sim/vanilla/c25b145e3745/states/v344-cs-s400N/`.
