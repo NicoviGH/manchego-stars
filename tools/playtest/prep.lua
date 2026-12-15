@@ -43,6 +43,14 @@ local function needClaim(claim)
     return claim
 end
 
+-- the index of `list`'s first entry that is item `id` at `uses` (nil: none), the one search a
+-- plan's item is found by (an act names its item by id and uses, never by slot)
+local function indexOfCopy(list, id, uses)
+    for i, it in ipairs(list or {}) do
+        if it.id == id and it.uses == uses then return i end
+    end
+end
+
 local function copyList(list)
     local out = {}
     for i, v in ipairs(list or {}) do out[i] = v end
@@ -1683,26 +1691,23 @@ function M.rearm(given, party, convoy)
     for _, g in ipairs(given or {}) do
         -- the armed escort's spare (a take) stays with it: its uses are spent, so nothing in the
         -- convoy is its; the giver short of it is served by the next prep's supply
-        if g.act == "give" and L.bags[g.unit] then
-            for i, it in ipairs(L.pool) do
-                if it.id == g.item and it.uses == g.uses then
-                    local bag = L.bags[g.unit]
-                    if #bag >= Board.ITEM_COUNT then
-                        local swap
-                        for k, held in ipairs(bag) do
-                            if cheapPick(held) and held.type == it.type and useCost(held) < useCost(it)
-                                    and (not swap or useCost(held) > useCost(bag[swap])) then
-                                swap = k
-                            end
-                        end
-                        -- the pool grows at its end: the weapon returning is still at i
-                        if swap then L.give(g.unit, swap, "back after the skirmish: its cheap weapon out") end
+        local i = g.act == "give" and L.bags[g.unit] and indexOfCopy(L.pool, g.item, g.uses)
+        if i then
+            local it = L.pool[i]
+            local bag = L.bags[g.unit]
+            if #bag >= Board.ITEM_COUNT then
+                local swap
+                for k, held in ipairs(bag) do
+                    if cheapPick(held) and held.type == it.type and useCost(held) < useCost(it)
+                            and (not swap or useCost(held) > useCost(bag[swap])) then
+                        swap = k
                     end
-                    if not L.take(g.unit, i, "back after the skirmish") then
-                        left[#left + 1] = { unit = g.unit, item = g.item, uses = g.uses }
-                    end
-                    break
                 end
+                -- the pool grows at its end: the weapon returning is still at i
+                if swap then L.give(g.unit, swap, "back after the skirmish: its cheap weapon out") end
+            end
+            if not L.take(g.unit, i, "back after the skirmish") then
+                left[#left + 1] = { unit = g.unit, item = g.item, uses = g.uses }
             end
         end
     end
@@ -1925,12 +1930,8 @@ function M.arms(gold, stock, roster, convoy)
     -- vanilla s4002 after Ch16, lap v347, crashed on "holds no item 0x3A at 23 uses").
     local gives = {}
     for _, a in ipairs(L.acts) do
-        local took, at = out[a.unit], nil
-        if a.act ~= "take" then
-            for i, it in ipairs(took or {}) do
-                if it.id == a.item and it.uses == a.uses then at = i; break end
-            end
-        end
+        local took = out[a.unit]
+        local at = a.act ~= "take" and indexOfCopy(took, a.item, a.uses)
         if at then
             table.remove(took, at)
             if #took == 0 then out[a.unit] = nil end
