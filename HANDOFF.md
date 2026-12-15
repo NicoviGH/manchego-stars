@@ -17,15 +17,17 @@ log that used to sit here is in this file's git history and on the issues.
 
 **The primary checkout is on main.** The stale `feat/764-playout-judge` is kept locally.
 
-**Running: the lap set from v344's four Ch9 starts (index 10) on the R9 bot** (`montecarlo.py
-resume --campaigns v344-cs-s4002,...,s4007 --chapter 10 --scout --jobs 4`, default tag = the bot
-version; log `/private/tmp/claude-501/s/193522558245/scratchpad/lap.log`). R9 steps 1-3 are merged:
-the job record (#850, ADR 0535), helpers for a lost goal (#851, ADR 0536), Formation starting a lost
-goal's holder nearest it (#852, ADR 0537). Ch9 s4003 attempts 1-3 replay: attempt 3 clean, the first
-for that seed (#849's comments). **The bar (Nicolas, 2026-12-14): if every campaign clears Ch9 clean
-within its attempts, run a full lap from the Prologue next.** A campaign that does not: read why
-first; the same cause again (holder forfeited or killed) means R9 is not done. Step 4 (the style)
-waits on this lap's measure (#849's plan).
+**Running: lap v347, a full lap from the Prologue on all four campaigns** (`montecarlo.py resume
+--campaigns cs-s4002,cs-s4003,cs-s4005,cs-s4007 --chapter 0 --scout --route 1 --tag v347 --jobs 4`,
+started 2026-12-15 on main 8adf5707; log `/private/tmp/claude-501/s/193522558245/scratchpad/lap347.log`).
+It is the first lap on the R9 bot: the job record (#850, ADR 0535), helpers for a lost goal (#851,
+ADR 0536), Formation starting a lost goal's holder nearest it (#852, ADR 0537). Why it runs: the Ch9
+set from v344's Ch9 saves cleared Ch9 clean on all four campaigns (s4005 attempt 1, s4003 and s4007
+attempt 3, s4002 attempt 4; v344 had none clean in 12 on s4003 and s4007), Nicolas's bar for a full
+lap. That set was stopped in Ch10 (its campaigns are `v347-v344-cs-s400N`, left off the dashboard).
+Step 4 (the style) waits on this lap's measure (#849's plan). The dashboard ("FE8 bot laps") shows
+only v344 and v347 now: rebuild with `lapview.py`, copy `lapview/laps.json` to this session's
+scratchpad, upload it to the artifact and point the `laps` dataset at the new blob.
 
 **Lap v344 was killed** (2026-12-14, Nicolas: R9 supersedes it). Its finished attempts are in
 `resume-runs.jsonl` and its saved chapter starts stay under `references/sim/vanilla/c25b145e3745/states/v344-cs-s400N/`.
