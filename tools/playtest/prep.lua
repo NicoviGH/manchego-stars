@@ -1919,11 +1919,26 @@ function M.arms(gold, stock, roster, convoy)
     takeSpares(L, unarmed)
     -- `gives`: what a donor hands over, { [charId] = { { id, uses }... } }, so the pick reads it
     -- without what it will no longer hold (api.needs)
+    -- A spare a unit took from the convoy in this same plan (takeWeapons, then takeSpares hands
+    -- it on) never sits in its board bag: it goes straight to the one it arms, so it leaves the
+    -- taker's read instead of becoming a give (sight.holding finds gives in the board bag only:
+    -- vanilla s4002 after Ch16, lap v347, crashed on "holds no item 0x3A at 23 uses").
     local gives = {}
     for _, a in ipairs(L.acts) do
-        local into = a.act == "take" and out or gives
-        into[a.unit] = into[a.unit] or {}
-        table.insert(into[a.unit], { id = a.item, uses = a.uses })
+        local took, at = out[a.unit], nil
+        if a.act ~= "take" then
+            for i, it in ipairs(took or {}) do
+                if it.id == a.item and it.uses == a.uses then at = i; break end
+            end
+        end
+        if at then
+            table.remove(took, at)
+            if #took == 0 then out[a.unit] = nil end
+        else
+            local into = a.act == "take" and out or gives
+            into[a.unit] = into[a.unit] or {}
+            table.insert(into[a.unit], { id = a.item, uses = a.uses })
+        end
     end
     local after = {}
     for i, u in ipairs(unarmed) do
