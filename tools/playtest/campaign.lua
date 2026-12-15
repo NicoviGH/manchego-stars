@@ -270,7 +270,10 @@ end
 -- Between the chapter's start and its first move: the team, the shops, the seals. `need` is
 -- the chapter's api.needs (nil without a prep screen); `carried` the last cleared team (on the
 -- scout lap, scouted); `chests` the most chest tiles any chapter played so far had (the key
--- reserve, Bot.supply). Returns the team ({ deploy, reasons, pick }; deploy = the units fielded; pick = the whole pick for
+-- reserve, Bot.supply); `style.memory` the retry's (its lost goals start their holders nearest
+-- them, Bot.formation). Returns the team ({ deploy, reasons, pick, formation (Formation's
+-- { asked, made }, api.deploy's; nil on an attempt with no lost goal) }; deploy =
+-- the units fielded; pick = the whole pick for
 -- the attempt's record, { cap, demands, units = { { charId, group, forced, carried, answers =
 -- the demand ids it answers, why ("benched" for one left out), covers } }, uncovered = the
 -- ids of the demands of another kind than an enemy class that a roster unit answers and no
@@ -322,8 +325,26 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         api.log("campaign: team (cap " .. cap .. "): " .. table.concat(said, ", ")
             .. (#team.pick.uncovered > 0
                 and ("; uncovered: " .. table.concat(team.pick.uncovered, ", ")) or ""))
-        local ok, why = api.deploy(team.deploy)
-        if not ok then return nil, "deploy: " .. tostring(why) end
+        -- a retry starts each goal its failed attempts lost with that goal's holder on the
+        -- start tile nearest it (#849, R9 step 3: Bot.formation, the game's own Formation)
+        local lost = Bot.Timeline.lostGoals(style.memory)
+        local arrange
+        if #lost > 0 then
+            local fixed = {}
+            for _, u in ipairs(roster) do
+                if u.forced then fixed[u.charId] = true end
+            end
+            arrange = function(view)
+                local sight = api.sight()
+                return Bot.formation(view, lost, function(u, g, t)
+                    local field = sight.march(u, g)
+                    return field and field[t.y] and field[t.y][t.x]
+                end, fixed)
+            end
+        end
+        local ok, made = api.deploy(team.deploy, arrange)
+        if not ok then return nil, "deploy: " .. tostring(made) end
+        team.formation = made
         -- the fielded units in roster (slot) order, not deploy order: Bot.arms reads the
         -- roster's unarmed in that order before the pick, so serving the fielded in the same
         -- order is what makes a unit it reads armed armed (its docstring)
@@ -953,6 +974,11 @@ function M.run(api)
                                           api.Bot.fights)) do
                 first[#first + 1] = id
             end
+            -- a retry remembers what the failed tries showed, as a chapter's retry does (#765):
+            -- the reload puts the same band on the same tiles (run tr764i: band 6's second try
+            -- lost three units to enemies the first had seen, in fog, with no memory of them).
+            -- Before the prep: Formation reads it (#849)
+            style.memory = M.memoryOf(cur.memory)
             local team, bwhy = between(api, style, {}, need, carried, first,
                                        #train + escorts, (not cur.blocked) and train or nil,
                                        unarmed, chestsSeen)
@@ -962,10 +988,6 @@ function M.run(api)
             -- the trainees credited are the ones this skirmish fields, whatever the curve of
             -- this small team says
             style.trainees = { ids = train, target = stop.trainees.target }
-            -- a retry remembers what the failed tries showed, as a chapter's retry does (#765):
-            -- the reload puts the same band on the same tiles (run tr764i: band 6's second try
-            -- lost three units to enemies the first had seen, in fog, with no memory of them)
-            style.memory = M.memoryOf(cur.memory)
             local n = #cur.tries + 1
             local dice = api.advanceDice(M.diceFor(n + cur.prior))
             local bagsBefore = M.weaponBags(api.growth(), team.deploy)
@@ -1132,6 +1154,10 @@ function M.run(api)
                     style, followed = draw()
                 end
                 entry.attempts = entry.attempts + 1
+                -- what the failed attempts before it showed (#765); attempt 1, and any attempt
+                -- alone, has none. Its own list: no reader edits a timeline. Before the prep:
+                -- Formation reads it (#849)
+                style.memory = M.memoryOf(memory.attempts)
                 local team, bwhy, partial = between(api, style, followed, need, carried, nil, nil,
                                                     nil, rearm, chestsSeen)
                 -- what the shop bought and the convoy gave, one entry an attempt (each attempt
@@ -1143,7 +1169,8 @@ function M.run(api)
                     entry.prep = entry.prep or {}
                     entry.prep[#entry.prep + 1] = { attempt = entry.attempts,
                                                     supply = prepped.supply, buys = prepped.buys, shop = prepped.shop,
-                                                    short = prepped.short, promotions = prepped.promotions }
+                                                    short = prepped.short, promotions = prepped.promotions,
+                                                    formation = prepped.formation }
                 end
                 if not team then
                     entry.outcome = "crashed"
@@ -1154,9 +1181,6 @@ function M.run(api)
                 -- the trainees ride on the style: the planner credits their experience, and
                 -- the attempt's record keeps them (botrun's rec.trainees)
                 style.trainees = team.trainees
-                -- what the failed attempts before it showed (#765); attempt 1, and any attempt
-                -- alone, has none. Its own list: no reader edits a timeline
-                style.memory = M.memoryOf(memory.attempts)
                 -- after the prep screen and before the first move, so the draws land on the
                 -- play's dice whatever the screens above drew (they run the same every attempt)
                 -- a replay burns what its original's record says (api.diag.dice_advanced; a

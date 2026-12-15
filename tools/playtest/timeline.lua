@@ -31,13 +31,15 @@
 --             group, forced } } (the prep's pick, the start's info.team), deployed (charIds, the
 --             deploy order), units = { { charId, x, y, items } } (each blue unit's start tile and
 --             bag, the first player phase), aggression, claims, trades, bag (botrun's records),
---             prep (campaign.lua's buys and supply, M.withPrep; nil in a botrun-only record) }
+--             prep (campaign.lua's buys, supply and Formation placements, M.withPrep; nil in a
+--             botrun-only record) }
 --   jobs      each goal the attempt had (#849): { key (M.goalKey: stable between attempts),
 --             kind, x, y, charId (a recruit's), turns = { { turn, charId (its holder: the unit
 --             whose chain took it, the first in a chain first), id, chain, turns (its player
 --             phases there, from that turn), chance, loss, hp (the holder's at that player
 --             phase), admitted, maxDie (the holder's march: whether its best plan was under the
---             cap, and that plan's worst death chance), status, closes (the ledger's), helpers
+--             cap, and that plan's worst death chance), at (a recruit's meeting tile, its price's),
+--             status, closes (the ledger's), helpers
 --             (the charIds Bot.sendHelpers sent with it, #849 step 2) } } (one
 --             reading a turn: its first decision's), ending = { how = "taken" | "closed" |
 --             "left_map" | "killed_before_talk" | ... (the record's reason), turn (the last
@@ -50,7 +52,7 @@
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
 -- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
--- M.threats, M.lossesFrom, M.lessons);
+-- M.threats, M.lossesFrom, M.lessons, M.lostGoals);
 -- nothing else keeps a copy of what an earlier attempt saw.
 
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
@@ -350,7 +352,8 @@ function M.recorder()
     -- own price (`was`): a job dropped in reach, its way over the cap, is a forfeit, not a late
     -- arrival. Keys are read now, while the slots still hold who they held
     local holderOf = {}    -- goal key -> the slot id of its latest holder
-    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie" }
+    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie",
+                    "at" }
     local function plan(ev)
         if not ev.jobs or not ev.turn then return end
         local last = readings[#readings]
@@ -374,7 +377,8 @@ function M.recorder()
             local m = march[j.id]
             return { charId = j.charId, id = j.id, chain = j.chosen, turns = j.turns,
                      chance = j.chance, loss = j.loss, hp = hp[j.id],
-                     admitted = m and m.admitted, maxDie = m and m.max_die }
+                     admitted = m and m.admitted, maxDie = m and m.max_die,
+                     at = j.at and { x = j.at.x, y = j.at.y } or nil }
         end
         local own = {}       -- goal key -> { [slot id] = that unit's price row }
         for _, j in ipairs(ev.jobs) do
@@ -588,7 +592,7 @@ end
 -- botrun never sees the prep, campaign.lua never reads a trace, and the record has one owner.
 function M.withPrep(timeline, prep)
     if timeline and timeline.setup and prep then
-        timeline.setup.prep = { buys = prep.buys, supply = prep.supply }
+        timeline.setup.prep = { buys = prep.buys, supply = prep.supply, formation = prep.formation }
     end
     return timeline
 end
@@ -910,6 +914,47 @@ function compute.lessons(memory)
             end
         end
     end
+    return out
+end
+
+-- The goals the earlier attempts lost and who held each (#849, R9 step 3: the prep's reading),
+-- soonest deadline first (then by key): { { key, x, y, turn (the earliest last turn any attempt
+-- could have it on), charId (its holder at the last reading of the latest attempt that lost it
+-- with one), why (that loss's, M.jobWhy) } }; x, y are the goal's, or, for a recruit, where
+-- that holder was priced to meet him (its reading's `at`). A goal taken, even by a unit that fell after
+-- (`died`), is no loss of the goal's; one with no tile is left out (no start tile is nearer it).
+function M.lostGoals(memory) return memo("lostGoals", memory, compute.lostGoals) end
+function compute.lostGoals(memory)
+    local by, out = {}, {}
+    for _, tl in ipairs(attempts(memory)) do
+        for _, j in ipairs(tl.jobs or {}) do
+            local e = j.ending or {}
+            local last
+            for i = #(j.turns or {}), 1, -1 do
+                if j.turns[i].charId then last = j.turns[i] break end
+            end
+            -- a recruit walks: aim at where its holder was priced to meet him (a recruit's job
+            -- has no tile of its own); anything else at its own tile
+            local at = last and last.at or (j.x and j.y and { x = j.x, y = j.y })
+            if e.how ~= "taken" and at then
+                local g = by[j.key]
+                if not g then
+                    g = { key = j.key }
+                    by[j.key] = g
+                    out[#out + 1] = g
+                end
+                g.x, g.y = at.x, at.y
+                if e.turn and (not g.turn or e.turn < g.turn) then g.turn = e.turn end
+                if last then g.charId, g.why = last.charId, e.why end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.turn or math.huge) ~= (b.turn or math.huge) then
+            return (a.turn or math.huge) < (b.turn or math.huge)
+        end
+        return a.key < b.key
+    end)
     return out
 end
 

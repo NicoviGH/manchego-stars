@@ -3697,6 +3697,38 @@ do
     h = ctx.exploreGoal[0x03]
     check(h and h.helps .. " " .. h.x .. "," .. h.y, "recruit:64 6,2",
           "help: an unheld recruit's helper goes to his soonest meeting")
+    -- once he has joined (a blue unit now), his recruit is no goal: nobody helps it, he least of all
+    ctx = run(nil)
+    ctx.style = { memory = { attempts = {
+        { jobs = { { key = "recruit:3", ending = { how = "killed_before_talk" } } } } } } }
+    B.sendHelpers(ctx)
+    local sent = 0
+    for id, g in pairs(ctx.exploreGoal) do if g.helps then sent = sent + 1 end end
+    check(sent, 0, "help: a recruit who has joined is no goal to help")
+end
+
+-- test_formation_starts_each_lost_goals_holder_nearest_it (#849, R9 step 3): Bot.formation over
+-- the harness's Formation view. The soonest goal's holder takes its nearest tile first; the
+-- next holder the nearest left; a tile the march cannot reach from is never taken; a forced unit
+-- (the game will not move it) is neither moved nor moved onto; a holder not fielded is skipped.
+do
+    local view = { tiles = { { x = 0, y = 0 }, { x = 5, y = 0 }, { x = 6, y = 0 }, { x = 9, y = 9 } },
+                   units = { { charId = 1, x = 6, y = 0 }, { charId = 2, x = 0, y = 0 },
+                             { charId = 3, x = 9, y = 9 } } }
+    local function march(_, g, t)
+        if t.x == 9 and t.y == 9 then return nil end          -- walled off
+        return math.abs(t.x - g.x) + math.abs(t.y - g.y)
+    end
+    local lost = { { key = "a", x = 7, y = 0, charId = 2 }, { key = "b", x = 8, y = 0, charId = 3 },
+                   { key = "c", x = 0, y = 5, charId = 0x30 } }
+    local out = B.formation(view, lost, march, { [1] = true })
+    local said = {}
+    for _, p in ipairs(out) do said[#said + 1] = p.charId .. "@" .. p.x .. "," .. p.y end
+    check(table.concat(said, " "), "2@5,0 3@0,0",
+          "formation: the forced unit's tile kept, the soonest goal first, no unreachable tile")
+    out = B.formation(view, { { key = "a", x = 7, y = 0, charId = 2 }, { key = "b", x = 0, y = 0, charId = 2 } },
+                      march, {})
+    check(#out .. " " .. out[1].x, "1 6", "formation: a holder keeps its first goal's tile")
 end
 
 -- test_a_key_holder_opens_the_door_before_a_wall: the same cut, a door at (2,0) as well as a

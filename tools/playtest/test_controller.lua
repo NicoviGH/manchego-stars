@@ -91,7 +91,8 @@ check(a and a.key, "START", "Fight uses live main-menu START callback")
 check(a and a.source, "prep.on_start", "Fight records semantic callback source")
 a = action(prepMain, "pick_units")
 check(a and a.target, 0, "Pick Units comes from live prep command index")
-check(action(prepMain, "check_map"), nil, "Check Map is not a controller exit action")
+a = action(prepMain, "check_map")
+check(a and a.key, "B", "Check Map is the live main-menu B callback (the way to Formation)")
 local prepHelp = {
     procs = prepMain.procs,
     prep = {
@@ -120,6 +121,34 @@ local prepView = {
 }
 classify(prepView, "prep_map_menu", "View Map preparations menu is distinct")
 check(action(prepView, "fight"), nil, "controller never exits prep through View Map")
+-- Formation (#849, R9 step 3): the map menu's row, then the map's two Formation callbacks
+a = action(prepView, "formation")
+check(a and a.key, nil, "Formation needs the hand on its row first")
+check(a and a.target, 1, "Formation is found by its live effect, not its position")
+check(action(prepView, "prep_next").key, "DOWN", "the map menu's hand walks down")
+check(action(prepView, "prep_map_back").key, "B", "the map menu goes back to the main menu")
+local onRow = { procs = prepView.procs, prep = {
+    current = 1, on_b = "prep_map_back", on_start = "prep_map_fight", items = prepView.prep.items } }
+check(action(onRow, "formation").key, "A", "A runs Formation once the hand is on it")
+local cell = { x = 3, y = 4, width = 10, height = 10, unit = 0x01, unit_select_kind = "control" }
+local formationMap = { procs = proc("sally", "prep_map_idle"), sally = { formation = true }, cursor = cell }
+classify(formationMap, "prep_formation", "the Formation map")
+check(action(formationMap, "formation_pick").key, "A", "A on a unit the player moves starts its swap")
+check(action(formationMap, "formation_menu").key, "B", "B goes back to the map menu")
+check(action(formationMap, "cursor_left").key, "LEFT", "the cursor walks the map")
+local viewMap = { procs = proc("sally", "prep_map_idle"), sally = { formation = false }, cursor = cell }
+classify(viewMap, "transition", "the prep map off Formation is not driven")
+local empty = { x = 3, y = 4, width = 10, height = 10, unit = 0, unit_select_kind = "no_unit" }
+check(action({ procs = formationMap.procs, sally = formationMap.sally, cursor = empty },
+    "formation_pick"), nil, "no swap starts on an empty tile")
+local swapOn = { x = 5, y = 4, width = 10, height = 10, unit = 0, start_tile = true }
+local swap = { procs = proc("sally", "prep_swap_idle"), cursor = swapOn }
+classify(swap, "prep_formation_swap", "Formation's tile pick")
+check(action(swap, "formation_place").key, "A", "A places the unit on a start tile")
+check(action(swap, "formation_cancel").key, "B", "B cancels the swap")
+local swapOff = { x = 5, y = 4, width = 10, height = 10, unit = 0, start_tile = false }
+check(action({ procs = swap.procs, cursor = swapOff }, "formation_place"), nil,
+      "no placement off a start tile (the game buzzes)")
 -- The Pick Units deploy screen. Its legal moves are exactly the bounds ProcPrepUnit_Idle
 -- enforces on a TWO-COLUMN list (prep_unitselect.c): LEFT only from an odd index, RIGHT only
 -- from an even one that is not the last, and UP/DOWN by two. A scenario that pressed RIGHT or

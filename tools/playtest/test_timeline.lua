@@ -539,6 +539,44 @@ do
         { t = "end", record = {} } })
     local h = tl.jobs[1] and tl.jobs[1].turns[1].helpers
     check(h and #h .. " " .. h[1], "1 13", "the record keeps a reading's helpers by character")
+    -- a recruit's reading keeps where its holder was priced to meet him (Formation aims there)
+    local rt = Timeline.of({
+        { t = "phase", phase = "player", turn = 1, units = {
+            { id = 1, charId = 4, classId = 1, faction = "blue", x = 1, y = 1, hp = 20 },
+            { id = 7, charId = 18, classId = 1, faction = "green", x = 9, y = 9, hp = 20 } } },
+        { t = "plan", turn = 1, goals = { { id = 1, x = 2, y = 3 } },
+          jobs = { { id = 1, charId = 4, goal = 7, kind = "recruit", x = 9, y = 9,
+                     at = { x = 2, y = 3 }, turns = 2, chosen = 1 } } },
+        { t = "end", record = {} } })
+    local ra = rt.jobs[1] and rt.jobs[1].turns[1].at
+    check(ra and ra.x .. "," .. ra.y, "2,3", "a recruit's reading keeps its meeting tile")
+end
+
+-- R9 step 3 (#849): the goals the failed attempts lost, soonest deadline first, each with the
+-- holder of its latest loss
+do
+    local function job(key, x, y, how, turn, holders, why)
+        local turns = {}
+        for i, c in ipairs(holders) do turns[i] = { turn = i, charId = c or nil } end
+        return { key = key, x = x, y = y, turns = turns, ending = { how = how, turn = turn, why = why } }
+    end
+    local L = Timeline.lostGoals({ attempts = {
+        { jobs = { job("visit:1,1", 1, 1, "closed", 7, { 2 }, "late"),
+                   job("visit:3,3", 3, 3, "taken", 4, { 5 }),
+                   job("recruit:18", 6, 6, "taken", 9, { 4 }) } },
+        { jobs = { job("visit:1,1", 1, 1, "closed", 6, { 2, 9, false }, "forfeited"),
+                   job("visit:5,5", 5, 5, "closed", 3, { 6 }, "holder_died"),
+                   job("visit:8,8", nil, nil, "closed", 2, { 7 }) } } } })
+    local said = {}
+    for _, g in ipairs(L) do said[#said + 1] = g.key .. "@" .. g.turn .. ">" .. tostring(g.charId) end
+    check(table.concat(said, " "), "visit:5,5@3>6 visit:1,1@6>9",
+          "lostGoals: soonest first, the latest loss's last holder; taken and tileless goals left out")
+    check(L[2].why, "forfeited", "lostGoals: the latest loss's cause")
+    -- a recruit walks: its holder is aimed at the meeting it was priced at, not his old tile
+    local walk = job("recruit:18", nil, nil, "left_map", 8, { 4 })
+    walk.turns[1].at = { x = 3, y = 9 }
+    local R = Timeline.lostGoals({ attempts = { { jobs = { walk } } } })
+    check(R[1] and R[1].x .. "," .. R[1].y, "3,9", "lostGoals: a recruit (no tile of its own) is aimed at its holder's meeting")
 end
 
 -- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to

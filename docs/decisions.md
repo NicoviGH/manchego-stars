@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-531 decisions. Read this index, then open the two or three you need — the whole
+532 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -373,6 +373,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0534` | [The story prep stocks the convoy with cheap weapons for the next skirmish, and the skirmish's fighter takes them](decisions/0534-the-story-prep-stocks-the-convoy-with-cheap-weapons-for-the-next-skirmish.md) | 2026-12-14 | #764 #693 #510 |
 | `0535` | [A failed attempt keeps its own jobs, its setup, and why each lost goal was lost](decisions/0535-a-failed-attempt-keeps-its-own-jobs-setup-and-why-each-lost-goal-was-lost.md) | 2026-12-14 | #849 #764 #510 |
 | `0536` | [A retry sends help with a goal an earlier attempt's holder lost on the way](decisions/0536-a-retry-sends-help-with-a-goal-its-holder-lost-on-the-way.md) | 2026-12-14 | #849 #764 #510 |
+| `0537` | [A retry starts each lost goal's holder nearest it, through the prep screen's Formation](decisions/0537-a-retry-starts-each-lost-goals-holder-nearest-it-through-formation.md) | 2026-12-14 | #849 #764 #510 |
 
 ---
 

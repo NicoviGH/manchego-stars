@@ -597,6 +597,8 @@ local CALLBACK_NAMES = {
     [SYM.Shop_Loop_BuyKeyHandler] = "shop_buy_input",
     [SYM.Shop_Loop_SellKeyHandler] = "shop_sell_input",
     [SYM.WorldMap_Loop] = "world_map_input",
+    [SYM.PrepScreenProc_MapIdle] = "prep_map_idle",
+    [SYM.PrepScreen_UnitSwapIdle] = "prep_swap_idle",
 }
 local PREP_CALLBACK_NAMES = {
     [SYM.PrepScreenMenu_OnStartPress] = "prep_main_fight",
@@ -604,6 +606,7 @@ local PREP_CALLBACK_NAMES = {
     [SYM.PrepScreenMenu_OnPickUnits] = "prep_pick_units",
     [SYM.PrepMapMenu_OnStartPress] = "prep_map_fight",
     [SYM.PrepMapMenu_OnBPress] = "prep_map_back",
+    [SYM.PrepMapMenu_OnFormation] = "prep_formation",
 }
 local function callbackName(a, names)
     if a == 0 then return nil end
@@ -729,10 +732,13 @@ local function observedUnit(unitId)
             | (class ~= 0 and ru32(class + 0x28) or 0),
     }
 end
-local function unitSelectKind(unitId, unit)
+-- `prep`: the prep screen is up. GetPlayerSelectKind (playerphase.c) reads the side whose
+-- units are moved as blue there, whatever gPlaySt.faction holds (0x40 on vanilla Ch9's prep
+-- map): read off the raw faction, Formation found no unit to pick
+local function unitSelectKind(unitId, unit, prep)
     if unitId == 0 then return "no_unit" end
     if not unit then return nil end
-    if (unitId & 0xC0) ~= faction() then return "no_control" end
+    if (unitId & 0xC0) ~= (prep and 0 or faction()) then return "no_control" end
     if (unit.state & 0x2) ~= 0 or (unit.attributes & 0x100000) ~= 0 then return "turn_ended" end
     if BOARD.statusHeld(unit.status) then return "no_control" end
     return "control"
@@ -813,7 +819,13 @@ local function observeController()
     put("menu", menuProc)
     put("at_menu", observedProc(SYM.ProcScr_AtMenu, "at_menu_idle"))
     put("prep_menu", observedProc(SYM.ProcScr_PrepMenu))
-    put("sally", observedProc(SYM.gProcScr_SALLYCURSOR, "sally_idle"))
+    local sally = observedProc(SYM.gProcScr_SALLYCURSOR)
+    put("sally", sally)
+    if sally and not sally.starting then
+        -- ProcPrepSallyCursor.lastCmd (+0x58, include/prepscreen.h): PREP_MAPMENU_FORMATION (2)
+        -- is what makes PrepScreenProc_MapIdle's A start a swap
+        observation.sally = { formation = ru32(sally.addr + 0x58) == 2 }
+    end
     local pickUnits = observedProc(SYM.ProcScr_PrepUnitScreen)
     put("prep_units", pickUnits)
     if pickUnits and not pickUnits.starting then
@@ -907,12 +919,20 @@ local function observeController()
             local row = ru32(rows + y * 4)
             reachable = row ~= 0 and ru8(row + x) < 120
         end
+        -- a start tile Formation may place a unit on: Prep_ShowDeployableTiles marks them in
+        -- gBmMapRange, the map PrepScreen_UnitSwapIdle reads (as gMapRangeSigned)
+        local ranges = ru32(SYM.gBmMapRange)
+        local startTile = false
+        if ranges ~= 0 then
+            local row = ru32(ranges + y * 4)
+            startTile = row ~= 0 and ru8(row + x) ~= 0
+        end
         local unitFaction
         if unit ~= 0 then
             unitFaction = unit < 0x40 and "blue" or (unit < 0x80 and "green" or "red")
         end
         local unitData = observedUnit(unit)
-        local selectKind = unitSelectKind(unit, unitData)
+        local selectKind = unitSelectKind(unit, unitData, observation.procs.sally ~= nil)
         -- a fact, not an error: while a chapter loads the map can hold bytes that are no unit
         -- for a frame or more (the size changed before the rows, or the cells before their
         -- fill); controller.lua's observation rule calls it malformed only on a live map
@@ -924,7 +944,7 @@ local function observeController()
             unit_attributes = unitData and unitData.attributes or nil,
             unit_select_kind = selectKind, unit_selectable = selectKind == "control",
             unit_unknown = unknown or nil,
-            reachable = reachable,
+            reachable = reachable, start_tile = startTile,
         }
     end
     return observation
@@ -4876,6 +4896,8 @@ INSPECT.campaignApi = function(game, Campaign)
         -- the draws restart at each chapter start from (seed, chapter), so a resumed or pooled
         -- attempt draws what the whole campaign would have drawn there
         seed = function(ch) math.randomseed(seed, ch) end,
+        -- the game's own reads at the prep screen: Formation's march to a lost goal (#849)
+        sight = function() return INSPECT.loadSight().new(INSPECT.sightApi()) end,
         gold = INSPECT.spendableGold,
         emit = function(line) log(line); io.stdout:write(line .. "\n"); io.stdout:flush() end,
         log = log,
@@ -5411,9 +5433,110 @@ INSPECT.campaignApi = function(game, Campaign)
         return observeController().prep_units.cap
     end
 
+    -- Formation (prep_sallycursor.c), the prep screen's own start-tile swap, from the main prep
+    -- menu and back to it: Check Map (B), the map menu's Formation row, then for each placement
+    -- A on the unit and A on its start tile (PrepScreen_UnitSwapIdle: a unit there trades
+    -- places), then B twice. `arrange(view)` gets view = { tiles = { { x, y } } (every start
+    -- tile, Prep_ShowDeployableTiles' gBmMapRange), units = { { charId, x, y } } (the fielded
+    -- blue units) } and returns { { charId, x, y } }, one start tile each; a unit already there,
+    -- or none asked, presses nothing. Returns { asked (arrange's answer), made (the swaps pressed,
+    -- { { charId, from, to } }) }, or nil, why.
+    local function formation(arrange)
+        local w, h = mapSize()
+        local function blues()
+            local out = {}
+            for slot = 0, 61 do
+                local u = unitAt(SYM.gUnitArrayBlue, slot)
+                if u and u.onField then out[#out + 1] = u end
+            end
+            return out
+        end
+        local function standing(charId)
+            for _, u in ipairs(blues()) do
+                if u.charId == charId then return u end
+            end
+        end
+        if not guardedInput("check_map", "B", "the prep map opens", function(after)
+            return controllerState(after) ~= "prep_main"
+        end, 120) or not awaitControllerState("prep_map_menu", 900) then
+            return nil, "Check Map never brought up the map menu"
+        end
+        for _ = 1, 8 do
+            local o = observeController()
+            local actions = Controller.legalActions(o)
+            local f = actions and Controller.findAction(actions, "formation")
+            if not f then return nil, "the map menu offers no Formation" end
+            if f.key == "A" then break end
+            local was = o.prep.current
+            if not guardedInput("prep_next", "DOWN", "the map menu's hand moves", function(after)
+                return after.prep ~= nil and after.prep.current ~= was
+            end, 60) then return nil, "the map menu's hand never moved" end
+        end
+        if not guardedInput("formation", "A", "Formation leaves the map menu", function(after)
+            return controllerState(after) ~= "prep_map_menu"
+        end, 120) or not awaitControllerState("prep_formation", 900) then
+            return nil, "Formation never handed over the map"
+        end
+        local ranges = ru32(SYM.gBmMapRange)
+        local view = { tiles = {}, units = {} }
+        for y = 0, h - 1 do
+            local row = ru32(ranges + y * 4)
+            for x = 0, w - 1 do
+                if ru8(row + x) ~= 0 then view.tiles[#view.tiles + 1] = { x = x, y = y } end
+            end
+        end
+        for _, u in ipairs(blues()) do
+            view.units[#view.units + 1] = { charId = u.charId, x = u.x, y = u.y, addr = u.addr }
+        end
+        local made, asked = {}, arrange(view) or {}
+        local said = {}
+        for _, p in ipairs(asked) do
+            said[#said + 1] = string.format("0x%02X>(%d,%d)", p.charId, p.x, p.y)
+        end
+        log(string.format("campaign: formation asks %s (%d start tiles)",
+            #said > 0 and table.concat(said, " ") or "none", #view.tiles))
+        for _, p in ipairs(asked) do
+            local u = standing(p.charId)
+            if not u then return nil, string.format("char 0x%02X is not on the map", p.charId) end
+            if u.x ~= p.x or u.y ~= p.y then
+                if not cursorTo(u.x, u.y) then return nil, "the cursor never reached the unit" end
+                if not guardedInput("formation_pick", "A", "the unit's swap starts", function(after)
+                    return controllerState(after) ~= "prep_formation"
+                end, 120) or not awaitControllerState("prep_formation_swap", 900) then
+                    return nil, string.format("char 0x%02X would not start a swap", p.charId)
+                end
+                if not cursorTo(p.x, p.y) then return nil, "the cursor never reached the start tile" end
+                if not guardedInput("formation_place", "A", "the unit is placed", function(after)
+                    return controllerState(after) ~= "prep_formation_swap"
+                end, 120) or not awaitControllerState("prep_formation", 900) then
+                    return nil, string.format("char 0x%02X was not placed on (%d,%d)", p.charId, p.x, p.y)
+                end
+                local now = standing(p.charId)
+                if not now or now.x ~= p.x or now.y ~= p.y then
+                    return nil, string.format("char 0x%02X stands on (%s,%s), asked (%d,%d)", p.charId,
+                        tostring(now and now.x), tostring(now and now.y), p.x, p.y)
+                end
+                made[#made + 1] = { charId = p.charId, from = { x = u.x, y = u.y }, to = { x = p.x, y = p.y } }
+            end
+        end
+        if not guardedInput("formation_menu", "B", "the map menu opens", function(after)
+            return controllerState(after) ~= "prep_formation"
+        end, 120) or not awaitControllerState("prep_map_menu", 900) then
+            return nil, "Formation never handed back the map menu"
+        end
+        if not guardedInput("prep_map_back", "B", "the main prep menu returns", function(after)
+            return controllerState(after) ~= "prep_map_menu"
+        end, 120) or not awaitControllerState("prep_main", 900) then
+            return nil, "the map menu never handed back the main prep menu"
+        end
+        log(string.format("campaign: formation, %d placement(s)", #made))
+        return { asked = asked, made = made }
+    end
+
     -- Pick exactly `ids` on Pick Units (bench the others first, so the cap is never in the way),
-    -- then Fight!, then the first player phase.
-    api.deploy = function(ids)
+    -- then (given `arrange`) Formation's start tiles, then Fight!, then the first player phase.
+    -- Returns true and Formation's placements (nil when no `arrange`).
+    api.deploy = function(ids, arrange)
         local want = {}
         for _, c in ipairs(ids) do want[c] = true end
         local function moveTo(i)
@@ -5462,9 +5585,15 @@ INSPECT.campaignApi = function(game, Campaign)
         end, 120) or not awaitControllerState("prep_main", 900) then
             return nil, "Pick Units never handed back the prep menu"
         end
+        local made
+        if arrange then
+            local why
+            made, why = formation(arrange)
+            if not made then return nil, "formation: " .. tostring(why) end
+        end
         if not driveThroughPrep() then return nil, "Fight! did not leave the prep screen" end
         if not INSPECT.settle("idle", 9000, true) then return nil, "no player phase after Fight!" end
-        return true
+        return true, made
     end
 
     -- One visit to the game's own shop screen, a purchase or a sale: StartShopScreen(unit, the

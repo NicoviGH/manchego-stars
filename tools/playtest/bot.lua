@@ -4416,7 +4416,10 @@ function M.sendHelpers(ctx, barred)
         open[tileKey(t.x, t.y)] = goals[k]
     end
     for _, t in ipairs(recruitTargets(ctx)) do
-        if t.charId then
+        -- recruitTargets is every unit on the field: a unit that has joined (blue) is no goal (a
+        -- recruit that had joined was sent to "help" her own Talk, staged on her own tile with
+        -- two enemies beside her, and fell: Ch9 s4003, replay r9s2 attempt 3)
+        if t.charId and t.faction ~= "blue" then
             local k = Timeline.goalKey(RECRUIT, nil, nil, t.charId)
             goals[k] = { key = k, tile = { x = t.x, y = t.y }, t = t, recruit = true }
             -- the soonest meeting any talker was priced at (notePrice's `at`)

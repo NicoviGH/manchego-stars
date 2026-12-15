@@ -171,6 +171,9 @@ WANTED = [
     'PrepScreenMenu_OnPickUnits', # live semantic Pick Units effect
     'PrepMapMenu_OnStartPress', # View Map menu START callback (distinguishes the detour)
     'PrepMapMenu_OnBPress',     # View Map menu B callback
+    'PrepMapMenu_OnFormation',  # View Map menu Formation row (prep_sallycursor.c)
+    'PrepScreenProc_MapIdle',   # the prep map's cursor (Formation: A on a unit starts its swap)
+    'PrepScreen_UnitSwapIdle',  # Formation's tile pick (A on a start tile places the unit)
     'ProcPrepUnit_Idle',        # Pick Units input callback
     'gProcScr_PlayerPhase',     # player map state owner
     'PlayerPhase_MainIdle',     # empty/unit cursor input

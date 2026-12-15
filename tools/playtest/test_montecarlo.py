@@ -689,7 +689,8 @@ class Workers(unittest.TestCase):
                 'CAMPAIGN {"chapter": 15, "attempts": 2, "prep": ['
                 '{"attempt": 1, "supply": [{"act": "take", "unit": 11, "item": 46}], "buys": []},'
                 '{"attempt": 2, "supply": [], "buys": [{"unit": 1, "item": 1}],'
-                ' "short": {"chests": 1}, "promotions": [{"charId": 26, "chosen": 52}]}]}\n'
+                ' "short": {"chests": 1}, "promotions": [{"charId": 26, "chosen": 52}],'
+                ' "formation": {"asked": [{"charId": 2, "x": 18, "y": 6}], "made": []}}]}\n'
                 'CAMPAIGN {"outcome": "played"}')
         recs = mc.records_of({}, text, '/tmp/w', '/x.log')
         self.assertEqual([r.get('supply') for r in recs[:2]],
@@ -698,6 +699,9 @@ class Workers(unittest.TestCase):
         self.assertEqual([r.get('short') for r in recs[:2]], [{}, {'chests': 1}])
         # each seal's promotion (Bot.pickBranch's record) rides on its attempt's record
         self.assertEqual([r.get('promotions') for r in recs[:2]], [[], [{'charId': 26, 'chosen': 52}]])
+        # Formation's asks and swaps (#849): none on a first attempt
+        self.assertEqual([r.get('formation') for r in recs[:2]],
+                         [None, {'asked': [{'charId': 2, 'x': 18, 'y': 6}], 'made': []}])
         self.assertNotIn('supply', recs[2])
         self.assertNotIn('prep', recs[2])
 

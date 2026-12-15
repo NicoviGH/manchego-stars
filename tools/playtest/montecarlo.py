@@ -454,6 +454,8 @@ def records_of(task, text, where, log_path):
             # each seal's promotion: who, the class it left, the menu's classes, the one taken
             # and the rule's reason (Bot.pickBranch)
             r['promotions'] = p.get('promotions') or []
+            # Formation (#849): the start tiles asked and the swaps made ({asked, made})
+            r['formation'] = p.get('formation')
             # the shop's record: gold before/after, reserve, each purchase with price and why
             r['shop'] = p.get('shop')
         # every record says it: a chapter with no line (a Lua error cut it short) is unknown
