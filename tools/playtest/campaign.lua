@@ -271,8 +271,8 @@ end
 -- the chapter's api.needs (nil without a prep screen); `carried` the last cleared team (on the
 -- scout lap, scouted); `chests` the most chest tiles any chapter played so far had (the key
 -- reserve, Bot.supply); `style.memory` the retry's (its lost goals start their holders nearest
--- them, Bot.formation). Returns the team ({ deploy, reasons, pick, formation (the start-tile
--- placements made, { { charId, from, to } }; nil on an attempt with no lost goal) }; deploy =
+-- them, Bot.formation). Returns the team ({ deploy, reasons, pick, formation (Formation's
+-- { asked, made }, api.deploy's; nil on an attempt with no lost goal) }; deploy =
 -- the units fielded; pick = the whole pick for
 -- the attempt's record, { cap, demands, units = { { charId, group, forced, carried, answers =
 -- the demand ids it answers, why ("benched" for one left out), covers } }, uncovered = the

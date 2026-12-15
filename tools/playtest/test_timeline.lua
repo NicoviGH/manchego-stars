@@ -561,6 +561,11 @@ do
     check(table.concat(said, " "), "visit:5,5@3>6 visit:1,1@6>9",
           "lostGoals: soonest first, the latest loss's last holder; taken and tileless goals left out")
     check(L[2].why, "forfeited", "lostGoals: the latest loss's cause")
+    -- a recruit walks: its holder is aimed at the meeting it was priced at, not his old tile
+    local walk = job("recruit:18", 6, 6, "left_map", 8, { 4 })
+    walk.turns[1].at = { x = 3, y = 9 }
+    local R = Timeline.lostGoals({ attempts = { { jobs = { walk } } } })
+    check(R[1] and R[1].x .. "," .. R[1].y, "3,9", "lostGoals: a recruit's tile is its holder's meeting")
 end
 
 -- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to

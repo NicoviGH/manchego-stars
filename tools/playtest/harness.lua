@@ -5439,8 +5439,8 @@ INSPECT.campaignApi = function(game, Campaign)
     -- places), then B twice. `arrange(view)` gets view = { tiles = { { x, y } } (every start
     -- tile, Prep_ShowDeployableTiles' gBmMapRange), units = { { charId, x, y } } (the fielded
     -- blue units) } and returns { { charId, x, y } }, one start tile each; a unit already there,
-    -- or none asked, presses nothing. Returns the placements made ({ { charId, from, to } }), or
-    -- nil, why.
+    -- or none asked, presses nothing. Returns { asked (arrange's answer), made (the swaps pressed,
+    -- { { charId, from, to } }) }, or nil, why.
     local function formation(arrange)
         local w, h = mapSize()
         local function blues()
@@ -5530,7 +5530,7 @@ INSPECT.campaignApi = function(game, Campaign)
             return nil, "the map menu never handed back the main prep menu"
         end
         log(string.format("campaign: formation, %d placement(s)", #made))
-        return made
+        return { asked = asked, made = made }
     end
 
     -- Pick exactly `ids` on Pick Units (bench the others first, so the cap is never in the way),

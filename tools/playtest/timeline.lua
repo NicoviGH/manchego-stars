@@ -38,7 +38,8 @@
 --             whose chain took it, the first in a chain first), id, chain, turns (its player
 --             phases there, from that turn), chance, loss, hp (the holder's at that player
 --             phase), admitted, maxDie (the holder's march: whether its best plan was under the
---             cap, and that plan's worst death chance), status, closes (the ledger's), helpers
+--             cap, and that plan's worst death chance), at (a recruit's meeting tile, its price's),
+--             status, closes (the ledger's), helpers
 --             (the charIds Bot.sendHelpers sent with it, #849 step 2) } } (one
 --             reading a turn: its first decision's), ending = { how = "taken" | "closed" |
 --             "left_map" | "killed_before_talk" | ... (the record's reason), turn (the last
@@ -351,7 +352,8 @@ function M.recorder()
     -- own price (`was`): a job dropped in reach, its way over the cap, is a forfeit, not a late
     -- arrival. Keys are read now, while the slots still hold who they held
     local holderOf = {}    -- goal key -> the slot id of its latest holder
-    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie" }
+    local PRICE = { "charId", "id", "chain", "turns", "chance", "loss", "hp", "admitted", "maxDie",
+                    "at" }
     local function plan(ev)
         if not ev.jobs or not ev.turn then return end
         local last = readings[#readings]
@@ -917,7 +919,8 @@ end
 -- The goals the earlier attempts lost and who held each (#849, R9 step 3: the prep's reading),
 -- soonest deadline first (then by key): { { key, x, y, turn (the earliest last turn any attempt
 -- could have it on), charId (its holder at the last reading of the latest attempt that lost it
--- with one), why (that loss's, M.jobWhy) } }. A goal taken, even by a unit that fell after
+-- with one), why (that loss's, M.jobWhy) } }; x, y are the goal's, or, for a recruit, where
+-- that holder was priced to meet him (its reading's `at`). A goal taken, even by a unit that fell after
 -- (`died`), is no loss of the goal's; one with no tile is left out (no start tile is nearer it).
 function M.lostGoals(memory) return memo("lostGoals", memory, compute.lostGoals) end
 function compute.lostGoals(memory)
@@ -937,7 +940,11 @@ function compute.lostGoals(memory)
                 for i = #(j.turns or {}), 1, -1 do
                     if j.turns[i].charId then last = j.turns[i] break end
                 end
-                if last and last.charId then g.charId, g.why = last.charId, e.why end
+                if last and last.charId then
+                    g.charId, g.why = last.charId, e.why
+                    -- a recruit walks: aim at where its holder was priced to meet him
+                    if last.at then g.x, g.y = last.at.x, last.at.y end
+                end
             end
         end
     end
