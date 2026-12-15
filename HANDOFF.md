@@ -13,15 +13,19 @@ and start a fresh instance; don't rely on auto-compaction.
 redesign, worked now) and the symptom groups #752, #753, #754; step 10 is #751. The day-by-day
 log that used to sit here is in this file's git history and on the issues.
 
-## Next session starts here (2026-12-14 evening; main is 30f61004 + HANDOFF commits)
+## Next session starts here (2026-12-14 night; main is 8adf5707 + HANDOFF commits)
 
 **The primary checkout is on main.** The stale `feat/764-playout-judge` is kept locally.
 
-**Do next: R9, a retry learns from its own failed jobs (#849, plan in its linked comment).**
-The fresh lap (v344, all four campaigns from the Prologue) showed Ch9 stuck on s4003 and s4007
-(12 attempts each, none clean), as v330-v332 were. It is not a regression: every lap misses the
-same goals there, and a retry never changes its setup (team identical in 558 of 558 retried pairs;
-41% of a failure repeats on the next try). Build #849's PRs in its order, then restart the lap. **Start with step 1, the job record** (timeline.lua + botrun.lua: setup, each job's holder, turn-by-turn state and how it was lost; changes no play; unit tests on a recorded Ch9 s4003 trace). Step 4 (the style) waits on the measure after steps 1-3: aggression shows no effect on clean rate today (#849's plan).
+**Running: the lap set from v344's four Ch9 starts (index 10) on the R9 bot** (`montecarlo.py
+resume --campaigns v344-cs-s4002,...,s4007 --chapter 10 --scout --jobs 4`, default tag = the bot
+version; log `/private/tmp/claude-501/s/193522558245/scratchpad/lap.log`). R9 steps 1-3 are merged:
+the job record (#850, ADR 0535), helpers for a lost goal (#851, ADR 0536), Formation starting a lost
+goal's holder nearest it (#852, ADR 0537). Ch9 s4003 attempts 1-3 replay: attempt 3 clean, the first
+for that seed (#849's comments). **The bar (Nicolas, 2026-12-14): if every campaign clears Ch9 clean
+within its attempts, run a full lap from the Prologue next.** A campaign that does not: read why
+first; the same cause again (holder forfeited or killed) means R9 is not done. Step 4 (the style)
+waits on this lap's measure (#849's plan).
 
 **Lap v344 was killed** (2026-12-14, Nicolas: R9 supersedes it). Its finished attempts are in
 `resume-runs.jsonl` and its saved chapter starts stay under `references/sim/vanilla/c25b145e3745/states/v344-cs-s400N/`.
