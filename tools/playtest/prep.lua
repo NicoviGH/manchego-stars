@@ -292,6 +292,47 @@ end
 M.TRAINEES_MAX = 5
 
 -- The team's level curve: the lower median of its units' experience levels (nil: no team).
+-- Formation (#849, R9 step 3): where a retry starts its units, from what the failed attempts
+-- lost. A player who saw a goal lost starts its holder on the start tile nearest it next time.
+-- For each goal `lost` names (Timeline.lostGoals: soonest deadline first), its last holder, when
+-- fielded and the game lets it move (not `fixed`, a force-deployed unit), gets the free start
+-- tile with the shortest march to the goal (`march(unit, goal, tile)`: its own movement costs,
+-- nil for no way), ties to the tile nearer the goal on the grid, then by tile. A holder already
+-- placed keeps its first goal's tile. `view` is the harness's Formation view ({ tiles, units }).
+-- -> { { charId, x, y } }, one per holder placed (it may already stand there).
+function M.formation(view, lost, march, fixed)
+    fixed = fixed or {}
+    local unitOf, taken = {}, {}
+    for _, u in ipairs(view.units) do
+        unitOf[u.charId] = u
+        if fixed[u.charId] then taken[u.x .. "," .. u.y] = true end
+    end
+    local out, placed = {}, {}
+    for _, g in ipairs(lost or {}) do
+        local u = g.charId and unitOf[g.charId]
+        if u and not fixed[u.charId] and not placed[u.charId] then
+            local best, bestKey
+            for _, t in ipairs(view.tiles) do
+                if not taken[t.x .. "," .. t.y] then
+                    local d = march(u, g, t)
+                    if d then
+                        local key = { d, math.abs(t.x - g.x) + math.abs(t.y - g.y), t.y, t.x }
+                        local i = 1
+                        while bestKey and i < #key and key[i] == bestKey[i] do i = i + 1 end
+                        if not bestKey or key[i] < bestKey[i] then best, bestKey = t, key end
+                    end
+                end
+            end
+            if best then
+                taken[best.x .. "," .. best.y] = true
+                placed[u.charId] = true
+                out[#out + 1] = { charId = u.charId, x = best.x, y = best.y, goal = g.key }
+            end
+        end
+    end
+    return out
+end
+
 function M.levelCurve(team)
     local levels = {}
     for _, u in ipairs(team) do levels[#levels + 1] = u.expLevel or u.level end

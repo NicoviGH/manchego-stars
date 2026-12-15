@@ -31,7 +31,8 @@
 --             group, forced } } (the prep's pick, the start's info.team), deployed (charIds, the
 --             deploy order), units = { { charId, x, y, items } } (each blue unit's start tile and
 --             bag, the first player phase), aggression, claims, trades, bag (botrun's records),
---             prep (campaign.lua's buys and supply, M.withPrep; nil in a botrun-only record) }
+--             prep (campaign.lua's buys, supply and Formation placements, M.withPrep; nil in a
+--             botrun-only record) }
 --   jobs      each goal the attempt had (#849): { key (M.goalKey: stable between attempts),
 --             kind, x, y, charId (a recruit's), turns = { { turn, charId (its holder: the unit
 --             whose chain took it, the first in a chain first), id, chain, turns (its player
@@ -50,7 +51,7 @@
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
 -- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
--- M.threats, M.lossesFrom, M.lessons);
+-- M.threats, M.lossesFrom, M.lessons, M.lostGoals);
 -- nothing else keeps a copy of what an earlier attempt saw.
 
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
@@ -588,7 +589,7 @@ end
 -- botrun never sees the prep, campaign.lua never reads a trace, and the record has one owner.
 function M.withPrep(timeline, prep)
     if timeline and timeline.setup and prep then
-        timeline.setup.prep = { buys = prep.buys, supply = prep.supply }
+        timeline.setup.prep = { buys = prep.buys, supply = prep.supply, formation = prep.formation }
     end
     return timeline
 end
@@ -910,6 +911,42 @@ function compute.lessons(memory)
             end
         end
     end
+    return out
+end
+
+-- The goals the earlier attempts lost and who held each (#849, R9 step 3: the prep's reading),
+-- soonest deadline first (then by key): { { key, x, y, turn (the earliest last turn any attempt
+-- could have it on), charId (its holder at the last reading of the latest attempt that lost it
+-- with one), why (that loss's, M.jobWhy) } }. A goal taken, even by a unit that fell after
+-- (`died`), is no loss of the goal's; one with no tile is left out (no start tile is nearer it).
+function M.lostGoals(memory) return memo("lostGoals", memory, compute.lostGoals) end
+function compute.lostGoals(memory)
+    local by, out = {}, {}
+    for _, tl in ipairs(attempts(memory)) do
+        for _, j in ipairs(tl.jobs or {}) do
+            local e = j.ending or {}
+            if e.how ~= "taken" and j.x and j.y then
+                local g = by[j.key]
+                if not g then
+                    g = { key = j.key, x = j.x, y = j.y }
+                    by[j.key] = g
+                    out[#out + 1] = g
+                end
+                if e.turn and (not g.turn or e.turn < g.turn) then g.turn = e.turn end
+                local last
+                for i = #(j.turns or {}), 1, -1 do
+                    if j.turns[i].charId then last = j.turns[i] break end
+                end
+                if last and last.charId then g.charId, g.why = last.charId, e.why end
+            end
+        end
+    end
+    table.sort(out, function(a, b)
+        if (a.turn or math.huge) ~= (b.turn or math.huge) then
+            return (a.turn or math.huge) < (b.turn or math.huge)
+        end
+        return a.key < b.key
+    end)
     return out
 end
 

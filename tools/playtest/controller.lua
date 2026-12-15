@@ -503,6 +503,28 @@ local RULES = {
         end,
     },
     {
+        -- The prep screen's Formation (prep_sallycursor.c): PrepMapMenu_OnFormation leaves the
+        -- map menu for the map, its lastCmd FORMATION, and PrepScreenProc_MapIdle reads the
+        -- cursor there (A on a unit starts the swap); PrepScreen_UnitSwapIdle is the swap's
+        -- tile pick (A on a start tile places it). Below map_fade: MapIdle reads no key while
+        -- the map fades. Only with no prep menu up: the map menu is the prep_menu rule's.
+        name = "prep_formation",
+        check = function(observation)
+            if not proc(observation, "sally") then return rejected("sally proc absent") end
+            if proc(observation, "prep_menu") then return rejected("the prep menu is up") end
+            if idleIs(observation, "sally", "prep_swap_idle") then
+                return matched("prep_formation_swap", "sally in PrepScreen_UnitSwapIdle")
+            end
+            if idleIs(observation, "sally", "prep_map_idle") then
+                if observation.sally and observation.sally.formation then
+                    return matched("prep_formation", "sally in PrepScreenProc_MapIdle, lastCmd FORMATION")
+                end
+                return matched("transition", "sally in PrepScreenProc_MapIdle, not on Formation", true)
+            end
+            return rejected("sally is in neither Formation callback")
+        end,
+    },
+    {
         -- The shop's item list (gProcScr_Shop in Shop_Loop_BuyKeyHandler, bmshop.c). Its
         -- greeting, price and convoy prompts are talk choices and dialogue, named above; this is
         -- the list between them. Below the prompts (a save or intro screen outranks a proc blocked under it), above
@@ -751,12 +773,48 @@ function M.legalActions(observation)
         if observation.prep.on_start == "prep_main_fight" then
             add(actions, "fight", "START", "prep.on_start")
         end
+        -- B is PrepScreenMenu_OnBPress, Check Map: the way to Formation (never an exit)
+        if observation.prep.on_b == "prep_main_check_map" then
+            add(actions, "check_map", "B", "prep.on_b")
+        end
         for _, item in ipairs(observation.prep.items or {}) do
             if prepEnabled(item) and item.index == 0 and item.effect == "prep_pick_units" then
                 add(actions, "pick_units", observation.prep.current == item.slot and "A" or nil,
                     "prep.command.index=0", item.slot)
             end
         end
+    elseif state == "prep_map_menu" then
+        -- PrepMenu_CtrlLoop: UP/DOWN walk the rows (and wrap), A runs the row under the hand,
+        -- B is PrepMapMenu_OnBPress (back to the main menu). START (the map menu's Fight) is
+        -- not offered: prep is left through the main menu's (driveThroughPrep)
+        local prep = observation.prep
+        if #prep.items > 1 then
+            add(actions, "prep_previous", "UP", "prep.current")
+            add(actions, "prep_next", "DOWN", "prep.current")
+        end
+        for _, item in ipairs(prep.items) do
+            if prepEnabled(item) and item.effect == "prep_formation" then
+                add(actions, "formation", prep.current == item.slot and "A" or nil,
+                    "prep.command=prep_formation", item.slot)
+            end
+        end
+        if prep.on_b == "prep_map_back" then add(actions, "prep_map_back", "B", "prep.on_b") end
+    elseif state == "prep_formation" then
+        -- PrepScreenProc_MapIdle on Formation: A on a unit the player moves starts its swap; B
+        -- opens the map menu again
+        addCursorActions(actions, observation.cursor)
+        local c = observation.cursor
+        if c and c.unit_select_kind == "control" then
+            add(actions, "formation_pick", "A", "cursor.unit_select_kind")
+        end
+        add(actions, "formation_menu", "B", "sally.map_idle")
+    elseif state == "prep_formation_swap" then
+        -- PrepScreen_UnitSwapIdle: A places the unit only on a start tile (gMapRangeSigned set,
+        -- Prep_ShowDeployableTiles); elsewhere it buzzes. B cancels the swap
+        addCursorActions(actions, observation.cursor)
+        local c = observation.cursor
+        if c and c.start_tile then add(actions, "formation_place", "A", "cursor.start_tile") end
+        add(actions, "formation_cancel", "B", "sally.swap_idle")
     elseif state == "prep_pick_units" then
         -- ProcPrepUnit_Idle (prep_unitselect.c) walks a TWO-COLUMN list, and its bounds are
         -- reproduced here rather than approximated: LEFT only from an odd index, RIGHT only

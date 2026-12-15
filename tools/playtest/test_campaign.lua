@@ -92,7 +92,15 @@ local function fakeGame(o)
             g.arms, g.gives = arms, gives
             return o.chapters[g.at].needs or { demands = {}, answers = {}, strength = {} }
         end,
-        deploy = function(ids) g.deployed[#g.deployed + 1] = ids; return true end,
+        -- Formation (#849): an `arrange` is run on o.view (the harness's Formation view) and
+        -- its placements handed back, as harness.lua's api.deploy does
+        deploy = function(ids, arrange)
+            g.deployed[#g.deployed + 1] = ids
+            g.arranged = g.arranged or {}
+            g.arranged[#g.arranged + 1] = arrange and arrange(o.view) or false
+            return true, arrange and g.arranged[#g.arranged] or nil
+        end,
+        sight = function() return o.sight end,
         gold = function() return o.gold or 0 end,
         stock = function() return o.stock or {} end,
         buy = function(p)
@@ -144,7 +152,7 @@ local function fakeGame(o)
                      deaths = deaths, trace = "t" .. g.attempt,
                      -- botrun's timeline of the attempt, tagged by its number
                      timeline = { tag = g.attempt, units = {}, deaths = {}, closings = {},
-                                  items = {}, setup = {} },
+                                  items = {}, setup = {}, jobs = o.jobs },
                      clear = { won = won, lost = deaths,
                                recruits_missing = out == "spoiled" and { 0x30 } or {},
                                rewards_missing = {} } }
@@ -1265,6 +1273,35 @@ local function test_a_retry_is_given_the_earlier_timelines()
     check(alone.plays[1].style.memory, nil, "a pool attempt k has no earlier result to remember")
 end
 test_a_retry_is_given_the_earlier_timelines()
+
+-- R9 step 3 (#849): a retry's prep starts each goal an earlier attempt lost with its holder on
+-- the start tile it marches to soonest (Bot.formation, through the harness's Formation); the
+-- first attempt asks for none; the placements ride on the timeline's setup.
+local function test_a_retry_starts_a_lost_goals_holder_nearest_it()
+    local lost = { { key = "visit:9,0", kind = "visit", x = 9, y = 0, turns = { { turn = 3, charId = 0x04 } },
+                     ending = { how = "closed", turn = 5, why = "late" } } }
+    local g = fakeGame { cap = 3, chapters = { { id = 1, outcomes = { "lost", "won" } } }, jobs = lost,
+        view = { tiles = { { x = 0, y = 0 }, { x = 1, y = 0 }, { x = 4, y = 0 } },
+                 units = { { charId = 0x01, x = 4, y = 0 }, { charId = 0x02, x = 1, y = 0 },
+                           { charId = 0x04, x = 0, y = 0 } } },
+        -- the march: the grid's distance to the goal
+        sight = { march = function(_, goal)
+            local f = {}
+            for y = 0, 3 do
+                f[y] = {}
+                for x = 0, 9 do f[y][x] = math.abs(x - goal.x) + math.abs(y - goal.y) end
+            end
+            return f
+        end } }
+    Campaign.run(g.api)
+    check(g.arranged[1], false, "attempt 1 has nothing lost: no Formation")
+    local p = g.arranged[2] and g.arranged[2][1]
+    -- (4,0) is the nearest start tile, but the forced lord stands on it: the game will not move him
+    check(p and string.format("0x%02X %d,%d", p.charId, p.x, p.y), "0x04 1,0",
+          "the retry starts the lost goal's holder on the nearest start tile it may take")
+    check(g.arranged[2] and #g.arranged[2], 1, "only the holder is placed")
+end
+test_a_retry_starts_a_lost_goals_holder_nearest_it()
 
 -- #765 review: a failed attempt whose record has no timeline is a crash, never a retry with a
 -- smaller memory and nothing said.

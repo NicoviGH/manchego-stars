@@ -541,6 +541,28 @@ do
     check(h and #h .. " " .. h[1], "1 13", "the record keeps a reading's helpers by character")
 end
 
+-- R9 step 3 (#849): the goals the failed attempts lost, soonest deadline first, each with the
+-- holder of its latest loss
+do
+    local function job(key, x, y, how, turn, holders, why)
+        local turns = {}
+        for i, c in ipairs(holders) do turns[i] = { turn = i, charId = c or nil } end
+        return { key = key, x = x, y = y, turns = turns, ending = { how = how, turn = turn, why = why } }
+    end
+    local L = Timeline.lostGoals({ attempts = {
+        { jobs = { job("visit:1,1", 1, 1, "closed", 7, { 2 }, "late"),
+                   job("visit:3,3", 3, 3, "taken", 4, { 5 }),
+                   job("recruit:18", 6, 6, "taken", 9, { 4 }) } },
+        { jobs = { job("visit:1,1", 1, 1, "closed", 6, { 2, 9, false }, "forfeited"),
+                   job("visit:5,5", 5, 5, "closed", 3, { 6 }, "holder_died"),
+                   job("visit:8,8", nil, nil, "closed", 2, { 7 }) } } } })
+    local said = {}
+    for _, g in ipairs(L) do said[#said + 1] = g.key .. "@" .. g.turn .. ">" .. tostring(g.charId) end
+    check(table.concat(said, " "), "visit:5,5@3>6 visit:1,1@6>9",
+          "lostGoals: soonest first, the latest loss's last holder; taken and tileless goals left out")
+    check(L[2].why, "forfeited", "lostGoals: the latest loss's cause")
+end
+
 -- the recorded Ch9 witness (v344 s4003 attempt 1, #849): Tana alone to the (11,15) village, cut to
 -- 2 HP on the way and the village given up in reach; Franz to Amelia, cut to 1 HP, and she left
 do
