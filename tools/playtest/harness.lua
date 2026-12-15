@@ -4893,6 +4893,8 @@ INSPECT.campaignApi = function(game, Campaign)
         -- the draws restart at each chapter start from (seed, chapter), so a resumed or pooled
         -- attempt draws what the whole campaign would have drawn there
         seed = function(ch) math.randomseed(seed, ch) end,
+        -- the game's own reads at the prep screen: Formation's march to a lost goal (#849)
+        sight = function() return INSPECT.loadSight().new(INSPECT.sightApi()) end,
         gold = INSPECT.spendableGold,
         emit = function(line) log(line); io.stdout:write(line .. "\n"); io.stdout:flush() end,
         log = log,

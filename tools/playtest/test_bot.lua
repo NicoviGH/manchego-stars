@@ -3697,6 +3697,14 @@ do
     h = ctx.exploreGoal[0x03]
     check(h and h.helps .. " " .. h.x .. "," .. h.y, "recruit:64 6,2",
           "help: an unheld recruit's helper goes to his soonest meeting")
+    -- once he has joined (a blue unit now), his recruit is no goal: nobody helps it, he least of all
+    ctx = run(nil)
+    ctx.style = { memory = { attempts = {
+        { jobs = { { key = "recruit:3", ending = { how = "killed_before_talk" } } } } } } }
+    B.sendHelpers(ctx)
+    local sent = 0
+    for id, g in pairs(ctx.exploreGoal) do if g.helps then sent = sent + 1 end end
+    check(sent, 0, "help: a recruit who has joined is no goal to help")
 end
 
 -- test_formation_starts_each_lost_goals_holder_nearest_it (#849, R9 step 3): Bot.formation over
