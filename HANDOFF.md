@@ -26,7 +26,7 @@ set from v344's Ch9 saves cleared Ch9 clean on all four campaigns (s4005 attempt
 attempt 3, s4002 attempt 4; v344 had none clean in 12 on s4003 and s4007), Nicolas's bar for a full
 lap. That set was stopped in Ch10 (its campaigns are `v347-v344-cs-s400N`, left off the dashboard).
 Step 4 (the style) waits on this lap's measure (#849's plan). The dashboard ("FE8 bot laps") shows
-only v344 and v347 now: rebuild with `lapview.py`, copy `lapview/laps.json` to this session's
+only the army-growth lap (g764) and v347 now (Nicolas, 2026-12-15): rebuild with `lapview.py`, copy `lapview/laps.json` to this session's
 scratchpad, upload it to the artifact and point the `laps` dataset at the new blob.
 
 **Lap v344 was killed** (2026-12-14, Nicolas: R9 supersedes it). Its finished attempts are in
