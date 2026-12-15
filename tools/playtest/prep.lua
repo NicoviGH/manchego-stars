@@ -525,25 +525,60 @@ end
 -- M.SPARE is half a weapon (Nicolas, 2026-11-15, to be tuned if it costs): at one whole, a unit
 -- that had spent one use (an Elfire at 29 of 30) bought a spare at every chapter start.
 M.SPARE = 0.5
-local function shortfall(items, t, offered)
-    local held, need = 0, offered
+
+-- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
+local function healOf(x, charId)
+    local h = x.heal
+    if type(h) == "table" then h = h[charId] end
+    return h or 0
+end
+
+-- The HP a staff heals `charId` (the harness's INSPECT.healOf): a bag's or a stock's own read
+-- (healOf), else the convoy's per-unit read (api.convoy's `for`); 0 for a staff the bot heals no
+-- ally with (a Torch, a Barrier, a Latona: not Sight.HEAL_STAVES) and for anything that is no
+-- staff.
+local function staffHeals(it, charId)
+    if not it.staff then return 0 end
+    local h = healOf(it, charId)
+    if h == 0 then h = forUnit(it, charId).heal or 0 end
+    return h
+end
+
+-- Whether `it` counts toward type `t` for `charId`: every item of the type, but for staves only
+-- one that heals. A healer's staff stock is its heals: a Torch at 10 uses beside a Mend at 6 of
+-- 20 read as 16 staff uses, so the healer never took the convoy's Physic, and her Mend ran out on
+-- turn 14 of a 37-turn Ch21 (vanilla s4003 a11, lap v347; Ephraim sat at 3 HP for 17 turns).
+local function counts(it, t, charId)
+    return it.type == t and (t ~= "staff" or staffHeals(it, charId) > 0)
+end
+
+-- `charId`: the holder, for whether its staves heal (counts).
+-- For staves the one full staff is the healer's own (the fewest full uses among the healing
+-- staves it holds), not the fewest on offer: a Latona or a Rescue holds 3 uses, and a bar of
+-- 1.5 uses leaves a Mend at 6 of 20 never short.
+local function shortfall(items, t, offered, charId)
+    local held, need, own = 0, offered, nil
     for _, it in ipairs(items) do
-        if it.type == t and usableWeapon(it) then
+        if counts(it, t, charId) and usableWeapon(it) then
             held = held + it.uses
-            need = math.min(need, it.maxUses or need)
+            if t == "staff" then
+                own = math.min(own or math.huge, it.maxUses or offered)
+            else
+                need = math.min(need, it.maxUses or need)
+            end
         end
     end
-    return need * M.SPARE - held
+    return (own or need) * M.SPARE - held
 end
 
 -- The weapon or staff types among `list` (stock entries or convoy items) the unit can use
--- (usable(x): the game's can-use for it), in name order, that it is short of (shortfall), and
--- by how many uses each: one owner for what the shop buys and the convoy gives, one item of
--- each.
+-- (usable(x): the game's can-use for it; a staff only if it heals the unit: counts), in name
+-- order, that it is short of (shortfall), and by how many uses each: one owner for what the
+-- shop buys and the convoy gives, one item of each. `u.charId`: the unit (counts' heal read).
 local function lackedTypes(u, list, usable)
     local types, full = {}, {}
     for _, x in ipairs(list) do
-        if x.type ~= nil and usable(x) then
+        if x.type ~= nil and usable(x) and counts(x, x.type, u.charId) then
             if not full[x.type] then types[#types + 1] = x.type end
             full[x.type] = math.min(full[x.type] or math.huge, fullUses(x))
         end
@@ -551,7 +586,7 @@ local function lackedTypes(u, list, usable)
     table.sort(types)
     local out, gap = {}, {}
     for _, t in ipairs(types) do
-        local short = shortfall(u.items or {}, t, full[t])
+        local short = shortfall(u.items or {}, t, full[t], u.charId)
         if short > 0 then
             out[#out + 1] = t
             gap[t] = short
@@ -661,7 +696,7 @@ local function wants(u, stock, cheap)
     local lacked = {}
     for _, t in ipairs(lackedTypes(u, stock, usable)) do
         lacked[t] = true
-        out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and s.type == t end)
+        out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and counts(s, t, u.charId) end)
     end
     -- A skirmish fighter (`cheap`, M.fighters) holding a type only in costly weapons is sold a
     -- cheap one of it (cheapWants): M.unarm then puts the costly ones away. A unit already short
@@ -695,13 +730,6 @@ local function weaponValue(x)
     return (x.might or 0) * (x.hit or 0) / 100 * (1 + 2 * (x.crit or 0) / 100)
 end
 M.weaponValue = weaponValue
-
--- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
-local function healOf(x, charId)
-    local h = x.heal
-    if type(h) == "table" then h = h[charId] end
-    return h or 0
-end
 
 -- What the next chapter's essentials will want again: one chapter's worth, what this stop's
 -- own cost (`spent`, at the price the purse paid: the Vulneraries and weapons it had to
@@ -1086,7 +1114,7 @@ end
 
 local function asHeld(it, charId)
     local h, f = Board.copy(it), forUnit(it, charId)
-    h.usable, h.promotes, h.gains = f.usable, f.promotes, f.gains
+    h.usable, h.promotes, h.gains, h.heal = f.usable, f.promotes, f.gains, f.heal
     return h
 end
 
@@ -1150,7 +1178,7 @@ end
 local function takeWeapons(L, party)
     for _, u in ipairs(unarmedFirst(party, function(v) return L.armed(v.charId) end)) do
         local function usable(it) return usableFor(it, u.charId) end
-        local types, gap = lackedTypes({ items = L.bags[u.charId] }, L.pool, usable)
+        local types, gap = lackedTypes({ charId = u.charId, items = L.bags[u.charId] }, L.pool, usable)
         for _, t in ipairs(types) do
             local best, bestKey
             -- one whose uses end the shortage first, then the highest rank, then the most uses
@@ -1158,7 +1186,7 @@ local function takeWeapons(L, party)
                 return { it.uses >= gap[t] and 1 or 0, it.rank or 0, it.uses }
             end
             for i, it in ipairs(L.pool) do
-                if it.type == t and usable(it) and (not best or keyBeats(key(it), bestKey)) then
+                if counts(it, t, u.charId) and usable(it) and (not best or keyBeats(key(it), bestKey)) then
                     best, bestKey = i, key(it)
                 end
             end
@@ -2026,7 +2054,9 @@ function M.fullBag(held, new, convoyFull)
         for _, w in ipairs(same) do with[#with + 1] = w end
         -- short of the type (the shop's and the convoy's own test, rule B), or it adds reach
         -- or bonus damage
-        if shortfall(held, new.type, fullUses(new)) > 0 or special(new, with) then
+        -- (a staff that heals nothing answers no healer's shortage: counts; a bag item's heal is
+        -- its holder's read, so no charId)
+        if (counts(new, new.type) and shortfall(held, new.type, fullUses(new)) > 0) or special(new, with) then
             wanted = true
         else
             for _, w in ipairs(same) do

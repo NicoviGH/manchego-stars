@@ -2862,7 +2862,7 @@ end
 
 local function test_arms_is_the_shops_spend_order()
     local sword = { item = 0x10, price = anyone(400), type = "sword", maxUses = 46 }
-    local staff = { item = 0x4B, price = anyone(600), type = "staff", maxUses = 30 }
+    local staff = { item = 0x4B, price = anyone(600), staff = true, type = "staff", maxUses = 30, heal = anyone(20) }
     local function lacking(id, canUse)
         return unitOf(id, id, 1, { canUse = canUse })
     end
@@ -2910,7 +2910,7 @@ local function test_shop_arms_by_usable_items_with_uses_left()
 
     local stock = {
         { item = 0x6C, price = anyone(300), vulnerary = true },
-        { item = 0x4B, price = anyone(600), type = "staff", maxUses = 30 },
+        { item = 0x4B, price = anyone(600), staff = true, type = "staff", maxUses = 30, heal = anyone(20) },
         { item = 0x4D, price = anyone(900), type = "anima", maxUses = 40 },
         { item = 0x20, price = anyone(400), type = "lance", maxUses = 45 },
     }
@@ -2925,7 +2925,8 @@ local function test_shop_arms_by_usable_items_with_uses_left()
     check(flat(B.shop(10000, stock, { healer })), "1:75", "a healer with no staff buys one")
     check(B.armed(healer), false, "a healer with no staff is not armed")
     check(csv(idsOf(B.arms(10000, stock, { healer })[0x01])), "75", "the pick is told what arms it")
-    healer.items[#healer.items + 1] = { kind = "weapon", id = 0x4B, type = "staff", usable = true, uses = 30 }
+    healer.items[#healer.items + 1] = { kind = "weapon", id = 0x4B, staff = true, type = "staff", usable = true,
+                                        uses = 30, heal = 20 }
     check(flat(B.shop(10000, stock, { healer })), "", "a healer with a full staff buys none")
     check(B.armed(healer), true, "a healer with a staff is armed")
     check(B.arms(10000, stock, { healer })[0x01], nil, "an armed unit needs nothing")
@@ -3114,6 +3115,44 @@ local function test_a_spare_from_another_bag_arms_the_unarmed()
         "supply: a staff-only unit takes a spare fighting weapon")
 end
 test_a_spare_from_another_bag_arms_the_unarmed()
+
+-- #754 (vanilla Ch21 s4003 a11, lap v347): L'Arachel (0x19) came with a Mend at 6 of 20 and a
+-- Torch at 10; the convoy held a Physic, a Latona, a Rescue and a full Mend. Every staff counted
+-- toward her stock (16 uses) against a bar of half the convoy's fewest full uses (Latona, Rescue:
+-- 3), so she took nothing, her Mend ran out on turn 14 and Ephraim sat at 3 HP for 17 turns.
+-- A healer's stock is the staves that heal it, its bar half its own staff. Fails without counts.
+local function test_a_healer_short_of_heals_takes_the_convoys_staff()
+    local function staff(id, rank, uses, maxUses, heal, holder)
+        local f = { [0x19] = { usable = true, heal = heal }, [0x13] = { usable = true, heal = heal } }
+        local it = { kind = "weapon", staff = true, id = id, type = "staff", rank = rank, uses = uses,
+                     maxUses = maxUses, ["for"] = f }
+        if holder then it.usable, it.heal = true, heal end
+        return it
+    end
+    local function acts(l)
+        local out = {}
+        for _, a in ipairs(l) do out[#out + 1] = string.format("%s %d:%X", a.act, a.unit, a.item) end
+        return table.concat(out, ", ")
+    end
+    local MEND, PHYSIC, LATONA, RESCUE, TORCH, BARRIER, HEAL = 0x4C, 0x4E, 0x8C, 0x55, 0x56, 0x59, 0x4B
+    local function convoy()
+        return { staff(PHYSIC, 3, 15, 15, 10), staff(LATONA, 4, 3, 3, 52), staff(RESCUE, 3, 3, 3, nil),
+                 staff(MEND, 2, 20, 20, 20) }
+    end
+    local larachel = unitOf(0x19, 0x19, 10, { items = { staff(MEND, 2, 6, 20, 20, true),
+                                                        staff(TORCH, 2, 10, 10, nil, true) } })
+    check(acts(B.supply({ larachel }, convoy(), {})), "take 25:4E",
+        "supply: a healer with a Mend at 6 of 20 and a Torch takes the convoy's Physic")
+    -- her own staff full: not short, whatever the Torch and the 3-use staves on offer
+    local fresh = unitOf(0x19, 0x19, 10, { items = { staff(MEND, 2, 20, 20, 20, true),
+                                                     staff(TORCH, 2, 10, 10, nil, true) } })
+    check(acts(B.supply({ fresh }, convoy(), {})), "", "supply: a healer with a full Mend takes none")
+    -- a staff that heals nothing is no healer's stock (Artur, 0x13, Ch21x s4005: a Barrier only)
+    local artur = unitOf(0x13, 0x13, 10, { items = { staff(BARRIER, 3, 10, 15, nil, true) } })
+    check(acts(B.supply({ artur }, { staff(HEAL, 1, 30, 30, 15), staff(TORCH, 2, 10, 10, nil) }, {})),
+        "take 19:4B", "supply: a unit holding only a Barrier takes a staff that heals, not the Torch")
+end
+test_a_healer_short_of_heals_takes_the_convoys_staff()
 
 -- Bot.unarm's keeper is the strongest unit holding a weapon that fights: a staff-only unit is
 -- no keeper (it would fight with no weapon, and held() counts no staff). Fails when the keeper
@@ -3509,6 +3548,18 @@ do
           "bag: a lance near breaking takes a full one of its rank")
     check(F({ lance(1), heal(), key, gem, heal() }, lance(1)), 0,
           "bag: a full lance takes no duplicate")
+    -- a healer's shortage is of staves that heal (#754): a Mend at 6 of 20 wants a full Mend,
+    -- not a Torch (fails without counts: a Torch read as staff uses answered the shortage)
+    local function stf(uses, o)
+        local it = { kind = "weapon", staff = true, type = "staff", rank = 1, usable = true, uses = uses,
+                     maxUses = 20, heal = 20 }
+        for k, v in pairs(o or {}) do it[k] = v end
+        return it
+    end
+    check(F({ stf(6), heal(), key, gem, heal() }, stf(20)), 4, "bag: a Mend near breaking takes a full one")
+    local torch = stf(10, { maxUses = 10 })
+    torch.heal = nil
+    check(F({ stf(6), heal(), key, gem, heal() }, torch), 0, "bag: a Torch answers no healer's shortage")
     check(F({ lance(1), heal(), key, gem, lance(2) }, { kind = "other", use = "seal" }), 0,
           "bag: a seal goes")
     -- a seal or booster its holder can use is kept in hand (Bot.uses spends it): wanted when
