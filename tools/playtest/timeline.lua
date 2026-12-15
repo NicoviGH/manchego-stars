@@ -377,7 +377,8 @@ function M.recorder()
             local m = march[j.id]
             return { charId = j.charId, id = j.id, chain = j.chosen, turns = j.turns,
                      chance = j.chance, loss = j.loss, hp = hp[j.id],
-                     admitted = m and m.admitted, maxDie = m and m.max_die }
+                     admitted = m and m.admitted, maxDie = m and m.max_die,
+                     at = j.at and { x = j.at.x, y = j.at.y } or nil }
         end
         local own = {}       -- goal key -> { [slot id] = that unit's price row }
         for _, j in ipairs(ev.jobs) do
@@ -928,23 +929,23 @@ function compute.lostGoals(memory)
     for _, tl in ipairs(attempts(memory)) do
         for _, j in ipairs(tl.jobs or {}) do
             local e = j.ending or {}
-            if e.how ~= "taken" and j.x and j.y then
+            local last
+            for i = #(j.turns or {}), 1, -1 do
+                if j.turns[i].charId then last = j.turns[i] break end
+            end
+            -- a recruit walks: aim at where its holder was priced to meet him (a recruit's job
+            -- has no tile of its own); anything else at its own tile
+            local at = last and last.at or (j.x and j.y and { x = j.x, y = j.y })
+            if e.how ~= "taken" and at then
                 local g = by[j.key]
                 if not g then
-                    g = { key = j.key, x = j.x, y = j.y }
+                    g = { key = j.key }
                     by[j.key] = g
                     out[#out + 1] = g
                 end
+                g.x, g.y = at.x, at.y
                 if e.turn and (not g.turn or e.turn < g.turn) then g.turn = e.turn end
-                local last
-                for i = #(j.turns or {}), 1, -1 do
-                    if j.turns[i].charId then last = j.turns[i] break end
-                end
-                if last and last.charId then
-                    g.charId, g.why = last.charId, e.why
-                    -- a recruit walks: aim at where its holder was priced to meet him
-                    if last.at then g.x, g.y = last.at.x, last.at.y end
-                end
+                if last then g.charId, g.why = last.charId, e.why end
             end
         end
     end
