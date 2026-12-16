@@ -4666,6 +4666,12 @@ INSPECT.itemsLine = function(list)
     return table.concat(out, " ")
 end
 
+-- Whether item `id` is a staff (IA_STAFF): the one read of the bit, itemFacts' and healOf's.
+INSPECT.isStaff = function(id)
+    local data = SYM.gItemData + id * BOARD.ITEMDATA_STRIDE
+    return (ru32(data + INSPECT.CAMPAIGN.ITEM_ATTRIBUTES) & INSPECT.BAG.IA_STAFF) ~= 0
+end
+
 -- An item's own facts, whoever holds it (the one read of the item's data; unitItemFacts adds
 -- what a unit changes): a weapon or staff -- kind "weapon", its type (a staff's is "staff"),
 -- rank, full uses, reach and effectiveness list -- which item is the Vulnerary, and whether it
@@ -4677,7 +4683,7 @@ INSPECT.itemFacts = function(id)
     local facts = { id = id, vulnerary = id == C.VULNERARY or nil, use = K.USE[id] }
     if (ru32(data + C.ITEM_ATTRIBUTES) & (C.IA_WEAPON | K.IA_STAFF)) ~= 0 then
         facts.kind = "weapon"
-        facts.staff = (ru32(data + C.ITEM_ATTRIBUTES) & K.IA_STAFF) ~= 0 or nil
+        facts.staff = INSPECT.isStaff(id) or nil
         facts.type = C.WEAPON_TYPES[ru8(data + C.ITEM_TYPE)]
         facts.rank = ru8(data + K.ITEM_RANK)
         facts.maxUses = ru8(data + K.ITEM_MAX_USES)
@@ -4726,14 +4732,26 @@ INSPECT.sellPrice = function(call, value)
     return call(SYM.IsItemSellable, { value }) ~= 0 and call(SYM.GetItemSellPrice, { value }) or nil
 end
 
+-- The HP item `value` (id | uses << 8) heals the unit at `unitAddr`, nil for none: the game's
+-- GetUnitItemHealAmount, but a staff only if it is one the bot heals an ally with
+-- (Sight.HEAL_STAVES). The game adds its holder's power for ANY staff, so a Torch read as a 7-HP
+-- heal and a healer holding a Mend at 6 of 20 and a Torch was never short of heals (#754,
+-- vanilla Ch21 s4003 lap v347). The one heal read of an item: unitItemFacts and the shop's.
+INSPECT.healOf = function(call, unitAddr, value)
+    -- the staff bit alone, not every item fact: this runs once per buyer and item
+    local id = value & 0xFF
+    if INSPECT.isStaff(id) and not INSPECT.loadSight().HEAL_STAVES[id] then return nil end
+    local h = call(SYM.GetUnitItemHealAmount, { unitAddr, value })
+    return h > 0 and h or nil
+end
+
 INSPECT.unitItemFacts = function(call, unitAddr, item, rosterRead)
     local K = INSPECT.BAG
     local f = INSPECT.itemFacts(item.id)
     local data = SYM.gItemData + item.id * BOARD.ITEMDATA_STRIDE
     local value = item.id | (item.uses << 8)
     f.uses = item.uses
-    local healed = call(SYM.GetUnitItemHealAmount, { unitAddr, value })
-    f.heal = healed > 0 and healed or nil
+    f.heal = INSPECT.healOf(call, unitAddr, value)
     if f.kind == "weapon" then
         local check = f.staff and SYM.CanUnitUseStaff or SYM.CanUnitUseWeapon
         f.usable = call(check, { unitAddr, value }) ~= 0
@@ -4951,8 +4969,7 @@ INSPECT.campaignApi = function(game, Campaign)
                 s.price, s.opens, s.heal = {}, {}, {}
                 for _, u in ipairs(buyers) do
                     -- the HP it heals this buyer (a staff's depends on the buyer's Pow)
-                    local h = call(SYM.GetUnitItemHealAmount, { u.addr, item })
-                    s.heal[u.charId] = h > 0 and h or nil
+                    s.heal[u.charId] = INSPECT.healOf(call, u.addr, item)
                     s.price[u.charId] = call(SYM.GetItemPurchasePrice, { u.addr, item })
                     s.opens[u.charId] = opens(u.addr, { id = s.item, uses = item >> 8 })
                 end
@@ -4963,6 +4980,14 @@ INSPECT.campaignApi = function(game, Campaign)
     end
     api.roster = function()
         local us, stock = units(), stockItems(chapter())
+        -- the convoy's staves (prep's M.reachHealer reads which a unit could heal from afar
+        -- with): none without convoy access
+        local stored = {}
+        if INSPECT.gameCalls(function(call) return call(SYM.HasConvoyAccess, {}) end) ~= 0 then
+            for _, c in ipairs(INSPECT.convoyItems()) do
+                if INSPECT.isStaff(c.id) then stored[#stored + 1] = c end
+            end
+        end
         return INSPECT.gameCalls(function(call)
             local out = {}
             for _, u in ipairs(us) do
@@ -4992,6 +5017,12 @@ INSPECT.campaignApi = function(game, Campaign)
                 end
                 for _, held in ipairs(u.items) do
                     e.items[#e.items + 1] = INSPECT.unitItemFacts(call, u.addr, held, true)
+                end
+                -- the convoy's staves it can use, as it would hold them (its heal, their range)
+                e.stored = {}
+                for _, c in ipairs(stored) do
+                    local f = INSPECT.unitItemFacts(call, u.addr, c, true)
+                    if f.usable then e.stored[#e.stored + 1] = f end
                 end
                 out[#out + 1] = e
             end
@@ -5058,6 +5089,9 @@ INSPECT.campaignApi = function(game, Campaign)
     end
     -- The team caps (team_groups.py, carried in PT_CAMPAIGN): class id -> group, and maxima.
     api.teamGroups = function() return cfg.groups or {}, cfg.maxima or {} end
+    -- the staves the bot heals an ally with (Sight.HEAL_STAVES, its one owner): a retry's read of
+    -- a healer whose staves ran dry (Timeline.driedHealers)
+    api.healStaves = function() return INSPECT.loadSight().HEAL_STAVES end
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
@@ -5752,7 +5786,8 @@ INSPECT.campaignApi = function(game, Campaign)
                 local f = {}
                 for _, u in ipairs(all) do
                     local x = facts(u.addr, it)
-                    f[u.charId] = { usable = x.usable, promotes = x.promotes, gains = x.gains,
+                    -- heal: the HP a staff heals this unit (prep's counts: a healer's stock)
+                    f[u.charId] = { usable = x.usable, promotes = x.promotes, gains = x.gains, heal = x.heal,
                                     -- which lock it opens for this unit (Bot.supply's key take)
                                     opens = opens(u.addr, it) }
                 end

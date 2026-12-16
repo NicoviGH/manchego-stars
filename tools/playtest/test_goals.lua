@@ -348,6 +348,17 @@ do
         "objective:1"), nil, "objective: none without a tile (Survive)")
 end
 
+-- TestObjectiveGoalsSkipAHealer: a unit whose goal (ctx.goalOf) is a heal goal (ADR 0540) has no
+-- objective goal: the goal of a unit has one owner.
+do
+    local board = { units = { blue(1, 0, 0), blue(2, 1, 0) }, turn = 1 }
+    local goals = Goals.list(board, fakeSight(), {}, {
+        objectiveTile = function() return { x = 6, y = 6 } end,
+        goalOf = function(u) return u.id == 1 and { x = 0, y = 0, heal = 2 } or { x = 6, y = 6 } end })
+    check(find(goals, "objective:1"), nil, "heal goal: the healer has no objective goal")
+    check(find(goals, "objective:2") ~= nil, true, "heal goal: the other unit keeps its own")
+end
+
 -- TestEveryStepCounts: a step that leaves the whole turns the same still raises the chance.
 do
     local board = { units = { blue(1, 0, 0) }, turn = 1 }

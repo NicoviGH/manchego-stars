@@ -264,6 +264,36 @@ function M.team(t)
     -- ahead of the fill, while a slot is left
     local dancer = best(function(c) return c.refresher and 1 or 0 end)
     if dancer then take(dancer, { why = "dance" }) end
+    -- a second healer, ahead of the fill, while a slot is left (ADR 0539). The fill ranks by
+    -- strength on an enemy class, so a healer past the one the map demands never got a slot:
+    --   a. one that heals from afar (M.reachHealer: a Physic), when no fielded unit does: the
+    --      guides bring two healers to the late maps (docs/research 0017: Ch19, the final), and
+    --      a Physic reaches the wounded lord the fight left far off (Nicolas, 2026-12-15: "worth
+    --      more or as much as a good fighter");
+    --   b. on a retry, any healer, when an earlier attempt's healer ran its staves dry
+    --      (Timeline.driedHealers) and fewer than two healers are fielded.
+    local byChar = {}
+    for _, u in ipairs(roster) do byChar[u.charId] = u end
+    local function fielded(test)
+        local n = 0
+        for _, id in ipairs(deploy) do
+            if test(byChar[id]) then n = n + 1 end
+        end
+        return n
+    end
+    if fielded(M.reachHealer) == 0 then
+        local reacher = best(function(c) return M.reachHealer(c) and 1 or 0 end)
+        if reacher then take(reacher, { why = "reach heal" }) end
+    end
+    local sustain
+    for _, d in ipairs(t.demands) do
+        if d.kind == "sustain" then sustain = d.id end
+    end
+    local function heals(c) return sustain ~= nil and answers(c, sustain) end
+    if #(t.dried or {}) > 0 and fielded(heals) < 2 then
+        local second = best(function(c) return heals(c) and 1 or 0 end)
+        if second then take(second, { why = "second healer" }) end
+    end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end
@@ -457,10 +487,6 @@ local function usableWeapon(it)
     return canUseWeapon(it) and (it.uses or 0) > 0
 end
 
-function M.armed(u)
-    return holdsAny(u, usableWeapon)
-end
-
 -- A weapon that fights: a usable weapon that is no staff (a heal is no kill, and a staff is no
 -- spare). The one test of "a weapon" for the skirmish's keeper (M.unarm) and the spare a unit
 -- gives (takeSpares).
@@ -517,33 +543,101 @@ end
 
 -- How many uses short of the type `t` the unit holding `items` is (> 0: short, so a spare is
 -- wanted), when the weapons on offer of the type start at `offered` full uses: one full weapon
--- (the fewest full uses among those on offer and the ones it holds) times M.SPARE, less the
--- uses its usable weapons of the type hold together. A spare comes before the last weapon
+-- (the fewest full uses among those on offer and the ones it holds; for staves the healer's own
+-- healing staff alone, below) times M.SPARE, less the uses its usable weapons of the type hold
+-- together (for staves, only those that heal: counts). A spare comes before the last weapon
 -- breaks, not after (Nicolas, 2026-11-15: rule B of #510 comment 6896261936); a unit holding
 -- nothing of the type is short, as before. The one test of "short of a type": lackedTypes (the
 -- shop, the convoy, Bot.arms) and Bot.fullBag (a weapon arriving in a full bag) both ask it.
 -- M.SPARE is half a weapon (Nicolas, 2026-11-15, to be tuned if it costs): at one whole, a unit
 -- that had spent one use (an Elfire at 29 of 30) bought a spare at every chapter start.
 M.SPARE = 0.5
-local function shortfall(items, t, offered)
-    local held, need = 0, offered
-    for _, it in ipairs(items) do
-        if it.type == t and usableWeapon(it) then
-            held = held + it.uses
-            need = math.min(need, it.maxUses or need)
+
+-- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
+local function healOf(x, charId)
+    local h = x.heal
+    if type(h) == "table" then h = h[charId] end
+    return h or 0
+end
+
+-- The HP a staff heals `charId` (the harness's INSPECT.healOf): a bag's or a stock's own read
+-- (healOf), else the convoy's per-unit read (api.convoy's `for`); 0 for a staff the bot heals no
+-- ally with (a Torch, a Barrier, a Latona: not Sight.HEAL_STAVES) and for anything that is no
+-- staff.
+local function staffHeals(it, charId)
+    if not it.staff then return 0 end
+    local h = healOf(it, charId)
+    if h == 0 then h = forUnit(it, charId).heal or 0 end
+    return h
+end
+
+-- Whether `it` counts toward type `t` for `charId`: every item of the type, but for staves only
+-- one that heals. A healer's staff stock is its heals: a Torch at 10 uses beside a Mend at 6 of
+-- 20 read as 16 staff uses, so the healer never took the convoy's Physic, and her Mend ran out on
+-- turn 14 of a 37-turn Ch21 (vanilla s4003 a11, lap v347; Ephraim sat at 3 HP for 17 turns).
+local function counts(it, t, charId)
+    return it.type == t and (t ~= "staff" or staffHeals(it, charId) > 0)
+end
+
+-- Whether staff `it` heals `charId`'s ally from afar: a healing staff (staffHeals) whose range is
+-- past the one tile. The game's item data gives a Physic max range 0, read as the holder's power
+-- halved, at least 5 (bmunit.c GetUnitMagBy2Range), so 0 reaches as a range over 1 does.
+local function reaches(it, charId)
+    return it.staff and it.usable and it.maxRange ~= nil and (it.maxRange == 0 or it.maxRange > 1)
+        and staffHeals(it, charId) > 0
+end
+
+-- Whether roster unit `u` could heal from afar this chapter: a staff that reaches (above) in its
+-- bag or the convoy's (`stored`, api.roster's), one the supply hands it (takeReach). The team
+-- pick's test of the long-range healer (M.team, ADR 0539).
+function M.reachHealer(u)
+    for _, list in ipairs({ u.items or {}, u.stored or {} }) do
+        for _, it in ipairs(list) do
+            if reaches(it, u.charId) then return true end
         end
     end
-    return need * M.SPARE - held
+    return false
+end
+
+-- Whether `it` arms `charId`: a usable weapon, or a usable staff it heals with. A Torch or a
+-- Barrier arms no one: read as armed, a Cleric holding only a Torch was served after the units
+-- holding nothing, so the shop's gold or the convoy's staff could run out before her heal
+-- (review of #855). The one test of "armed": M.armed (the shop's order) and the ledger's.
+local function arms(it, charId)
+    return usableWeapon(it) and (not it.staff or staffHeals(it, charId) > 0)
+end
+
+function M.armed(u)
+    return holdsAny(u, function(it) return arms(it, u.charId) end)
+end
+
+-- `charId`: the holder, for whether its staves heal (counts).
+-- For staves the one full staff is the healer's own (the fewest full uses among the healing
+-- staves it holds), not the fewest on offer: a Latona or a Rescue holds 3 uses, and a bar of
+-- 1.5 uses leaves a Mend at 6 of 20 never short.
+local function shortfall(items, t, offered, charId)
+    local held, need, own = 0, offered, nil
+    for _, it in ipairs(items) do
+        if counts(it, t, charId) and usableWeapon(it) then
+            held = held + it.uses
+            if t == "staff" then
+                own = math.min(own or math.huge, it.maxUses or offered)
+            else
+                need = math.min(need, it.maxUses or need)
+            end
+        end
+    end
+    return (own or need) * M.SPARE - held
 end
 
 -- The weapon or staff types among `list` (stock entries or convoy items) the unit can use
--- (usable(x): the game's can-use for it), in name order, that it is short of (shortfall), and
--- by how many uses each: one owner for what the shop buys and the convoy gives, one item of
--- each.
+-- (usable(x): the game's can-use for it; a staff only if it heals the unit: counts), in name
+-- order, that it is short of (shortfall), and by how many uses each: one owner for what the
+-- shop buys and the convoy gives, one item of each. `u.charId`: the unit (counts' heal read).
 local function lackedTypes(u, list, usable)
     local types, full = {}, {}
     for _, x in ipairs(list) do
-        if x.type ~= nil and usable(x) then
+        if x.type ~= nil and usable(x) and counts(x, x.type, u.charId) then
             if not full[x.type] then types[#types + 1] = x.type end
             full[x.type] = math.min(full[x.type] or math.huge, fullUses(x))
         end
@@ -551,7 +645,7 @@ local function lackedTypes(u, list, usable)
     table.sort(types)
     local out, gap = {}, {}
     for _, t in ipairs(types) do
-        local short = shortfall(u.items or {}, t, full[t])
+        local short = shortfall(u.items or {}, t, full[t], u.charId)
         if short > 0 then
             out[#out + 1] = t
             gap[t] = short
@@ -661,7 +755,7 @@ local function wants(u, stock, cheap)
     local lacked = {}
     for _, t in ipairs(lackedTypes(u, stock, usable)) do
         lacked[t] = true
-        out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and s.type == t end)
+        out[#out + 1] = cheapest(stock, u, function(s) return usable(s) and counts(s, t, u.charId) end)
     end
     -- A skirmish fighter (`cheap`, M.fighters) holding a type only in costly weapons is sold a
     -- cheap one of it (cheapWants): M.unarm then puts the costly ones away. A unit already short
@@ -695,13 +789,6 @@ local function weaponValue(x)
     return (x.might or 0) * (x.hit or 0) / 100 * (1 + 2 * (x.crit or 0) / 100)
 end
 M.weaponValue = weaponValue
-
--- the HP an item heals for `charId` (a bag item holds the number, a stock entry one per buyer)
-local function healOf(x, charId)
-    local h = x.heal
-    if type(h) == "table" then h = h[charId] end
-    return h or 0
-end
 
 -- What the next chapter's essentials will want again: one chapter's worth, what this stop's
 -- own cost (`spent`, at the price the purse paid: the Vulneraries and weapons it had to
@@ -1086,7 +1173,7 @@ end
 
 local function asHeld(it, charId)
     local h, f = Board.copy(it), forUnit(it, charId)
-    h.usable, h.promotes, h.gains = f.usable, f.promotes, f.gains
+    h.usable, h.promotes, h.gains, h.heal = f.usable, f.promotes, f.gains, f.heal
     return h
 end
 
@@ -1132,7 +1219,9 @@ local function ledger(party, convoy, swap, benched)
         table.insert(L.bags[charId], i, table.remove(L.pool))
         table.remove(L.acts)
     end
-    function L.armed(charId) return holdsAny({ items = L.bags[charId] }, usableWeapon) end
+    function L.armed(charId)
+        return holdsAny({ items = L.bags[charId] }, function(it) return arms(it, charId) end)
+    end
     return L
 end
 
@@ -1143,6 +1232,33 @@ local function unarmedFirst(party, armed)
     return a
 end
 
+-- The convoy's staff that heals from afar (reaches: a Physic) for the first fielded unit, in party
+-- order, that can use one, when no fielded unit holds one. M.team fielded a unit that can (its
+-- reach heal, ADR 0539), so one is here, though the first in order may be another that can; without
+-- the take a healer whose own staff is full never reached for it.
+-- The highest heal for the taker, then the most uses, then the first.
+local function takeReach(L, party)
+    for _, u in ipairs(party) do
+        for _, it in ipairs(L.bags[u.charId]) do
+            if reaches(it, u.charId) then return end
+        end
+    end
+    for _, u in ipairs(party) do
+        local best, bestKey
+        for i, it in ipairs(L.pool) do
+            local held = asHeld(it, u.charId)
+            if reaches(held, u.charId) then
+                local key = { staffHeals(held, u.charId), it.uses or 0 }
+                if not best or keyBeats(key, bestKey) then best, bestKey = i, key end
+            end
+        end
+        if best then
+            L.take(u.charId, best, "a staff that heals from afar")
+            return
+        end
+    end
+end
+
 -- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
 -- convoy's best of that type for the unit: one whose uses end the shortage first (else the
 -- shop would buy another after it), then the highest rank, then the most uses, then the first.
@@ -1150,7 +1266,7 @@ end
 local function takeWeapons(L, party)
     for _, u in ipairs(unarmedFirst(party, function(v) return L.armed(v.charId) end)) do
         local function usable(it) return usableFor(it, u.charId) end
-        local types, gap = lackedTypes({ items = L.bags[u.charId] }, L.pool, usable)
+        local types, gap = lackedTypes({ charId = u.charId, items = L.bags[u.charId] }, L.pool, usable)
         for _, t in ipairs(types) do
             local best, bestKey
             -- one whose uses end the shortage first, then the highest rank, then the most uses
@@ -1158,7 +1274,7 @@ local function takeWeapons(L, party)
                 return { it.uses >= gap[t] and 1 or 0, it.rank or 0, it.uses }
             end
             for i, it in ipairs(L.pool) do
-                if it.type == t and usable(it) and (not best or keyBeats(key(it), bestKey)) then
+                if counts(it, t, u.charId) and usable(it) and (not best or keyBeats(key(it), bestKey)) then
                     best, bestKey = i, key(it)
                 end
             end
@@ -1773,6 +1889,7 @@ function M.supply(party, convoy, benched, demands, most)
     end
     giveBack(party, true)
     giveBack(benched, false)
+    takeReach(L, party)
     takeWeapons(L, party)
     takeSpares(L, party)
     local short = takeKeys(L, party, demands, most)
@@ -2026,7 +2143,10 @@ function M.fullBag(held, new, convoyFull)
         for _, w in ipairs(same) do with[#with + 1] = w end
         -- short of the type (the shop's and the convoy's own test, rule B), or it adds reach
         -- or bonus damage
-        if shortfall(held, new.type, fullUses(new)) > 0 or special(new, with) then
+        -- (a staff that heals nothing answers no healer's shortage: counts; a bag item's heal is
+        -- its holder's read, so no charId: L.take hands a convoy staff through asHeld, which
+        -- reads its per-unit heal for the taker, so a nil heal is one that heals nothing)
+        if (counts(new, new.type) and shortfall(held, new.type, fullUses(new)) > 0) or special(new, with) then
             wanted = true
         else
             for _, w in ipairs(same) do

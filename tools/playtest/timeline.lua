@@ -30,7 +30,8 @@
 --   setup     what the attempt was played with (#849, R9 step 1): { team = { { charId, why,
 --             group, forced } } (the prep's pick, the start's info.team), deployed (charIds, the
 --             deploy order), units = { { charId, x, y, items } } (each blue unit's start tile and
---             bag, the first player phase), aggression, claims, trades, bag (botrun's records),
+--             bag, the first player phase), closing = { { charId, items } } (each blue unit's bag
+--             at the last player phase it stood in; bags are bare item ids), aggression, claims, trades, bag (botrun's records),
 --             prep (campaign.lua's buys, supply and Formation placements, M.withPrep; nil in a
 --             botrun-only record) }
 --   jobs      each goal the attempt had (#849): { key (M.goalKey: stable between attempts),
@@ -223,6 +224,7 @@ function M.recorder()
     -- the job record's inputs (#849)
     local start            -- the `start` event: the prep's team pick and the style played
     local opening          -- the first player phase's blue units: start tiles and bags
+    local closing = {}     -- charId -> its bag at the latest player phase it stood in
     local hpAt = {}        -- turn -> { [slot id] = hp }, each player phase's
     local charOf = {}      -- slot id -> charId, as the latest snapshot showed it
     local readings = {}    -- each turn's first decision with jobs: { turn, rows }
@@ -276,7 +278,10 @@ function M.recorder()
                     end
                 end
             end
-            for _, u in ipairs(ev.units or {}) do hp[u.id] = u.hp end
+            for _, u in ipairs(ev.units or {}) do
+                hp[u.id] = u.hp
+                if u.faction == "blue" then closing[u.charId] = u.items end
+            end
         end
         for _, u in ipairs(ev.units or {}) do
             now[u.id] = u
@@ -578,7 +583,11 @@ function M.recorder()
         for _, u in ipairs(info.team and info.team.units or {}) do
             team[#team + 1] = { charId = u.charId, why = u.why, group = u.group, forced = u.forced }
         end
-        local setup = { team = team, deployed = rec.deployed, units = opening or {},
+        -- a list: the record's objects take string keys only
+        local bags = {}
+        for charId, its in pairs(closing) do bags[#bags + 1] = { charId = charId, items = its } end
+        table.sort(bags, function(a, b) return a.charId < b.charId end)
+        local setup = { team = team, deployed = rec.deployed, units = opening or {}, closing = bags,
                         aggression = style.aggression or (rec.style or {}).aggression,
                         claims = style.claims or (rec.style or {}).claims,
                         trades = rec.trades, bag = rec.bag }
@@ -955,6 +964,35 @@ function compute.lostGoals(memory)
         end
         return a.key < b.key
     end)
+    return out
+end
+
+-- The healers whose staves ran dry in an earlier attempt, as charIds in order: a unit that
+-- started the map holding a staff `heals` names and, at the last player phase it stood in, held
+-- none. The bags are bare item ids (BotRun.snapshot): a staff spent to nothing breaks and leaves
+-- the bag. ADR 0539: a retry seats a second healer for it. A healer that fell with its staff in
+-- hand did not run dry. The read is the player phases' alone: a staff spent to nothing in the
+-- last player phase (or the enemy phase after it) is not seen dry, and one traded or given away
+-- reads as dry; both are rare, and the cost of either is one seat on one retry.
+function M.driedHealers(memory, heals)
+    local out, seen = {}, {}
+    local function holds(items)
+        for _, id in ipairs(items or {}) do
+            if heals[id] then return true end
+        end
+        return false
+    end
+    for _, tl in ipairs(attempts(memory)) do
+        local last = {}
+        for _, b in ipairs((tl.setup or {}).closing or {}) do last[b.charId] = b.items end
+        for _, u in ipairs((tl.setup or {}).units or {}) do
+            if holds(u.items) and last[u.charId] and not holds(last[u.charId]) and not seen[u.charId] then
+                seen[u.charId] = true
+                out[#out + 1] = u.charId
+            end
+        end
+    end
+    table.sort(out)
     return out
 end
 

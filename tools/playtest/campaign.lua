@@ -295,6 +295,8 @@ local function between(api, style, followed, need, carried, first, limit, unarm,
         for _, u in ipairs(roster) do u.group = groups[tostring(u.classId)] end
         team = Bot.team({ roster = roster, cap = cap, maxima = maxima, demands = need.demands,
                           answers = need.answers, strength = need.strength, carried = carried,
+                          -- a retry after a healer ran its staves dry seats a second (ADR 0539)
+                          dried = Bot.Timeline.driedHealers(style.memory, api.healStaves()),
                           style = Bot.applyClaims(followed, { deploy = { table.unpack(first or {}) } }) })
         local said, answered, fielded = {}, {}, {}
         team.pick = { cap = cap, demands = need.demands, units = {} }

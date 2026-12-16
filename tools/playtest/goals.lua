@@ -649,7 +649,10 @@ function M.list(board, sight, style, ctx)
     end
     for _, g in ipairs(held) do goals[#goals + 1] = g end
     for _, u in ipairs(ctx.objectiveTile and blues or {}) do
-        local t = ctx.objectiveTile(u)
+        -- a healer's goal is the ally it heads for (ctx.goalOf, ADR 0540), not the objective:
+        -- the goal of a unit has one owner, so no objective goal stands for it
+        local own = ctx.goalOf and ctx.goalOf(u)
+        local t = not (own and own.heal) and ctx.objectiveTile(u)
         if t then
             goals[#goals + 1] = { id = "objective:" .. u.id, kind = "objective",
                                   tile = { x = t.x, y = t.y }, gold = 0, share = 1 / #blues,

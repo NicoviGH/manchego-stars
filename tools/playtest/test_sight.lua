@@ -3945,6 +3945,14 @@ do
           "keyReader: api.convoy's `opens` is the sight.lua read")
     check(harnessSrc:find("TERRAIN_CHEST_FULL, ", 1, true), nil,
           "LOCK_TERRAIN: harness.lua carries no kind-to-terrain table of its own")
+    -- #754: the game's heal amount adds the holder's power for ANY staff, so a Torch read as a
+    -- heal and a healer was never short of heals. Every prep heal read (unitItemFacts, the
+    -- shop's) goes through INSPECT.healOf, which asks HEAL_STAVES first: one call, gated.
+    local healCalls = select(2, harnessSrc:gsub("call%(SYM%.GetUnitItemHealAmount", ""))
+    check(healCalls, 1, "healOf: harness.lua asks GetUnitItemHealAmount in one place")
+    local body = harnessSrc:match("INSPECT%.healOf = function.-\nend\n") or ""
+    check(body:find("HEAL_STAVES", 1, true) ~= nil and body:find("GetUnitItemHealAmount", 1, true) ~= nil, true,
+          "healOf: that place reads only the staves the bot heals with (Sight.HEAL_STAVES)")
 end
 
 -- replyKills / safest: the army's reply between the lookahead's two enemy phases (#510 comment
