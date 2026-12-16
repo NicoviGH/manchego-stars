@@ -31,9 +31,14 @@ type before its last one breaks. It already ran on staves, but it never fired fo
 3. **The bar is the healer's own staff**: half the fewest full uses among the healing staves it
    holds, not the fewest on offer. Weapons keep their rule unchanged.
 
+4. **A staff that heals nothing arms no one** (`arms`: `M.armed` and the ledger's). A Cleric
+   holding only a Torch is served with the unarmed, first, not after them.
+
 **What changes.** A healer whose staff is under half its full uses takes the convoy's best
 healing staff that it can use, or the shop sells it one. A unit holding only a staff that does
-not heal is read as holding no heal. Nothing else in prep reads a staff differently.
+not heal (a Cleric with a Torch, a Sage with a Restore) is read as holding no heal and is given
+one: a staff user with a heal is one more healer, which is what the team asks for (ADR 0539).
+Nothing else in prep reads a staff differently.
 
 **Not decided here.** Whether a lord should be risked near the 16-quiet-phase stall limit
 (ADR 0439 ranks any game-over risk below holding) waits for a measure with the healer stocked.

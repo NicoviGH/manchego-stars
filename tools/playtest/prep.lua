@@ -457,10 +457,6 @@ local function usableWeapon(it)
     return canUseWeapon(it) and (it.uses or 0) > 0
 end
 
-function M.armed(u)
-    return holdsAny(u, usableWeapon)
-end
-
 -- A weapon that fights: a usable weapon that is no staff (a heal is no kill, and a staff is no
 -- spare). The one test of "a weapon" for the skirmish's keeper (M.unarm) and the spare a unit
 -- gives (takeSpares).
@@ -517,8 +513,9 @@ end
 
 -- How many uses short of the type `t` the unit holding `items` is (> 0: short, so a spare is
 -- wanted), when the weapons on offer of the type start at `offered` full uses: one full weapon
--- (the fewest full uses among those on offer and the ones it holds) times M.SPARE, less the
--- uses its usable weapons of the type hold together. A spare comes before the last weapon
+-- (the fewest full uses among those on offer and the ones it holds; for staves the healer's own
+-- healing staff alone, below) times M.SPARE, less the uses its usable weapons of the type hold
+-- together (for staves, only those that heal: counts). A spare comes before the last weapon
 -- breaks, not after (Nicolas, 2026-11-15: rule B of #510 comment 6896261936); a unit holding
 -- nothing of the type is short, as before. The one test of "short of a type": lackedTypes (the
 -- shop, the convoy, Bot.arms) and Bot.fullBag (a weapon arriving in a full bag) both ask it.
@@ -550,6 +547,18 @@ end
 -- turn 14 of a 37-turn Ch21 (vanilla s4003 a11, lap v347; Ephraim sat at 3 HP for 17 turns).
 local function counts(it, t, charId)
     return it.type == t and (t ~= "staff" or staffHeals(it, charId) > 0)
+end
+
+-- Whether `it` arms `charId`: a usable weapon, or a usable staff it heals with. A Torch or a
+-- Barrier arms no one: read as armed, a Cleric holding only a Torch was served after the units
+-- holding nothing, so the shop's gold or the convoy's staff could run out before her heal
+-- (review of #855). The one test of "armed": M.armed (the shop's order) and the ledger's.
+local function arms(it, charId)
+    return usableWeapon(it) and (not it.staff or staffHeals(it, charId) > 0)
+end
+
+function M.armed(u)
+    return holdsAny(u, function(it) return arms(it, u.charId) end)
 end
 
 -- `charId`: the holder, for whether its staves heal (counts).
@@ -1160,7 +1169,9 @@ local function ledger(party, convoy, swap, benched)
         table.insert(L.bags[charId], i, table.remove(L.pool))
         table.remove(L.acts)
     end
-    function L.armed(charId) return holdsAny({ items = L.bags[charId] }, usableWeapon) end
+    function L.armed(charId)
+        return holdsAny({ items = L.bags[charId] }, function(it) return arms(it, charId) end)
+    end
     return L
 end
 
@@ -2056,6 +2067,9 @@ function M.fullBag(held, new, convoyFull)
         -- or bonus damage
         -- (a staff that heals nothing answers no healer's shortage: counts; a bag item's heal is
         -- its holder's read, so no charId)
+        -- a convoy-shaped staff carries its heal only per unit (`for`): fullBag has no holder to
+        -- read it for, so such an item would never count; its callers hand bag facts
+        assert(not (new.staff and new.heal == nil and new["for"]), "fullBag: a staff with no holder's heal read")
         if (counts(new, new.type) and shortfall(held, new.type, fullUses(new)) > 0) or special(new, with) then
             wanted = true
         else

@@ -4671,13 +4671,19 @@ end
 -- rank, full uses, reach and effectiveness list -- which item is the Vulnerary, and whether it
 -- is a seal or a booster (`use`, K.USE). Bot.shop's stock and a unit's bag both read it, so a
 -- staff or a tome is told from a sword the same way in each.
+-- Whether item `id` is a staff (IA_STAFF): the one read of the bit, itemFacts' and healOf's.
+INSPECT.isStaff = function(id)
+    local data = SYM.gItemData + id * BOARD.ITEMDATA_STRIDE
+    return (ru32(data + INSPECT.CAMPAIGN.ITEM_ATTRIBUTES) & INSPECT.BAG.IA_STAFF) ~= 0
+end
+
 INSPECT.itemFacts = function(id)
     local C, K = INSPECT.CAMPAIGN, INSPECT.BAG
     local data = SYM.gItemData + id * BOARD.ITEMDATA_STRIDE
     local facts = { id = id, vulnerary = id == C.VULNERARY or nil, use = K.USE[id] }
     if (ru32(data + C.ITEM_ATTRIBUTES) & (C.IA_WEAPON | K.IA_STAFF)) ~= 0 then
         facts.kind = "weapon"
-        facts.staff = (ru32(data + C.ITEM_ATTRIBUTES) & K.IA_STAFF) ~= 0 or nil
+        facts.staff = INSPECT.isStaff(id) or nil
         facts.type = C.WEAPON_TYPES[ru8(data + C.ITEM_TYPE)]
         facts.rank = ru8(data + K.ITEM_RANK)
         facts.maxUses = ru8(data + K.ITEM_MAX_USES)
@@ -4732,8 +4738,9 @@ end
 -- heal and a healer holding a Mend at 6 of 20 and a Torch was never short of heals (#754,
 -- vanilla Ch21 s4003 lap v347). The one heal read of an item: unitItemFacts and the shop's.
 INSPECT.healOf = function(call, unitAddr, value)
-    local facts = INSPECT.itemFacts(value & 0xFF)
-    if facts.staff and not INSPECT.loadSight().HEAL_STAVES[value & 0xFF] then return nil end
+    -- the staff bit alone, not every item fact: this runs once per buyer and item
+    local id = value & 0xFF
+    if INSPECT.isStaff(id) and not INSPECT.loadSight().HEAL_STAVES[id] then return nil end
     local h = call(SYM.GetUnitItemHealAmount, { unitAddr, value })
     return h > 0 and h or nil
 end

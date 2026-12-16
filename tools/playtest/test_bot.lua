@@ -2924,6 +2924,12 @@ local function test_shop_arms_by_usable_items_with_uses_left()
     local healer = unitOf(1, 0x01, 1, { canUse = { [0x4B] = true }, items = { vuln } })
     check(flat(B.shop(10000, stock, { healer })), "1:75", "a healer with no staff buys one")
     check(B.armed(healer), false, "a healer with no staff is not armed")
+    -- a Torch heals no one, so it arms no healer: she is served with the unarmed (review of #855)
+    healer.items[#healer.items + 1] = { kind = "weapon", id = 0x56, staff = true, type = "staff", usable = true,
+                                        uses = 10, maxUses = 10 }
+    check(B.armed(healer), false, "a healer holding only a Torch is not armed")
+    check(flat(B.shop(10000, stock, { healer })), "1:75", "a healer holding only a Torch buys a staff")
+    table.remove(healer.items)
     check(csv(idsOf(B.arms(10000, stock, { healer })[0x01])), "75", "the pick is told what arms it")
     healer.items[#healer.items + 1] = { kind = "weapon", id = 0x4B, staff = true, type = "staff", usable = true,
                                         uses = 30, heal = 20 }

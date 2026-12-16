@@ -194,7 +194,7 @@
 --   Bot.shop(gold, stock, party, short): then the keys `short` (Bot.supply's) still wants, then (the
 --   6th argument `stocking`, a story prep's, ADR 0534) a cheap weapon by type for the escort and
 --   SKIRMISH_TRAINEES of the fighters holding it only costly, last of all.
--- Bot.armed(unit) -> bool: it holds a weapon or staff it can use, with uses left.
+-- Bot.armed(unit) -> bool: it holds a weapon it can use, or a staff it heals with, with uses left.
 -- Bot.arms(gold, stock, roster, convoy) -> { [charId] = { { id, uses }... } }: the weapons
 --   and staves the convoy, then the shop, would give each unit that is not armed, in their
 --   order, the convoy and the purse shared (none: nothing in reach arms it, its bag is full, or
