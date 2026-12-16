@@ -1751,7 +1751,8 @@ function M.plan(Bot, board, sight, style, opts)
         bestNear[id] = Goals.lowest(opts and opts.lows and opts.lows[id], t)
     end
     -- each unit's assigned goal as the decision starts (FR-016): the recruit, village or chest
-    -- it was sent to, else its way to the objective, and its turns there now. Progress is what a
+    -- it was sent to, else for a healer the ally it can restore most (ADR 0540), else its way to
+    -- the objective (ctx.goalOf, the march's own), and its turns there now. Progress is what a
     -- plan cuts from those turns, the game's own (sight.turnsTo, or through a door or wall)
     local assigned, goalOf = {}, {}
     local chestAt = {}   -- "x,y" of every chest goal: a march there needs an opener (below)
@@ -1759,7 +1760,7 @@ function M.plan(Bot, board, sight, style, opts)
         if g.kind == "chest" and g.tile then chestAt[g.tile.x .. "," .. g.tile.y] = true end
     end
     for _, u in ipairs(ctx.blues) do
-        local tile = (ctx.exploreGoal or {})[u.id] or (ctx.objectiveTile and ctx.objectiveTile(u))
+        local tile = ctx.goalOf(u)
         -- the tile's kind (a Talk assignment, Bot.candidates' exploring) says whether every read
         -- of it below is beside it
         local beside = tile and ctx.beside and ctx.beside(tile) or false
@@ -1773,7 +1774,7 @@ function M.plan(Bot, board, sight, style, opts)
                 and #sight.weapons(u) == 0
             assigned[#assigned + 1] = { u = u, tile = tile, turns = t, beside = beside,
                                         chest = chestAt[tile.x .. "," .. tile.y],
-                                        noProgress = unarmed or nil }
+                                        heal = tile.heal, noProgress = unarmed or nil }
             goalOf[u.id] = assigned[#assigned]
         end
     end
@@ -1786,11 +1787,20 @@ function M.plan(Bot, board, sight, style, opts)
     -- (vanilla Ch16 s4005, replay l764a, turn 12: Eirika's stay was a turn behind)
     -- `per` (optional): filled { [unit id] = that unit's own share }, the march record's read
     -- (best.march) of why a unit's turns to its goal did not shrink
+    -- A healer's goal (a.heal, ADR 0540) is the heal, not the ally's tile: a plan whose staff
+    -- restores that ally has taken it, all its turns, as a Chest act takes a chest. Read off
+    -- the tile alone, a heal from a staff's far reach (Physic) ended farther from the ally than
+    -- a walk to its side, and progress, ranked before the score, would put the walk first.
     local function progress(st, per)
         local pos, out = positions(st), 0
         local read = turnsOn(st, pos)
+        local healed = {}
+        for _, x in ipairs(st.acts) do
+            if x.act == "staff" and x.targetId then healed[x.unitId .. ">" .. x.targetId] = true end
+        end
         for _, a in ipairs(assigned) do
             local t = read(a.u, a.tile, pos[a.u.id], a.beside)
+            if a.heal and healed[a.u.id .. ">" .. a.heal] then t = 0 end
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
             local share = (t and not a.noProgress) and (a.turns - t) * keep or 0
             out = out + share
@@ -2084,6 +2094,10 @@ function M.plan(Bot, board, sight, style, opts)
                 local e = endTile(x.a)
                 if i <= M.PER_UNIT or (x.a.act == "staff" and x.a.amount)
                         or x.a.why == "hold" or x.a.why == "retreat" or x.a.why == "careful"
+                        -- a healer's march to the wounded and a wounded unit's step to a healer
+                        -- (Bot.candidates, ADR 0540): the heal they make possible comes next
+                        -- turn, which no act's own score reads
+                        or x.a.why == "to heal" or x.a.why == "to healer"
                         -- the wait or attack that spares a recruit (Bot.candidates' "gentle",
                         -- #730): its own score never sees the forfeit it avoids, only the
                         -- judged phase
@@ -2809,31 +2823,14 @@ function M.plan(Bot, board, sight, style, opts)
         end
     end
     -- Whether healer `q` (a plan's entry: unit, x, y), from where the plan leaves it, can stand
-    -- within reach `r` of `p`'s tile next turn (one of its staves' own reach): a tile 1 to r
-    -- away (Manhattan, as the game's staff range), on the map, that its own MOV gets it to.
-    -- sight.turnsTo with the healer's tile as its `tile` (GenerateExtendedMovementMap: the costs
-    -- out from it, units not blocking, as for the AI), read at each tile. Memoised for the
-    -- decision per healer, its tile, the reach and the tile healed.
+    -- within reach `r` of `p`'s tile next turn (one of its staves' own reach): Bot.healerReaches,
+    -- the one read of it. Memoised for the decision per healer, its tile, the reach and the tile
+    -- healed.
     local healReach = {}
     local function healsNext(q, p, r)
         local k = q.unit.id .. "@" .. q.x .. "," .. q.y .. ">" .. p.x .. "," .. p.y .. "/" .. r
         if healReach[k] == nil then
-            local ok = false
-            local healer, map = { x = q.x, y = q.y }, board.map
-            for dx = -r, r do
-                local span = r - math.abs(dx)
-                for dy = -span, span do
-                    local x, y = p.x + dx, p.y + dy
-                    if not ok and (dx ~= 0 or dy ~= 0) and x >= 0 and y >= 0
-                        and x < map.w and y < map.h then
-                        -- the walk goes round the holders (sight.solidFor), as the game's move
-                        -- map does: a red standing on the way bars the healer's reach too
-                        local t = sight.turnsTo(q.unit, healer, { x = x, y = y })
-                        ok = t ~= nil and t <= 1 + M.DUST
-                    end
-                end
-            end
-            healReach[k] = ok
+            healReach[k] = Bot.healerReaches(sight, board.map, q.unit, { x = q.x, y = q.y }, p, r)
         end
         return healReach[k]
     end

@@ -1577,7 +1577,8 @@ local function bestAttack(ctx, u, gate, only)
 end
 
 -- Where the march heads: the recruit, village or chest the unit is sent to (exploring, below),
--- else its way to the objective (objectiveTile); nil = hold.
+-- else, for a healer, the ally it can restore most (M.healGoal), else its way to the objective
+-- (objectiveTile); nil = hold.
 -- objectiveTile: the objective's tile, the boss, or the nearest enemy; nil on a Survive map.
 -- The win condition says what the march is for: on a Defeat Boss map it is the boss once the
 -- party knows where it stands -- in sight, or in fog and remembered by a retry (ctx.threats,
@@ -1593,7 +1594,8 @@ local keyWay, turnsFor, turnsOn, strikersNear
 local function goalFor(ctx, u, objective)
     local explore = ctx.exploreGoal and ctx.exploreGoal[u.id]
     if explore then return explore end
-    return objectiveTile(ctx, u, objective)
+    -- a healer with no job heads for the ally it can restore most (M.healGoal, ADR 0540)
+    return M.healGoal(ctx, u) or objectiveTile(ctx, u, objective)
 end
 objectiveTile = function(ctx, u, objective)
     local kind = objective and objective.kind
@@ -3052,6 +3054,103 @@ end
 -- it lands) and the experience it teaches the healer (sight.staffExp: the planner's score).
 local function healWith(a, h)
     a.slot, a.amount, a.exp = h.slot, h.amount, h.exp
+end
+
+-- Whether `healer`, standing on `from`, can stand within reach `r` of tile `p` next turn (one of
+-- its staves' own reach, the game's staff range): a tile 1 to r away (Manhattan), on `map`,
+-- that its own MOV gets it to. sight.turnsTo with the healer's tile `from` as its `tile`
+-- (GenerateExtendedMovementMap: the costs out from it, units not blocking, as for the AI), read
+-- at each tile; the walk goes round the holders (sight.solidFor), as the game's move map does,
+-- so a red standing on the way bars the reach too. The planner's wear (healsNext, ADR 0421)
+-- and the wounded's step to a healer (toHealer, ADR 0540) both ask it. Unmemoised: each caller
+-- keeps its own memo.
+function M.healerReaches(sight, map, healer, from, p, r)
+    for dx = -r, r do
+        local span = r - math.abs(dx)
+        for dy = -span, span do
+            local x, y = p.x + dx, p.y + dy
+            if (dx ~= 0 or dy ~= 0) and x >= 0 and y >= 0 and x < map.w and y < map.h then
+                local t = sight.turnsTo(healer, from, { x = x, y = y })
+                if t ~= nil and t <= 1 + Goals.DUST then return true end
+            end
+        end
+    end
+    return false
+end
+
+-- The ally healer `u` heads for when it has no job of its own (ADR 0540): of the other units of
+-- the army its staves could restore (sight.staves: the heal staves the game lets it use), the
+-- one its best staff restores most (the ally's missing HP up to the staff's amount, staffHeal's
+-- measure), then the nearest on `u`'s own movement (turnsFor), then board order. A tile
+-- { x, y, heal = that ally's id }; nil for a unit with no heal staff, with no ally to restore
+-- or no way to one, and for a unit a Seize needs (the game lets it take the throne: the win
+-- waits on its march). goalFor reads it after a job and before the objective. Memoised for the
+-- decision: it reads the board as the decision found it.
+function M.healGoal(ctx, u)
+    ctx.healGoals = ctx.healGoals or {}
+    local memo = ctx.healGoals[u.id]
+    if memo ~= nil then return memo or nil end
+    local best
+    local amount = 0
+    for _, sv in ipairs(ctx.sight.staves and ctx.sight.staves(u) or {}) do
+        amount = math.max(amount, sv.amount or 0)
+    end
+    if amount > 0 and not (ctx.seizeTile and canSeize(ctx, u)) then
+        for _, b in ipairs(ctx.blues) do
+            if b ~= u and b.maxhp and b.hp < b.maxhp then
+                local gain = math.min(b.maxhp - b.hp, amount)
+                local turns = turnsFor(ctx, u, { x = b.x, y = b.y })
+                if turns and (not best or gain > best.gain
+                        or (gain == best.gain and turns < best.turns - Goals.DUST)) then
+                    best = { gain = gain, turns = turns, tile = { x = b.x, y = b.y, heal = b.id } }
+                end
+            end
+        end
+    end
+    ctx.healGoals[u.id] = best and best.tile or false
+    return best and best.tile
+end
+
+-- The wounded unit `u`'s step to a healer (ADR 0540): of its wait tiles, the safest (bySafety,
+-- the most ground toward its goal on a tie, `gain`) from which an ally healer can heal it next
+-- turn from where that healer stands (M.healerReaches, at the reach of each of its staves).
+-- A staff counts only where `u` misses at least what it restores: the heal is spent whole,
+-- the game's own amount (GetUnitItemHealAmount), not a share of max HP. nil when no healer's
+-- staff qualifies or no tile is in reach. A tile can be in reach only within the healer's
+-- move and the staff's range of it (Manhattan), so the safest first and the first tile the
+-- game's read passes: the move read is asked of a few tiles, not every one.
+function M.toHealer(ctx, u, gain)
+    if not (ctx.sight.staves and ctx.sight.turnsTo and u.maxhp and u.hp < u.maxhp) then
+        return nil
+    end
+    local missing, reach = u.maxhp - u.hp, {}
+    for _, h in ipairs(ctx.blues) do
+        if h ~= u then
+            local r = 0
+            for _, sv in ipairs(ctx.sight.staves(h)) do
+                if (sv.amount or 0) > 0 and sv.amount <= missing then
+                    r = math.max(r, sv.range or 1)
+                end
+            end
+            if r > 0 then reach[#reach + 1] = { h = h, r = r, far = ctx.sight.mov(h) + r } end
+        end
+    end
+    if #reach == 0 then return nil end
+    local near = {}
+    for _, t in ipairs(waitTiles(ctx, u)) do
+        for _, q in ipairs(reach) do
+            if manhattan(t.x, t.y, q.h.x, q.h.y) <= q.far then
+                near[#near + 1] = t
+                break
+            end
+        end
+    end
+    for _, t in ipairs(bySafety(ctx, u, near, gain)) do
+        for _, q in ipairs(reach) do
+            if M.healerReaches(ctx.sight, ctx.map, q.h, q.h, t, q.r) then return t end
+        end
+    end
+    return nil
 end
 
 -- A healer's staff, once the fighters have acted: of the heals the game offers (sight.heals) from wait
@@ -5005,7 +5104,10 @@ local function proposeOne(ctx, u)
         fn()
         ctx.freeOnly = nil
     end
-    bothViews(function() marched(open) end)
+    -- a healer's march heads for the ally it can restore most (goalFor's M.healGoal, ADR 0540),
+    -- labelled so the planner's per-unit cut keeps it: its own score sees no heal to come
+    local goal = goalFor(ctx, u, objective)
+    bothViews(function() marched(open, goal and goal.heal and "to heal" or nil) end)
     local holds = bySafety(ctx, u, waitTiles(ctx, u))
     add(holds[1] and action(u, holds[1], "wait"), "hold")
     local gain = groundFor(ctx, u, objective)
@@ -5033,6 +5135,10 @@ local function proposeOne(ctx, u)
     -- the retreat. Where no tile passes the gate `march` falls back to the safest tile, the
     -- hold's duplicate, which `add` drops.
     bothViews(function() marched(GATES.careful, "careful") end)
+    -- a wounded unit's step back into a healer's reach for next turn's heal (M.toHealer, ADR
+    -- 0540), after the retreat and careful for `add`'s first label on a shared tile
+    local back = M.toHealer(ctx, u, gain)
+    add(back and action(u, back, "wait"), "to healer")
     -- the next safest holds too: another unit the plan moves first may take the safest,
     -- and with one hold the unit had only exposed tiles left (Manchego Stars ch03: Braulo, at 16
     -- HP, parked beside the Mogall at an 81% chance to die while a safe tile stood free)
@@ -5226,8 +5332,9 @@ end
 -- target, the attack betterAttack ranks first and the one from the safest tile; a breach,
 -- every Talk the game offers, each Rescue of a green unit and each Drop of the unit it carries
 -- the game offers (rescues, drops), its best heal, a Vulnerary, a Visit or Chest on each open tile
--- it reaches (sight.canExplore), the march (to its exploring tile when it was sent to one), the
--- hold, the retreat and a Seize. Each act carries `why`, its `progress` and its end tile's `exposure` (each enemy
+-- it reaches (sight.canExplore), the march (to its exploring tile when it was sent to one; for
+-- a healer with no job, to the ally it can restore most, "to heal"), the hold, the retreat, a
+-- wounded unit's step into a healer's reach ("to healer", ADR 0540) and a Seize. Each act carries `why`, its `progress` and its end tile's `exposure` (each enemy
 -- that can strike it there next phase); an attack its forecast (`f`) and counter worst case
 -- (`spent`).
 -- opts (botrun's memory of the run, nil for none): `sent`, the last plan's goals, the tiles
@@ -5322,6 +5429,9 @@ function M.candidates(board, sight, style, opts)
     ctx.jobRefuses = function(u, g) return jobRefuses(ctx, u, g) end
     -- each unit's way to the objective, for the goals (goals.lua)
     ctx.objectiveTile = function(u) return objectiveTile(ctx, u, sight.objective) end
+    -- each unit's own goal as its march reads it (goalFor): a job, a healer's wounded ally
+    -- (M.healGoal) or the objective; the planner's progress measures each unit's way to it
+    ctx.goalOf = function(u) return goalFor(ctx, u, sight.objective) end
     -- A unit sent where it has had no step nearer since an earlier turn is sent again,
     -- elsewhere or to the objective (FR-016): a goal it cannot step toward would hold it in
     -- place for good. One turn blocked is only a unit in the way, so it holds that turn: re-
