@@ -102,7 +102,8 @@
 -- forfeits (how many ledger goals it closes for good, every owed recruit with no feasible row it
 -- risks, and every spoiling theft: Goals.forfeited, ADR 0475), fell_recruit (the summed chance the
 -- plan's own blows, our strike or our counter, fell an owed recruit: a forfeit that leaves her
--- alive, to be Talked later, outranks one our units cause), complete (its chance to end the
+-- alive, to be Talked later, outranks one our units cause; and the chance the judged phase kills
+-- a unit the plan's own act loads that a retry saw it load, #849), complete (its chance to end the
 -- chapter), progress (the turns it cuts from each unit's way to its goal, summed), behind
 -- (whole turns short of the most progress judged), green_die (allied greens' summed death
 -- chance), value (the judged score), game_over (the chance a unit whose death ends the game
@@ -1241,7 +1242,7 @@ function M.staged(st)
     local ph = st.phase
     return { blues = ph.blues, waits = ph.waits, gone = ph.gone, reds = ph.reds, redWear = ph.redWear,
              joined = ph.joined, summons = ph.summons, opened = ph.opened, carry = ph.carry,
-             trades = ph.trades }
+             trades = ph.trades, loads = ph.loads }
 end
 
 -- A Trade act's two ends, holder (who has the item) and taker (bot.lua tradeAct: the actor takes
@@ -2194,6 +2195,22 @@ function M.plan(Bot, board, sight, style, opts)
         local out = {}
         for _, a in ipairs(acts) do
             if a.act == "talk" then out[a.targetId] = true end
+        end
+        return out
+    end
+    -- the blue units a plan's acts load that an earlier attempt saw them load (ctx.loads, Bot's
+    -- loadsOf over Timeline.joins, #849): { { charId, x, y, words, by = the acting unit's id } }
+    -- in the plan's order, stood in its judged phase (sight's plan.loads); nil for none, so a
+    -- plan that loads no one stages exactly the board it did before
+    local function loadsIn(acts)
+        local out
+        for _, a in ipairs(next(ctx.loads or {}) and acts or {}) do
+            local by = Bot.Timeline.triggerOf(a)
+            for _, j in ipairs(by and ctx.loads[Bot.Timeline.triggerKey(by)] or {}) do
+                out = out or {}
+                out[#out + 1] = { charId = j.charId, x = j.x, y = j.y, words = j.words,
+                                  by = a.unitId }
+            end
         end
         return out
     end
@@ -3200,9 +3217,12 @@ function M.plan(Bot, board, sight, style, opts)
         -- the Phantoms the plan's Summons call: each stands on its tile as a blue unit in the
         -- judged phase (sight's plan.summons), where the reds may strike it instead of a unit
         local summons = st.summons
+        -- the blue units its acts load that a retry saw them load (#849): each stands in the
+        -- judged phase on its remembered tile (sight's plan.loads), where the reds may strike it
+        local loads = loadsIn(st.acts)
         st.phase = { blues = blues0, waits = M.waitsIn(planned, {}, blues0), gone = gone, reds = reds,
                      redWear = st.redWear, joined = joined, summons = summons,
-                     opened = st.opened, carry = st.carry, trades = trades }
+                     opened = st.opened, carry = st.carry, trades = trades, loads = loads }
         local ways = { { p = 1, gone = gone, reds = reds, hp = {}, dead = {} } }
         st.branched, st.floored = 0, 0
         for _, d in ipairs(dims) do
@@ -3269,6 +3289,7 @@ function M.plan(Bot, board, sight, style, opts)
         local unsplit = 0
         local ours = {}   -- [recruit id] = its blue id in the phase (sight's .joined)
         local summoned = {}   -- [summoner id] = its Phantom as the phase stood it (sight's .summoned)
+        local loaded = {}   -- [i] = plan.loads[i] as the phase stood it (sight's .loaded, #849)
         local unjoined = 0   -- the recruits no blue slot was free for (sight's .unjoined)
         -- each way's staged board and chance, and the units its own counters killed: what the
         -- playout judge plays (PT_PLAYOUT, ADR 0512)
@@ -3281,7 +3302,7 @@ function M.plan(Bot, board, sight, style, opts)
                            reds = w.reds, joined = joined, summons = summons,
                            redWear = st.redWear, mass = w.p,
                            opened = st.opened, carry = st.carry,
-                           trades = trades }
+                           trades = trades, loads = loads }
             st.playWays[i] = { p = w.p, plan = args, dead = w.dead }
             local s = phase and phase(args) or {}
             unsplit = unsplit + (s.unsplit or 0)
@@ -3302,6 +3323,8 @@ function M.plan(Bot, board, sight, style, opts)
             for id, blue in pairs(s.joined or {}) do ours[id] = blue end
             -- each Phantom the phase stood (a summoner's id -> its record): the same in every way
             for id, ph in pairs(s.summoned or {}) do summoned[id] = ph end
+            -- each remembered arrival the phase stood: the same in every way
+            for i, l in pairs(s.loaded or {}) do loaded[i] = l end
         end
         cost.averaged = cost.averaged + st.averaged
         cost.unsplit = cost.unsplit + unsplit
@@ -3355,6 +3378,19 @@ function M.plan(Bot, board, sight, style, opts)
             recruited[#recruited + 1] = { id = ours[id], charId = r.charId, x = r.x, y = r.y,
                                           hp = st.enemyHp[id] or r.hp, from = id }
             strikers[ours[id]] = {}
+        end
+        -- and the blue units the plan's acts load that a retry saw them load (#849), each as the
+        -- phase stood it (`loadedBy`: the unit whose act loads it): a player unit in the phase,
+        -- read as a recruit who joins is (the strikes on it, its death paid in the value), so a
+        -- plan whose other units shield it, block its strikers or kill them reads it safer. Its
+        -- death is no admission's (protect, below): ranked by `fell_recruit` and paid in the
+        -- value, never a reason a visit's plan fails the cap, so a village about to close is
+        -- still visited (its forfeit ranks first)
+        for _, i in ipairs(sortedKeys(loaded)) do
+            local l = loaded[i]
+            recruited[#recruited + 1] = { id = l.id, charId = l.charId, x = l.x, y = l.y, hp = l.hp,
+                                          loadedBy = loads[i].by }
+            strikers[l.id] = {}
         end
         -- per recruit, its chance our counter kills it (the phase's own `felled`) and the units
         -- on the player's side it strikes, whose other acts may save it (vanilla Ch5: Joshua,
@@ -3607,7 +3643,8 @@ function M.plan(Bot, board, sight, style, opts)
             st.predict[#st.predict + 1] = { id = r.id, charId = r.charId, x = r.x, y = r.y,
                                             hp = r.hp, die = die[r.id], taken = taken[r.id],
                                             strikes = struck[r.id],
-                                            strikers = sortedKeys(strikers[r.id]), joined = r.from }
+                                            strikers = sortedKeys(strikers[r.id]), joined = r.from,
+                                            loaded = r.loadedBy }
         end
         -- a Phantom's strikes and chance to die: reported, never paid
         for _, ph in ipairs(phantoms) do
@@ -3726,6 +3763,11 @@ function M.plan(Bot, board, sight, style, opts)
         for id in pairs(owed) do
             fellRecruit = fellRecruit + (st.recruitHit[id] or 0) + (felled[id] or 0)
         end
+        -- and each unit the plan's acts load that a retry saw them load (#849): the chance the
+        -- phase kills it, the plan's own loss of a unit it brings, ranked as the recruits' is
+        for _, r in ipairs(recruited) do
+            if r.loadedBy then fellRecruit = fellRecruit + (die[r.id] or 0) end
+        end
         st.forfeited = Goals.forfeited(ledger, goals, { win = winOf(st, fell), took = st.took,
                                                        killed = killed,
                                                        lost = lost, owed = owed,
@@ -3811,7 +3853,9 @@ function M.plan(Bot, board, sight, style, opts)
         -- a recruit the plan Talks over is a player unit in the phase: protected, under the cap,
         -- as any blue (#766: vanilla Ch10's Amelia was Talked over by plans that read her no
         -- death; the replan just after read 0.65 to 0.95, and she died)
-        for _, r in ipairs(recruited) do protect(r, r.hp) end
+        for _, r in ipairs(recruited) do
+            if not r.loadedBy then protect(r, r.hp) end
+        end
         -- the owed recruits the plan leaves unTalked and not already protected: the playout
         -- judge counts their death (M.playoutRow), the rank's forfeit having priced it as lost[]
         st.pending = {}
@@ -4398,14 +4442,15 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return next(st.lockThieves or {}) ~= nil
     end
-    -- whether our counter may fell a recruit in the plan: the same (ADR 0487; vanilla Ch10 s4005
+    -- whether our counter may fell a recruit in the plan, or the phase kill a unit its act loads
+    -- (#849): the same (ADR 0487; vanilla Ch10 s4005
     -- a1, replay t730a, turn 5: the first round, from the beam's over-cap plan, took the plan under
     -- the cap with Franz striking from Amelia's reach holding the lance that kills her, and the
     -- strike holding his sword was tried only from the over-cap base). A recruit no act spares
     -- costs one more round, no more: a round that changes nothing ends the mend (`best == base`)
     local function fells(st)
         for _, p in ipairs(st.predict or {}) do
-            if p.recruit and p.die > M.DUST then return true end
+            if (p.recruit or p.loaded) and p.die > M.DUST then return true end
         end
         return false
     end
@@ -4490,8 +4535,14 @@ function M.plan(Bot, board, sight, style, opts)
                 end
                 return out
             end
-            if not p.green then return menuOf[p.id] or {} end
+            if not (p.green or p.loaded) then return menuOf[p.id] or {} end
+            -- a green, or a unit the plan's act loads (#849), has no menu: the acts that could
+            -- save it, one ending beside it (a block) or striking an enemy that strikes it; a
+            -- loaded one's loader tries its other acts first (the act made later, or elsewhere)
             local striker, out = {}, {}
+            if p.loaded then
+                for _, t in ipairs(menuOf[p.loaded] or {}) do out[#out + 1] = t end
+            end
             for _, id in ipairs(p.strikers) do striker[id] = true end
             for _, m in ipairs(baseMenus) do
                 for _, a in ipairs(m.acts) do

@@ -993,6 +993,47 @@ do
     check((byChar[0x86] or {}).by, nil, "a turn event's arrival names no act")
 end
 
+-- test_a_blue_unit_our_act_loaded_is_remembered (#849): a blue unit that first stands on the
+-- board right after our Visit is listed in joins_seen with the act, its tile and its struct as the
+-- sight reads it (unitWords); a blue a turn event brings (no act of the army's) is not, nor is any red.
+do
+    local g = fakeGame {
+        units = standoff(),
+        enemy = function(g)
+            if g.turn == 1 then g.units[#g.units + 1] = unit(0x07, 7, "blue", 0, 9, 10) end
+            return {}
+        end,
+    }
+    local sight = g.api.sight
+    g.api.sight = function()
+        local s = sight()
+        s.unitWords = function(addr) return { addr, 7 } end
+        return s
+    end
+    local act, first = g.api.act, true
+    g.api.act = function(a)
+        local visit = first
+        first = false
+        if visit then a.act = "visit" end
+        local done = act(a)
+        if visit then
+            local e = unit(0x18, 6, "blue", 3, 1, 10)
+            e.addr, e.classId = 0x0202BE4C, 0x2B
+            g.units[#g.units + 1] = e
+        end
+        return done
+    end
+    Botrun.run(g.api)
+    local r = recordOf(g)
+    check(#r.joins_seen, 1, "joins: only the blue our act loaded is listed")
+    local j = r.joins_seen[1] or {}
+    check(j.charId, 0x18, "joins: the unit")
+    check(j.by and (j.by.act .. "@" .. j.by.x .. "," .. j.by.y), "visit@3,0", "joins: the act and its tile")
+    check(j.x .. "," .. j.y, "3,1", "joins: where it stood")
+    check(j.classId, 0x2B, "joins: its class")
+    check(j.words and j.words[1], 0x0202BE4C, "joins: its struct, read off its own address")
+end
+
 -- M.timedArrival (#741, ADR 0464): an arrival is a turn's only when no act we made loaded it and
 -- the chapter's turn events load that character on that board turn; a sight that cannot read
 -- the scripts leaves it timed.

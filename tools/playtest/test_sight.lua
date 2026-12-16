@@ -2247,6 +2247,46 @@ local function laidBoard(m, SYM, W, H, maps, at)
     return function(x, y, name) return data[name or "gBmMapUnit"] + (y + 2) * (W + 2) + x end
 end
 
+-- standLoads (#849), on a board the test sets: a remembered blue arrival lands in the first free
+-- blue slot under that slot's index, with the HP its struct holds, on its tile or the nearest free
+-- one; one with no words is not stood and is counted; the journal undoes it all. No loads: none.
+do
+    local m = fakeMem()
+    local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
+                  gBmMapSize = 0x03006000, gItemData = 0x08840000 }
+    local BLUE = 0x0202BE4C
+    local B = Board.bind(m, SYM)
+    local cellAt = laidBoard(m, SYM, 10, 10, { "gBmMapUnit" }, 0x02100000)
+    for k = 0, 0x3E do m.w32(SYM.gUnitLookup + (1 + k) * 4, BLUE + k * Board.UNIT_SIZE) end
+    local CHAR = 0x08801000
+    m.w32(BLUE, CHAR)                                   -- slot 1 holds a unit already
+    local words = {}
+    for k = 1, Board.UNIT_SIZE // 2 do words[k] = 0 end
+    words[1], words[2] = CHAR & 0xFFFF, CHAR >> 16
+    words[0x12 // 2 + 1] = 17 | (15 << 8)               -- max HP 17, HP 15
+    local journal = {}
+    local function jw(w, rd)
+        return function(at, v) journal[#journal + 1] = { at, rd(at), w }; w(at, v) end
+    end
+    local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
+                  write32 = jw(m.w32, m.u32) }
+    m.w8(cellAt(3, 4), 1)                               -- the remembered tile is held
+    local byId = {}
+    local out, missed = Sight.standLoads(api, byId, { { charId = 0x18, x = 3, y = 4, words = words },
+                                                      { charId = 0x19, x = 6, y = 6 } })
+    local a = out[1] or {}
+    local addr = BLUE + Board.UNIT_SIZE
+    check(string.format("%X %X %X %d,%d %X %d", a.id or 0, m.u32(addr), m.u8(addr + 0x0B), a.x or -1,
+                        a.y or -1, m.u8(cellAt(a.x or 0, a.y or 0)), a.hp or -1), "2 8801000 2 2,3 2 15",
+          "standLoads: the first free blue slot, its index, the nearest free tile, the unit map, its HP")
+    check(byId[2] and byId[2].faction, "blue", "standLoads: it joins the phase's units as a blue unit")
+    check(out[2] == nil and missed == 1, true, "standLoads: one with no struct is not stood, and counted")
+    for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
+    check(m.u32(addr) .. " " .. m.u8(cellAt(2, 3)), "0 0", "standLoads: the journal empties the slot and the cell")
+    local none, n = Sight.standLoads(api, {}, nil)
+    check(next(none) == nil and n == 0, true, "standLoads: no loads, none stood")
+end
+
 -- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot
 -- (the one BuildAiUnitList walks), under that slot's index, on its load tile in the unit map, and
 -- plays in the phase without asking the memory (M.plays); a second one on the same tile lands on

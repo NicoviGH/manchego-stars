@@ -5,6 +5,7 @@
 --   arrivals  { { charId, classId, x, y, turn, boardTurn, by, timed, gone } }: units the screen
 --             showed arrive (boardTurn defaults to turn); `gone` = { how, boardTurn, x, y }
 --   closings  { { x, y, phase, closer, closerClass, closerKey } }
+--   joins     { { charId, classId, x, y, by = { act, x, y }, words } }: blue units our act loaded
 -- Pure; the tests' own, never a run's.
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
@@ -29,7 +30,8 @@ function M.attempt(o)
                                            by = a.by, timed = a.timed },
                               track = {}, gone = a.gone }
     end
-    return { units = units, deaths = o.deaths or {}, closings = o.closings or {}, items = {} }
+    return { units = units, deaths = o.deaths or {}, closings = o.closings or {}, items = {},
+             joins = o.joins }
 end
 
 -- A memory of one attempt per argument, oldest first.

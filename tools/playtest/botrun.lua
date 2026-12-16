@@ -170,6 +170,7 @@ local M = {}
 local Goals = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "goals.lua")
 -- board.lua: the one tile key (exploreLog's sets)
 local Board = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
+local Timeline = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "timeline.lua")
 
 -- The Dance record (army-growth): every Dance an attempt made, with what the refreshed unit did
 -- with its second act, so the effect is read from the BOTRUN record without a rerun.
@@ -523,22 +524,10 @@ end
 --                      why = its status, closed_by }. Taken = visited, or a chest whose
 --                      thief the game then made drop that chest's item to a player unit
 --                      (popup.c sets US_DROP_ITEM on the thief), or whose thief joined us
--- The player acts a chapter's script can answer by loading units (#741): `act` -> the tile the
--- script is keyed on. A door's is the door itself (bot.lua's openAct sets `door`), a chest's or
--- a village's the tile the unit stands on.
-M.TRIGGER_ACTS = {
-    door = function(a) return a.door end,
-    chest = function(a) return a.move end,
-    visit = function(a) return a.move end,
-}
-
--- `a`: our act just made (nil: none) -> { act, x, y }, the trigger an arrival on the board
--- read right after it is remembered by; nil for an act no script answers.
-function M.triggerOf(a)
-    local at = a and M.TRIGGER_ACTS[a.act] and M.TRIGGER_ACTS[a.act](a)
-    if not at then return nil end
-    return { act = a.act, x = at.x, y = at.y }
-end
+-- The player acts a chapter's script can answer by loading units (#741), and the trigger an
+-- arrival read right after our act is remembered by: Timeline's (the one owner, #849).
+M.TRIGGER_ACTS = Timeline.TRIGGER_ACTS
+M.triggerOf = Timeline.triggerOf
 
 -- Whether an arrival is a turn's (#741, ADR 0464): no act we made loaded it (`by` nil) and the
 -- chapter's turn events load its character on that board turn (`sight.scriptedUnits`, read off
@@ -1111,7 +1100,7 @@ function M.run(api)
                   -- every Trade made (#688): the harness's entry (turn, from, to: charIds; the
                   -- item handed over and the one given back, if any)
                   trades = {},
-                  board_repeats = 0, arrivals_seen = {}, enemies_seen = {},
+                  board_repeats = 0, arrivals_seen = {}, joins_seen = {}, enemies_seen = {},
                   -- the planner's lookahead, summed over the attempt (FR-018): decisions
                   -- planned, triggered, read for a unit the retry remembers losing (#764) and
                   -- those reads' calls, extended, skipped for budget, its calls and CPU and
@@ -1523,6 +1512,19 @@ function M.run(api)
                 e.t = "event"
                 trace(e)
                 if e.kind == "arrive" and e.faction == "red" then fresh[e.id] = e end
+                -- a blue unit our act loaded (a village's, #849): remembered with the act and
+                -- its struct as the board shows it (sight.unitWords), so a retry's judged phase
+                -- stands it where it came when a plan makes that act again (Timeline.joins)
+                local by = e.kind == "arrive" and e.faction == "blue" and M.triggerOf(actNow)
+                local u = by and now[e.id]
+                if u and not u.fogged then
+                    local boardTurn, t = boardTurnOf(after, e.id)
+                    rec.joins_seen[#rec.joins_seen + 1] = {
+                        turn = t, boardTurn = boardTurn, x = e.x, y = e.y, charId = e.charId,
+                        classId = u.classId, by = by,
+                        words = playSight and playSight.unitWords and u.addr
+                            and playSight.unitWords(u.addr) or nil }
+                end
             end
             local was = byId(from)
             for id in pairs(killedSince) do

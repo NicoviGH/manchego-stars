@@ -50,9 +50,14 @@
 --             "holder_died", "late", "forfeited", "stalled", nil when the record does not say) } }
 --             A deaths entry gains `job` (the key of the job its unit held at its last reading)
 --             and `exposed` (its last player-phase act before it fell: { turn, act, from, to }).
+--   joins     each blue unit the army's own act loaded, as the screen showed it arrive (botrun's
+--             joins_seen, #849): { turn, boardTurn, x, y, charId, classId, by = { act, x, y }
+--             (M.triggerOf), words (its struct's halfwords as the board read it, sight's
+--             M.wordsAt: what its stat screen shows) }. A blue arrival no act of the army's loaded is
+--             not listed.
 --
 -- A retry's memory is the failed attempts' timelines, oldest first: style.memory = { attempts }.
--- Its readers are below (M.enemies, M.arrivals, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
+-- Its readers are below (M.enemies, M.arrivals, M.joins, M.calendar, M.holdTurns, M.deadlines, M.routes, M.routeOf,
 -- M.threats, M.lossesFrom, M.lessons, M.lostGoals);
 -- nothing else keeps a copy of what an earlier attempt saw.
 
@@ -78,6 +83,27 @@ function M.goalKey(kind, x, y, charId)
     if kind == "recruit" then return "recruit:" .. tostring(charId) end
     return tostring(kind) .. ":" .. tostring(x) .. "," .. tostring(y)
 end
+
+-- The player acts a chapter's script can answer by loading units (#741): `act` -> the tile the
+-- script is keyed on. A door's is the door itself (bot.lua's openAct sets `door`), a chest's or
+-- a village's the tile the unit stands on. The one owner: botrun remembers an arrival by it, and
+-- the planner reads which of a plan's acts loads a remembered one (M.joins, #849).
+M.TRIGGER_ACTS = {
+    door = function(a) return a.door end,
+    chest = function(a) return a.move end,
+    visit = function(a) return a.move end,
+}
+
+-- `a`: an act (nil: none) -> { act, x, y }, the trigger an arrival on the board read right after
+-- it is remembered by; nil for an act no script answers.
+function M.triggerOf(a)
+    local at = a and M.TRIGGER_ACTS[a.act] and M.TRIGGER_ACTS[a.act](a)
+    if not at then return nil end
+    return { act = a.act, x = at.x, y = at.y }
+end
+
+-- A trigger's key ("visit:5,12"): M.releases' and M.joins' index.
+function M.triggerKey(by) return by.act .. ":" .. tileKey(by.x, by.y) end
 
 -- A job row's or a ledger row's goal key, at the reading's time (`charOf`: slot id -> charId): a
 -- planner's recruit goal is its slot ("154") or a pending arrival ("arrival:18"); a ledger's is
@@ -597,8 +623,10 @@ function M.recorder()
                         aggression = style.aggression or (rec.style or {}).aggression,
                         claims = style.claims or (rec.style or {}).claims,
                         trades = rec.trades, bag = rec.bag }
+        local joins = {}
+        for _, j in ipairs(rec.joins_seen or {}) do joins[#joins + 1] = j end
         return { units = units, deaths = deaths, closings = closings, items = items,
-                 setup = setup, jobs = jobs }
+                 setup = setup, jobs = jobs, joins = joins }
     end
     return self
 end
@@ -684,6 +712,27 @@ function compute.arrivals(memory)
         if at[u.charId] then out[at[u.charId]] = e
         else out[#out + 1] = e; at[u.charId] = #out end
     end)
+    return out
+end
+
+-- The blue units our own acts loaded (#849): what a person who visited that village before knows
+-- comes out of it. { [M.triggerKey(by)] = { { charId, classId, x, y, words } } }, each act's
+-- from the latest attempt that made it (attempts run oldest first; its own arrivals replace an
+-- older attempt's), in the order it showed them. A memory with none is {}.
+function M.joins(memory) return memo("joins", memory, compute.joins) end
+function compute.joins(memory)
+    local out = {}
+    for _, tl in ipairs(attempts(memory)) do
+        local mine = {}
+        for _, j in ipairs(tl.joins or {}) do
+            if j.by then
+                local k = M.triggerKey(j.by)
+                if not mine[k] then mine[k] = {}; out[k] = mine[k] end
+                table.insert(mine[k], { charId = j.charId, classId = j.classId, x = j.x, y = j.y,
+                                        words = j.words })
+            end
+        end
+    end
     return out
 end
 
@@ -839,7 +888,7 @@ function compute.releases(memory)
             byKey[u.key] = u
             local by = u.appeared and u.appeared.by
             if by and u.faction == "red" then
-                local k = by.act .. ":" .. tileKey(by.x, by.y)
+                local k = M.triggerKey(by)
                 local r = byAct[k]
                 if not r then
                     r = { act = by.act, x = by.x, y = by.y, front = {}, tiles = {}, gone = {} }
@@ -857,7 +906,7 @@ function compute.releases(memory)
         for _, c in ipairs(tl.closings or {}) do
             local u = c.closerKey and byKey[c.closerKey]
             local by = u and u.appeared and u.appeared.by
-            local r = by and byAct[by.act .. ":" .. tileKey(by.x, by.y)]
+            local r = by and byAct[M.triggerKey(by)]
             if r then r.tiles[tileKey(c.x, c.y)] = true end
         end
         -- this attempt made the act: its own turn's reds are the front (the latest attempt's)
