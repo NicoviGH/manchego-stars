@@ -21,18 +21,28 @@ retry memory did not even keep it: `arrivals_seen` listed red arrivals only.
    our act (`Timeline.triggerOf`: a door, chest or Visit) goes into `joins_seen` with the act,
    its tile, its class and its struct as the board reads it (`sight.unitWords`, `M.wordsAt`).
    The struct is what its stat screen shows the player; its character and class pointers are
-   ROM constants. A blue arrival that no act of ours loaded (a turn event's) is not listed.
+   ROM constants. Not listed: a blue the chapter's turn events load on that board turn
+   (`scriptedOn`, the read `timedArrival` uses, now one function), and a character a board
+   had already shown on the field this attempt (it came back: a drop, a rescue).
 2. **The memory (`timeline.lua`).** The timeline's `joins`; `Timeline.joins(memory)` keys them
    by `triggerKey` ("visit:5,12"), taking each act's units from the latest attempt that made it.
-   `TRIGGER_ACTS`/`triggerOf` move here from botrun, which uses them as before (one owner:
-   the record and the planner both use it).
+   `TRIGGER_ACTS`/`triggerOf` move here from botrun, which reaches them through `Bot.Timeline`
+   (the one loaded copy the planner reads too).
 3. **The plan (`bot.lua` `loadsOf`, `planner.lua` `loadsIn`).** `ctx.loads` holds each
    remembered join whose character is not on the board now. A plan whose act matches a key gets
-   `plan.loads`. `sight.standLoads` stands each one in the judged phase (both phases of the
-   lookahead, and the playout's staging) inside the same sandbox as the plan's own moves: the
+   `plan.loads`, each trigger read once and each character stood once. `sight.standLoads`
+   stands each one in the judged phase (both phases of the lookahead, and the playout's
+   staging) inside the same sandbox as the plan's own moves: the
    struct goes into the first free blue slot, on its tile or the nearest free one
-   (`arrivalTile`). So an ally beside it, a blocker on the reds' way or a kill of its striker
-   lowers its death in that phase like any other unit's.
+   (`arrivalTile`). A loaded unit can move and act on the player phase it arrives in (its
+   state is cleared, bmunit.c `ClearUnit`, and the loader sets no `US_UNSELECTABLE`), and the
+   bot replans with it after the act. So it then takes its own move on the staged board (the
+   plan's kills gone, its doors open, its units standing): to the tile of its reach (the game's
+   movement map, `reachIn`) that the fewest reds reach (the danger count, `dangerRead`), the
+   nearest on a tie (`M.safestTile`). Only the death its own move and the plan cannot avoid is
+   priced. An ally beside it, a blocker on the reds' way or a kill of its striker lowers that
+   death like any unit's. One no blue slot was free for is counted as `unloaded` (its own count,
+   apart from the Talked recruits' `unjoined`); its death is not read.
 4. **Its price has one owner, the Talked-recruit path (`recruited`).** The phase's strikes on it,
    `loss(W, ...)` in the value and the prediction all go through that path. **It is not
    protected.** Its death chance is added to `fell_recruit`, which ranks after `forfeits` and
@@ -54,9 +64,12 @@ the same bound as for any goal.
 `standLoads` stands nothing, `recruited` and `fell_recruit` are what they were. Attempt 1 has no
 memory (ADR 0385).
 
-**Known limit.** The game lets a loaded unit act on the turn it arrives (the bot replans after
-the Visit). The phase reads it where it arrived, which can be worse than its best move. ADR 0471
-has the same pessimism for a Talked recruit. A tile it might walk off to is not modelled.
+**When it can still delay a visit.** `fell_recruit` ranks strictly before progress, so a visit
+waits only while every plan that makes it reads a death for the arrival on its safest tile: every
+tile of its reach is in some red's reach and the phase strikes it there, and no move in the plan
+blocks or kills the striker. The safest tile is the one the fewest reds reach, not one read by a
+judged phase per tile: where two tiles tie on that count it takes the nearer, which may be the
+deadlier. A turn with a tile out of every reach reads 0 and the Visit is played at once.
 
 **Against ADR 0396's five tests.** (1) The quantity is the arrival's death chance in the judged
 phase, which the game's own AI plays. (2) It is a price, not a ban: admission is untouched.
@@ -67,7 +80,9 @@ phase, which the game's own AI plays. (2) It is a price, not a ban: admission is
 unit, followed through CALLs). A visit can be razed only by an AI_B pillage script (`AI_B_04`,
 `AI_B_05`, `AI_B_11`, cp_data.c `gAi2ScriptTable`); no unit those chapters' scripts load has one,
 and a House is never razed (Ch4's skirmish encounter units do carry `AI_B_11`; they are not the
-chapter's):
+chapter's). `tools/test_vanilla_visit_loads.py` guards the list: it reads the decomp at HEAD and
+fails when a visit that loads a unit is not this list, or when a pillager is loaded in one of
+these chapters:
 - Ch4 (Eirika and Ephraim, shared) Village (1,11): Lute (Mage, blue). Not razable.
 - Ch12 Eirika route (ch12a) House (5,12): Ewan (Pupil, blue) at (5,11). Not razable.
 - Ch12 Ephraim route (ch12b) Village (5,5): Ewan (Pupil, blue) via `EventScr_LoadReinforce`.
@@ -88,4 +103,9 @@ plan reads the arrival safe and outranks both the Visit alone and waiting. With 
 with an arrival remembered from another act, the plan judges as before. `loads`: a character
 already on the board is left out. `test_botrun.lua`: only the blue unit our Visit loaded is in
 `joins_seen`, with its act, tile, class and struct. `test_timeline.lua`: `joins` and its keying.
-`test_sight.lua`: `standLoads` (slot, index, nearest free tile, HP, journal, no struct, no loads).
+`test_sight.lua`: `standLoads` (slot, index, nearest free tile, HP, journal, no struct, no loads)
+and `safestTile` (out of every reach, fewest then nearest, holds where nothing is safer). The move
+itself runs only in the emulator's sandbox (`GenerateUnitMovementMap`, `GenerateDangerZoneRange`):
+a source count in `test_sight.lua` pins that it reads the staged board. `test_botrun.lua`: a turn
+event's blue and a returning unit are no join. `test_bot.lua`: a load not stood is `unloaded`, not
+`unjoined`; a character remembered twice stands once.

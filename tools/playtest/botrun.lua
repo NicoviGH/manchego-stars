@@ -170,7 +170,6 @@ local M = {}
 local Goals = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "goals.lua")
 -- board.lua: the one tile key (exploreLog's sets)
 local Board = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua")
-local Timeline = dofile((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "timeline.lua")
 
 -- The Dance record (army-growth): every Dance an attempt made, with what the refreshed unit did
 -- with its second act, so the effect is read from the BOTRUN record without a rerun.
@@ -524,11 +523,6 @@ end
 --                      why = its status, closed_by }. Taken = visited, or a chest whose
 --                      thief the game then made drop that chest's item to a player unit
 --                      (popup.c sets US_DROP_ITEM on the thief), or whose thief joined us
--- The player acts a chapter's script can answer by loading units (#741), and the trigger an
--- arrival read right after our act is remembered by: Timeline's (the one owner, #849).
-M.TRIGGER_ACTS = Timeline.TRIGGER_ACTS
-M.triggerOf = Timeline.triggerOf
-
 -- Whether an arrival is a turn's (#741, ADR 0464): no act we made loaded it (`by` nil) and the
 -- chapter's turn events load its character on that board turn (`sight.scriptedUnits`, read off
 -- the ROM's scripts with the game's own turn, phase and flag check). Anything else came with
@@ -537,7 +531,16 @@ M.triggerOf = Timeline.triggerOf
 -- sight that cannot read the scripts (a test's fake) leaves every arrival no act loaded timed.
 function M.timedArrival(sight, by, charId, boardTurn)
     if by then return false end
-    if not (sight and sight.scriptedUnits) then return true end
+    local scripted = M.scriptedOn(sight, charId, boardTurn)
+    return scripted == nil or scripted
+end
+
+-- Whether the chapter's turn events load `charId` on board turn `boardTurn` (sight.scriptedUnits,
+-- the game's own turn, phase and flag check): true or false, nil for a sight that cannot read the
+-- scripts. M.timedArrival's read, and the one that keeps a turn event's blue arrival from being
+-- remembered as our act's (#849, joins_seen): any side's load is in the scan.
+function M.scriptedOn(sight, charId, boardTurn)
+    if not (sight and sight.scriptedUnits) then return nil end
     for _, a in ipairs(sight.scriptedUnits().arrivals) do
         if a.charId == charId and a.boardTurn == boardTurn then return true end
     end
@@ -1087,12 +1090,13 @@ function M.run(api)
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
                   -- (the planner's, ADR 0415); unjoined: per decision, the most Talked
                   -- recruits a judged phase found no blue slot for (sight's M.joinTalked, ADR
-                  -- 0471), summed over decisions; area_positional, area_truncated: the Misc
+                  -- 0471), summed over decisions; unloaded: the same for the remembered arrivals
+                  -- a plan's acts load that no judged phase could stand (#849); area_positional, area_truncated: the Misc
                   -- scripts' CHAI_AT (#727) and budget-cut walks the judged phases left unread
                   -- (M.areaWake); slowest: the decision that ran the most frames, and its
                   -- turn (what M.DECISION_FRAMES is sized from)
                   plans = { made = 0, kept = 0, phases = 0, averaged = 0, unsplit = 0, floored = 0,
-                            unjoined = 0, area_positional = 0, area_truncated = 0,
+                            unjoined = 0, unloaded = 0, area_positional = 0, area_truncated = 0,
                             slowest = { frames = 0 } }, bag = {},
                   -- every Talk made: the harness's entry (turn, unit, target, asked, spent: a
                   -- paid recruit's question and its gold, #679) and whether the target joined
@@ -1503,6 +1507,9 @@ function M.run(api)
     -- on the field (an arrival or a recruit), or a slot the game killed that stands again
     -- (a refill of the same character and class). The first board's reds were there from the
     -- start: turn 0, whose key is the slot's.
+    -- every character a board has shown on the field this attempt, any side (stamp's): a blue
+    -- that stands again is no unit our act loaded (#849)
+    local hereBefore = {}
     local function stamp(after)
         local from = stampedFrom
         stampedFrom = after
@@ -1514,11 +1521,15 @@ function M.run(api)
                 if e.kind == "arrive" and e.faction == "red" then fresh[e.id] = e end
                 -- a blue unit our act loaded (a village's, #849): remembered with the act and
                 -- its struct as the board shows it (sight.unitWords), so a retry's judged phase
-                -- stands it where it came when a plan makes that act again (Timeline.joins)
-                local by = e.kind == "arrive" and e.faction == "blue" and M.triggerOf(actNow)
+                -- stands it where it came when a plan makes that act again (Timeline.joins).
+                -- Not one whose character stood on the board before this attempt's board (it came
+                -- back: a drop, a rescue), nor one the chapter's turn events load on this board
+                -- turn (M.scriptedOn: a turn's, whatever act came just before)
+                local by = e.kind == "arrive" and e.faction == "blue" and not hereBefore[e.charId]
+                    and Bot.Timeline.triggerOf(actNow)
                 local u = by and now[e.id]
-                if u and not u.fogged then
-                    local boardTurn, t = boardTurnOf(after, e.id)
+                local boardTurn, t = boardTurnOf(after, e.id)
+                if u and not u.fogged and not M.scriptedOn(playSight, e.charId, boardTurn) then
                     rec.joins_seen[#rec.joins_seen + 1] = {
                         turn = t, boardTurn = boardTurn, x = e.x, y = e.y, charId = e.charId,
                         classId = u.classId, by = by,
@@ -1572,7 +1583,7 @@ function M.run(api)
                         -- turn when it acted there. `by`: our act that loaded it. `timed`: a
                         -- turn's arrival, the one a retry's hold waits for (M.timedArrival)
                         local inPhase = actedIn and actedIn.ids[u.id] and actedIn.turn
-                        local by = M.triggerOf(actNow)
+                        local by = Bot.Timeline.triggerOf(actNow)
                         rec.arrivals_seen[#rec.arrivals_seen + 1] = {
                             turn = inPhase or after.turn or turn, boardTurn = boardTurn,
                             x = e.x, y = e.y, charId = e.charId, classId = u.classId,
@@ -1580,6 +1591,9 @@ function M.run(api)
                     end
                 end
             end
+        end
+        for _, u in ipairs(after.units or {}) do
+            if u.onField and not u.dead then hereBefore[u.charId] = true end
         end
         if #told > 0 and playSight and playSight.arrived then playSight.arrived(told) end
     end
@@ -2310,6 +2324,7 @@ function M.run(api)
                         rec.plans.unsplit = rec.plans.unsplit + (cost.unsplit or 0)
                         rec.plans.floored = rec.plans.floored + (cost.floored or 0)
                         rec.plans.unjoined = rec.plans.unjoined + (cost.unjoined or 0)
+                        rec.plans.unloaded = rec.plans.unloaded + (cost.unloaded or 0)
                         if cost.playout then
                             -- the playout judge's decisions, finalists played, picks it changed,
                             -- the ones that failed, and its CPU (ADR 0512)

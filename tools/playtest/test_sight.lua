@@ -1267,8 +1267,10 @@ do
     check(reds, 2, "playsAsSeen: keySources and holders read s.seenRed")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
     check(plays, 4, "playsAsSeen: decides, the army's reply, the danger lift and the live stage ask plays")
-    local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
-    check(lifts, 1, "knows: the one danger reader (dangerGrid) places the ghosts, then lifts the fog")
+    local _, lifts = src:gsub("liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
+    local _, grids = src:gsub("placeGhosts%(units%(%)%)\n%s+return dangerRead%(call, roofed%)", "")
+    check(lifts .. "/" .. grids, "1/1",
+          "knows: the one danger reader (dangerRead) lifts the fog; dangerGrid places the ghosts first")
     -- #713: every sandbox that places ghosts is ghostly (placeGhosts asserts it at run time):
     -- the danger and threat reads and both judged phases
     local _, ghostlies = src:gsub("sandbox%(ghostly%(function", "")
@@ -1278,8 +1280,9 @@ do
     local _, readers = src:gsub("call%(S%.GenerateDangerZoneRange", "")
     local _, users = src:gsub("dangerGrid%(call", "")
     users = users - select(2, src:gsub("function dangerGrid%(", ""))
-    check(readers .. "/" .. users, "1/3",
-          "knows: danger, threat and the army's reply read it there")
+    local _, staged = src:gsub("dangerRead%(call2%)", "")
+    check(readers .. "/" .. users .. "/" .. staged, "1/3/1",
+          "knows: danger, threat and the army's reply read it there; a loaded arrival's step on the staged board")
     local _, fogTests = src:gsub("& Board%.US_BIT9%)", "")
     check(fogTests, 1, "the fog bit is read in playsAsSeen alone")
 
@@ -2285,6 +2288,24 @@ do
     check(m.u32(addr) .. " " .. m.u8(cellAt(2, 3)), "0 0", "standLoads: the journal empties the slot and the cell")
     local none, n = Sight.standLoads(api, {}, nil)
     check(next(none) == nil and n == 0, true, "standLoads: no loads, none stood")
+end
+
+-- safestTile (#849, PR 858 review): a unit a visit loads moves before the enemy phase, to the
+-- tile of its reach the fewest reds reach, the nearest on a tie; it holds where no tile is safer.
+do
+    local reach = { { x = 5, y = 11 }, { x = 4, y = 11 }, { x = 5, y = 10 }, { x = 3, y = 11 },
+                    { x = 6, y = 11 } }
+    local danger = { ["5,11"] = 2, ["4,11"] = 1, ["5,10"] = 1, ["3,11"] = 0, ["6,11"] = 0 }
+    local function d(x, y) return danger[x .. "," .. y] or 0 end
+    local t = Sight.safestTile(reach, d, 5, 11)
+    check(t and (t.x .. "," .. t.y), "6,11", "safestTile: out of every reach, the nearer of two")
+    danger["3,11"], danger["6,11"] = 1, 1
+    t = Sight.safestTile(reach, d, 5, 11)
+    check(t and (t.x .. "," .. t.y), "5,10", "safestTile: the fewest reds, nearest, then row order")
+    danger["5,11"] = 1
+    t = Sight.safestTile(reach, d, 5, 11)
+    check(t and (t.x .. "," .. t.y), "5,11", "safestTile: no tile safer, it holds")
+    check(Sight.safestTile({}, d, 5, 11), nil, "safestTile: no reach, none")
 end
 
 -- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot

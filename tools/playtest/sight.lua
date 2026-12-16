@@ -3059,6 +3059,24 @@ function M.standLoads(api, byId, loads)
     end
     return out, missed
 end
+-- The tile a unit that has just arrived moves to before the enemy phase (#849, PR 858 review): of
+-- `tiles` (its reach from where it arrived, { x, y }), the one the fewest enemies reach
+-- (`danger(x, y)`, the game's danger count), ties the nearest (x, y), then the first in row
+-- order; nil with no tile. A loaded unit can move and act on the player phase it arrives in (a
+-- loaded unit's state is cleared, bmunit.c ClearUnit, and its loader sets no
+-- US_UNSELECTABLE), and the bot replans with it after the act that loaded it. Pure.
+function M.safestTile(tiles, danger, x, y)
+    local best, bd, bn
+    for _, t in ipairs(tiles) do
+        local d, n = danger(t.x, t.y), math.abs(t.x - x) + math.abs(t.y - y)
+        if not best or d < bd or (d == bd and (n < bn or (n == bn
+                and (t.y < best.y or (t.y == best.y and t.x < best.x))))) then
+            best, bd, bn = t, d, n
+        end
+    end
+    return best
+end
+
 -- Inside a sandbox: the HP a plan leaves its enemies (`reds` = plan.reds, { [id] = hp }) written
 -- on each. A recruit that joined (`joined` = M.joinTalked's) stands under her blue id now, and
 -- the HP the plan's blows left her is hers there: the planner reads her death off it.
@@ -5348,7 +5366,9 @@ function M.new(outer)
     -- counts every unit with a character, a hidden one too, and leaves out only one under a roof
     -- or in fog: a red `roofed(o, state)` names is put under a roof for the read, then taken out.
     -- s.danger's, s.threat's and armyReply's one reader.
-    local function dangerGrid(call, roofed)
+    -- dangerRead: the same read on a board whose ghosts already stand (a judged phase's staged
+    -- board, in a sandbox nested in it: placeGhosts runs once, in the ghostly scope's own body)
+    local function dangerRead(call, roofed)
         local roof = {}
         for _, o in ipairs(units()) do
             local st = mem.u32(o.addr + UNIT_STATE)
@@ -5357,7 +5377,6 @@ function M.new(outer)
                 roof[#roof + 1] = o
             end
         end
-        placeGhosts(units())
         liftRemembered()
         call(S.GenerateDangerZoneRange, { 0 })
         local g = readGrid(mem, S.gBmMapRange, w, h)
@@ -5365,6 +5384,10 @@ function M.new(outer)
             api.write32(o.addr + UNIT_STATE, mem.u32(o.addr + UNIT_STATE) & ~US_UNDER_A_ROOF)
         end
         return g
+    end
+    local function dangerGrid(call, roofed)
+        placeGhosts(units())
+        return dangerRead(call, roofed)
     end
 
     function s.danger(x, y)
@@ -5853,9 +5876,8 @@ function M.new(outer)
         -- reds may strike them, as the game plays the command
         local summoned = M.summonPhantoms(api, call, S, byId, plan)
         -- the blue units the plan's acts load that a retry remembers (M.standLoads, #849): on
-        -- their tiles, where the reds may strike them; none stood is counted with `unjoined`
+        -- their tiles, where the reds may strike them; one not stood is counted (`unloaded`)
         local loaded, unloaded = M.standLoads(api, byId, plan.loads)
-        unjoined = unjoined + unloaded
         -- the waits the plan makes run the chapter's Misc events before the enemy phase: an AREA
         -- event that wakes an enemy (vanilla Ch16's Sage, #712) has done so by then
         seen.area = seen.area or { tiles = {}, scripts = {} }
@@ -5882,6 +5904,24 @@ function M.new(outer)
         -- them reach through (vanilla Ch3: Colm opened (6,9) and the Brigand behind it killed
         -- him at 0%)
         M.openAll(api, call, S, plan.opened)
+        -- each remembered arrival then takes its own move (#849): it may act on the phase it
+        -- arrives in, so it stands on the tile of its reach the fewest reds reach on this
+        -- staged board (the plan's kills gone, its doors open, its units blocking), the nearest
+        -- on a tie (M.safestTile). Read in a sandbox of its own: the maps it makes are put back
+        for _, i in ipairs(Board.sortedKeys(loaded)) do
+            local l = loaded[i]
+            local u = byId[l.id]
+            local read = sandbox(function(call2)
+                return { danger = dangerRead(call2), tiles = reachIn(call2, u, l.x, l.y) }
+            end)
+            local t = M.safestTile(read.tiles, function(x, y)
+                return read.danger[y] and read.danger[y][x] or 0
+            end, l.x, l.y)
+            if t and (t.x ~= l.x or t.y ~= l.y) then
+                M.standOn(api, u, t.x, t.y)
+                u.x, u.y, l.x, l.y = t.x, t.y, t.x, t.y
+            end
+        end
         -- The berserk phase (#660): the player's berserked units (M.berserkers, `after` as its)
         -- on a phase start of their own (M.berserkPhaseStart) -> their ids, in the game's order.
         -- Its decisions refresh the maps under the player's faction, which rewrites a red unit's
@@ -6030,7 +6070,7 @@ function M.new(outer)
             return M.pilfer(api, call, S, Board, standOn, e, act)
         end
         return byId, order, decides, strike, remove, gone, wearing, berserkFirst, cast, pilfer, area,
-               joined, unjoined, summoned, loaded
+               joined, unjoined, summoned, loaded, unloaded
     end
 
     -- The phase over `list`, each enemy deciding in turn (M.phaseWays splits it where a counter
@@ -6090,11 +6130,11 @@ function M.new(outer)
     function s.enemyPhase(plan)
         return learningAs(true, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, _, berserkFirst, cast, pilfer, area,
-                  joined, unjoined, summoned, loaded = stagePhase(call, proc, plan)
+                  joined, unjoined, summoned, loaded, unloaded = stagePhase(call, proc, plan)
             local out = playPhase(call, proc, byId, berserkFirst, 0, order, decides, strike, remove,
                                   plan.mass, cast, pilfer)
             -- each remembered arrival the plan's acts load, by its index in plan.loads (#849)
-            out.loaded = loaded
+            out.loaded, out.unloaded = loaded, unloaded
             -- each Phantom the plan's Summons stood (M.summonPhantoms), by its summoner's id:
             -- the id the strikes on it carry
             out.summoned = summoned
@@ -6283,7 +6323,7 @@ function M.new(outer)
     function s.nextPhase(plan, reply, safe)
         return learningAs(false, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, wearing, berserkFirst, cast, pilfer, area,
-                  joined, unjoined, _, loaded = stagePhase(call, proc, plan)
+                  joined, unjoined, _, loaded, unloaded = stagePhase(call, proc, plan)
             -- the arrivals that land before the second phase (ADR 0525), read before the turn
             -- advances: a green-phase event of this turn and a blue-phase one of the next land
             -- before the army's reply, a red-phase one of the next at the second phase's start
@@ -6375,7 +6415,7 @@ function M.new(outer)
             out.hp, out.moved, out.reply, out.fell = hp, moved, played, fell
             -- as enemyPhase's: a joined recruit's .hp is under its blue id, a loaded arrival's
             -- under its own
-            out.joined, out.unjoined, out.loaded = joined, unjoined, loaded
+            out.joined, out.unjoined, out.loaded, out.unloaded = joined, unjoined, loaded, unloaded
             out.areaPositional, out.areaTruncated = area.positional, area.truncated
             return out
         end)) end)

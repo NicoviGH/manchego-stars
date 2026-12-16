@@ -14520,7 +14520,7 @@ local function visitArrival(opts)
     local Y = red(0x83, 14, 9, { minRange = false })
     units[#units + 1] = Z
     units[#units + 1] = Y
-    local asked = 0
+    local asked, most = 0, 0
     local o = {
         objective = { kind = "survive", turnsLeft = 9 },
         reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }), [0x02] = reachK },
@@ -14531,6 +14531,8 @@ local function visitArrival(opts)
         enemyPhase = function(plan)
             local out = {}
             local l = plan.loads and plan.loads[1]
+            most = math.max(most, plan.loads and #plan.loads or 0)
+            if l and opts.unloaded then return { unloaded = 1 } end
             if l then
                 asked = asked + 1
                 out.loaded = { [1] = { id = 0x05, charId = l.charId, hp = 10, x = l.x, y = l.y } }
@@ -14548,11 +14550,13 @@ local function visitArrival(opts)
     }
     local st = gifted("careful", 1000)
     if opts.memory ~= false then
-        st.memory = Fakeline.memory({ joins = { { charId = 0x18, classId = 1, x = 1, y = 1,
-                                                  by = { act = "visit", x = opts.at or 1, y = 0 },
-                                                  words = {} } } })
+        local joins = { { charId = 0x18, classId = 1, x = 1, y = 1,
+                          by = { act = "visit", x = opts.at or 1, y = 0 }, words = {} } }
+        -- the same character listed twice for the act: one unit of it stands
+        if opts.twice then joins[2] = joins[1] end
+        st.memory = Fakeline.memory({ joins = joins })
     end
-    local a, plan = Planner.plan(B, boardOf(table.unpack(units)), sightOf(o), st)
+    local a, plan, cost = Planner.plan(B, boardOf(table.unpack(units)), sightOf(o), st)
     -- the judged plans by their acts, and the chosen one's
     local byActs = {}
     for _, c in ipairs(plan and plan.considered or {}) do
@@ -14561,7 +14565,7 @@ local function visitArrival(opts)
     end
     local chosen = {}
     for _, x in ipairs(plan and plan.acts or {}) do chosen[#chosen + 1] = x.act .. "@" .. at(x) end
-    return a, plan, byActs, table.concat(chosen, " "), asked
+    return a, plan, byActs, table.concat(chosen, " "), asked, cost, most
 end
 local function rankOf(byActs, want)
     for k, c in pairs(byActs) do
@@ -14590,6 +14594,13 @@ do
     check(a0 and a0.act, "visit", "visit arrival: with no memory the Visit is made, as before")
     check(a1 and a1.act, "visit", "visit arrival: a remembered arrival of another act loads none here")
     check(p1 and p1.value, p0 and p0.value, "visit arrival: and the plan judges as with no memory")
+    -- a remembered arrival no judged phase could stand is counted apart from the Talked recruits
+    local _, _, _, _, _, cost = visitArrival { lethal = true, unloaded = true }
+    check(cost and (cost.unloaded .. "/" .. cost.unjoined), "1/0",
+          "visit arrival: one not stood is `unloaded`, never `unjoined`")
+    -- the same character remembered twice for the Visit: one unit of it stands (PR 858 review)
+    local _, _, _, _, _, _, most = visitArrival { lethal = true, twice = true }
+    check(most, 1, "visit arrival: a character is stood once in a plan")
 end
 do
     -- the ally kills Z in the same plan: the arrival lives in the judged phase, so the Visit is

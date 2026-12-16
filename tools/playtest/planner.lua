@@ -168,7 +168,9 @@
 -- uncertain kills left to the likeliest way past BRANCH), unsplit (the counter kills those phases
 -- left unsplit below sight's SPLIT_FLOOR, summed over them), unjoined (the most Talked recruits
 -- any judged phase found no blue slot for: taken off, no death read, ADR 0471; a most, not a
--- sum, so one missing slot reads as one however many ways and phases met it), area_positional
+-- sum, so one missing slot reads as one however many ways and phases met it), unloaded (the
+-- most remembered arrivals a plan's acts load that any judged phase could not stand, sight's
+-- M.standLoads, #849: their death is not read; a most, as unjoined), area_positional
 -- and area_truncated (the CHAI_AT commands, #727, and the walks the budget cut short in the Misc
 -- scripts the plans' waits ran, which the judged phase did not play: M.areaWake), floored (the ways of the plan's
 -- uncertain kills left unsplit below that floor of the plan, ADR 0415), look = { decisions, triggered,
@@ -1504,7 +1506,8 @@ function M.plan(Bot, board, sight, style, opts)
         cands, ctx = Bot.candidates(board, sight, style, opts)
     end
     if #cands == 0 then return nil, nil, { phases = 0, averaged = 0, unsplit = 0, floored = 0,
-                                      unjoined = 0, area_positional = 0, area_truncated = 0 } end
+                                      unjoined = 0, unloaded = 0, area_positional = 0,
+                                      area_truncated = 0 } end
     if now then now.stage = "search" end
     local byId = {}
     for _, u in ipairs(board.units) do byId[u.id] = u end
@@ -2202,15 +2205,23 @@ function M.plan(Bot, board, sight, style, opts)
     -- loadsOf over Timeline.joins, #849): { { charId, x, y, words, by = the acting unit's id } }
     -- in the plan's order, stood in its judged phase (sight's plan.loads); nil for none, so a
     -- plan that loads no one stages exactly the board it did before
+    -- Each trigger is read once, each character stood once: a second act on one trigger loads
+    -- nothing the first did not, and the game holds one unit of a character
     local function loadsIn(acts)
         local out
+        local keys, chars = {}, {}
         for _, a in ipairs(next(ctx.loads or {}) and acts or {}) do
             local by = Bot.Timeline.triggerOf(a)
-            for _, j in ipairs(by and ctx.loads[Bot.Timeline.triggerKey(by)] or {}) do
-                out = out or {}
-                out[#out + 1] = { charId = j.charId, x = j.x, y = j.y, words = j.words,
-                                  by = a.unitId }
+            local k = by and Bot.Timeline.triggerKey(by)
+            for _, j in ipairs(k and not keys[k] and ctx.loads[k] or {}) do
+                if not chars[j.charId] then
+                    chars[j.charId] = true
+                    out = out or {}
+                    out[#out + 1] = { charId = j.charId, x = j.x, y = j.y, words = j.words,
+                                      by = a.unitId }
+                end
             end
+            if k then keys[k] = true end
         end
         return out
     end
@@ -2871,7 +2882,7 @@ function M.plan(Bot, board, sight, style, opts)
     local fogDie = fog.die
     -- what this call costs, over every plan it judges: the enemy phases judged, and the
     -- uncertain kills left to the likeliest way past BRANCH (never silent)
-    local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0,
+    local cost = { phases = 0, averaged = 0, unsplit = 0, floored = 0, unjoined = 0, unloaded = 0,
                    probes = 0, probe_max = 0, unprobed = 0, probe_full = 0,   -- sight's hit probes (ADR 0526)
                    area_positional = 0, area_truncated = 0,
                    look = { decisions = 1, triggered = 0, remembered = 0, remembered_calls = 0,
@@ -3311,6 +3322,7 @@ function M.plan(Bot, board, sight, style, opts)
             cost.unprobed = cost.unprobed + (s.unprobed or 0)
             if (s.unprobed or 0) > 0 then cost.probe_full = cost.probe_full + 1 end
             unjoined = math.max(unjoined, s.unjoined or 0)
+            cost.unloaded = math.max(cost.unloaded, s.unloaded or 0)
             cost.area_positional = cost.area_positional + (s.areaPositional or 0)
             cost.area_truncated = cost.area_truncated + (s.areaTruncated or 0)
             for _, o in ipairs(s.outcomes or { { p = 1, strikes = s } }) do
@@ -4121,6 +4133,7 @@ function M.plan(Bot, board, sight, style, opts)
         cost.area_positional = cost.area_positional + (r.areaPositional or 0)
         cost.area_truncated = cost.area_truncated + (r.areaTruncated or 0)
         cost.unjoined = math.max(cost.unjoined, r.unjoined or 0)
+        cost.unloaded = math.max(cost.unloaded, r.unloaded or 0)
         -- the lookahead's second phase for this plan is this same call, the worn units stepping
         -- in its reply too (ADR 0496): kept for it
         st.wearNext = r
@@ -4816,6 +4829,7 @@ function M.plan(Bot, board, sight, style, opts)
                         cost.area_positional = cost.area_positional + (r.areaPositional or 0)
                         cost.area_truncated = cost.area_truncated + (r.areaTruncated or 0)
                         cost.unjoined = math.max(cost.unjoined, r.unjoined or 0)
+                        cost.unloaded = math.max(cost.unloaded, r.unloaded or 0)
                     end
                     -- the units the wear read (ADR 0421): their later phases are its reading,
                     -- the same second phase on each way's HP and the third, already in their

@@ -1034,6 +1034,47 @@ do
     check(j.words and j.words[1], 0x0202BE4C, "joins: its struct, read off its own address")
 end
 
+-- test_a_blue_unit_back_or_scripted_is_no_join (#849, PR 858 review): right after our turn-2
+-- Visit three blues stand: 0x18 the Visit loaded (listed), 0x19 a turn event loads on that board
+-- turn (sight.scriptedUnits: a turn's, not the Visit's), and 0x1A, on the field at the start and
+-- off it in enemy phase 1 (a unit that comes back is no arrival our act loaded).
+do
+    local back = unit(0x1A, 9, "blue", 0, 5, 10)
+    local units = standoff()
+    units[#units + 1] = back
+    local g = fakeGame {
+        units = units,
+        enemy = function(g)
+            if g.turn == 1 then back.onField = false end
+            return {}
+        end,
+    }
+    local sight = g.api.sight
+    g.api.sight = function()
+        local s = sight()
+        s.scriptedUnits = function() return { arrivals = { { charId = 0x19, boardTurn = 2 } }, removals = {} } end
+        return s
+    end
+    local act, done2 = g.api.act, false
+    g.api.act = function(a)
+        local visit = g.turn == 2 and not done2
+        if visit then a.act, done2 = "visit", true end
+        local done = act(a)
+        if visit then
+            g.units[#g.units + 1] = unit(0x18, 6, "blue", 3, 1, 10)
+            g.units[#g.units + 1] = unit(0x19, 7, "blue", 4, 1, 10)
+            back.onField = true
+        end
+        return done
+    end
+    Botrun.run(g.api)
+    local r = recordOf(g)
+    local listed = {}
+    for _, j in ipairs(r.joins_seen) do listed[#listed + 1] = string.format("%X", j.charId) end
+    check(done2, true, "joins: the turn-2 Visit was made")
+    check(table.concat(listed, ","), "18", "joins: neither a turn's arrival nor a returning unit is the Visit's")
+end
+
 -- M.timedArrival (#741, ADR 0464): an arrival is a turn's only when no act we made loaded it and
 -- the chapter's turn events load that character on that board turn; a sight that cannot read
 -- the scripts leaves it timed.
