@@ -7363,6 +7363,33 @@ do
           "carried: C stands on A's planned tile: " .. tostring(got))
 end
 
+-- test_a_dropped_unit_stands_where_it_was_set_down (ADR 0540, review fixes; bmunit.c UnitDrop):
+-- A carries C, standing on A's tile. A Drop sets C on act.dropAt, one tile on toward E, which is
+-- C's progress of 1 tile in 5; left on A's tile it read none.
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false, carrying = 0x02 })
+    local C = blue(0x02, 1, 0, 0, { minRange = false, carriedBy = 0x01 })
+    local E = red(0x81, 13, 9, { minRange = false })
+    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }), [0x02] = tiles({ 0, 0 }) } }
+    local board = boardOf(A, C, E)
+    local cands, ctx = B.candidates(board, sight, style("careful"))
+    local drop = { unit = A.charId, unitId = A.id, move = { x = 0, y = 0 }, act = "drop",
+                   target = C.charId, targetId = C.id, dropAt = { x = 1, y = 0 } }
+    cands[#cands + 1] = { unit = A, acts = { drop } }
+    local per, beam, final = Planner.PER_UNIT, Planner.BEAM, Planner.FINAL
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = 8, 40, 40
+    local _, rec = Planner.plan(B, board, sight, style("careful"), { offer = { cands = cands, ctx = ctx } })
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = per, beam, final
+    local got
+    for _, c in ipairs(rec and rec.considered or {}) do
+        for _, k in ipairs(c.acts) do
+            if k:find("1>drop@0,0>2/1,0", 1, true) then got = c.rank.progress end
+        end
+    end
+    check(got ~= nil and math.abs(got - 0.2) < 1e-6, true,
+          "dropped: C stands on the drop tile: " .. tostring(got))
+end
+
 -- test_to_heal_alone_is_kept_through_the_cut (ADR 0540, review fixes): the healer's best act is a
 -- strike on E, and the careful march falls short of (4,0), where E strikes: with PER_UNIT = 1 only
 -- the label keeps the march to A ("to heal") in the menu (the advance plan, which takes the best
