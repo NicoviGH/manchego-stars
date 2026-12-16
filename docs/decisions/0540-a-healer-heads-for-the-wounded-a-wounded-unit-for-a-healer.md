@@ -23,25 +23,30 @@ own safety. The wear (ADR 0421, 0495) read a healer's reach, but no act put a un
 
 ## The rule
 
-1. **A healer's goal is the ally it can restore most** (`bot.lua` `M.healGoal`, read by
+1. **A healer's goal is the nearest ally it can restore whole** (`bot.lua` `M.healGoal`, read by
    `goalFor` after a job and before the objective). The healer can cast a heal staff the game
-   lets it use (`sight.staves`). Its goal is the other unit of the army its best staff restores
-   most: the ally's missing HP, up to the staff's amount, the same measure `staffHeal` uses. Ties
-   go to the nearest ally on its own movement (`turnsFor`), then board order.
+   lets it use (`sight.staves`). An ally qualifies when it misses at least what one of those
+   staves restores (`M.healBar`: the heal is spent whole, the game's GetUnitItemHealAmount, not
+   a share of max HP), so a healer does not leave its march for a scratch. The same bar holds
+   the wounded unit's step (rule 3). Of the qualifying allies the goal is the nearest on the
+   healer's own movement (`turnsFor`), then the one missing the most, then board order. A heal of
+   an ally already in reach (`staffHeal`) has no bar: any wounded ally is healed.
    - A unit with a job (a visit, chest or Talk) keeps its job.
    - A unit the Seize needs (it can take the throne) keeps the objective.
    - The march, the careful march, the retreat's ground, a breach and the planner's progress
-     (`ctx.goalOf`, one owner) all read the healer's goal. The march is labelled `to heal`.
+     (`ctx.goalOf`) all read the healer's goal. The march is labelled `to heal`.
 2. **The heal takes the goal.** A plan whose staff restores that ally gets all of the healer's
    turns as progress, the way a Chest act takes a chest (`planner.lua` `progress`). Measured by
    the tile alone, a Physic's heal from its far reach ended farther from the ally than a walk to
-   its side, and the walk ranked first.
+   its side, and the walk ranked first. The goal is the ally where the plan leaves it: an ally
+   that moves first is walked to at its planned tile, and the healer's turns before are read to
+   that same tile, so the ally's own step is neither progress nor a loss of the healer's.
 3. **A wounded unit's step to a healer** (`M.toHealer`, labelled `to healer`). Of the unit's wait
    tiles, it takes the safest from which an ally healer, from where it stands, can heal it next
    turn. The test is `M.healerReaches`, the planner's own healer reach for the wear (`healsNext`),
-   now shared. A staff counts only when the unit misses at least what the staff restores
-   (GetUnitItemHealAmount), so the heal is spent whole. That is the game's own amount, not a
-   share of max HP.
+   now shared. A staff counts only by `M.healBar`, rule 1's bar. The healer's reach is read from the tile it
+   stands on, with no gate, and two wounded units may be offered one tile: the planner's wear
+   and admission refuse what does not work, so the step is one offered act among others.
 4. **Both labels survive the per-unit cut** (`PER_UNIT`), as `hold`, `retreat` and `careful`
    do. The heal they make possible comes next turn, and no act's own score reads next turn.
 
@@ -54,10 +59,9 @@ own safety. The wear (ADR 0421, 0495) read a healer's reach, but no act put a un
   admission. The wear's first stage reads the healer's reach (`healsFor`), so a unit struck on
   every tile can be admitted only in a healer's reach. The mend also tries the step for a unit
   the best plan may lose.
-- Weighing a heal next turn against progress for every wounded unit would change how every plan
-  with a wounded unit is scored. **Declined for now (Nicolas, 2026-12-15):** giving a wounded
-  unit a healer's reach as its goal may have downstream effects on the chapters with green
-  units, so the step stays an offered act, not a goal.
+- **Declined for now (Nicolas, 2026-12-15):** the chapters the bot already clears clean must not
+  regress; giving a wounded unit a healer's reach as its goal would change how every plan with a
+  wounded unit is scored, so the step stays an offered act, not a goal.
 
 ## ADR 0396's five tests
 
@@ -68,10 +72,16 @@ own safety. The wear (ADR 0421, 0495) read a healer's reach, but no act put a un
 2. **It is an order, not a ban:** a goal and two acts. Admission and the rank decide.
 3. **It holds on every objective and style:** it reads no objective except a Seize only the unit
    can take. On a Survive map, where the objective gives no march, a healer now has a goal while
-   an ally is hurt. One case it moves: a healer with a weapon follows the wounded rather than the
-   objective. Its strikes still rank as any unit's do off its march's way.
-4. **It has no second owner:** `goalFor` is the one owner of a unit's goal, and the planner now
-   reads it (it re-derived "a job, else the objective"). The healer reach has one owner.
+   an ally is hurt, a weaponed one too. The march to it is no advance of the level (the stall
+   rule's `advances` ignores a march, a heal march included), so it reads idle as any march
+   does; the heal it leads to is the advance. `test_a_healers_goal_is_its_own_owner` pins it.
+   One case it moves: a healer with a weapon follows the wounded rather than the objective. Its
+   strikes still rank as any unit's do off its march's way.
+4. **It has no second owner:** `goalFor` is the one owner of a unit's goal. The planner reads it
+   (it re-derived "a job, else the objective"), and `Goals.list` builds no `objective:<id>` goal
+   for a unit whose goal is a heal goal, so `nearOn`, `bestNear` and the idle rule's new-low
+   exemption never read a second goal for it. The healer's reach (`M.healerReaches`), its staves
+   (`M.healStaves`) and the bar (`M.healBar`) each have one owner, memoised per decision.
 5. **It names no unit, chapter or turn.**
 
 **Changed test.** `test_a_skirmish_healer_trainee_heals_off_its_way` read "in a chapter its march
@@ -81,6 +91,9 @@ still wins". The heal now wins in a chapter too: rule 1 is the change.
 - `test_a_healer_heads_for_the_wounded`
 - `test_a_heal_from_afar_takes_the_healers_goal`
 - `test_a_wounded_unit_steps_into_a_healers_reach`
+- `test_a_healers_goal_is_its_own_owner`, `test_a_healer_picks_the_nearest_ally_it_restores_whole`,
+  `test_two_healers_head_for_one_ally`, `test_the_planner_reads_the_allys_planned_tile`,
+  `test_to_heal_alone_is_kept_through_the_cut`, and a `test_goals.lua` case for the one owner
 - the changed skirmish test
 
 Each fails on the code before it. The measure is one replay of the witness (ADR 0430), reported

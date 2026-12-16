@@ -1751,10 +1751,10 @@ function M.plan(Bot, board, sight, style, opts)
         bestNear[id] = Goals.lowest(opts and opts.lows and opts.lows[id], t)
     end
     -- each unit's assigned goal as the decision starts (FR-016): the recruit, village or chest
-    -- it was sent to, else for a healer the ally it can restore most (ADR 0540), else its way to
+    -- it was sent to, else for a healer the nearest ally it can restore whole (ADR 0540), else its way to
     -- the objective (ctx.goalOf, the march's own), and its turns there now. Progress is what a
     -- plan cuts from those turns, the game's own (sight.turnsTo, or through a door or wall)
-    local assigned, goalOf = {}, {}
+    local assigned, goalOf, anyHeal = {}, {}, false
     local chestAt = {}   -- "x,y" of every chest goal: a march there needs an opener (below)
     for _, g in ipairs(goals) do
         if g.kind == "chest" and g.tile then chestAt[g.tile.x .. "," .. g.tile.y] = true end
@@ -1776,6 +1776,7 @@ function M.plan(Bot, board, sight, style, opts)
                                         chest = chestAt[tile.x .. "," .. tile.y],
                                         heal = tile.heal, noProgress = unarmed or nil }
             goalOf[u.id] = assigned[#assigned]
+            anyHeal = anyHeal or tile.heal ~= nil
         end
     end
     -- Not nearOn: progress sums what each unit cuts from its OWN assigned way (a unit's march
@@ -1794,15 +1795,27 @@ function M.plan(Bot, board, sight, style, opts)
     local function progress(st, per)
         local pos, out = positions(st), 0
         local read = turnsOn(st, pos)
-        local healed = {}
-        for _, x in ipairs(st.acts) do
-            if x.act == "staff" and x.targetId then healed[x.unitId .. ">" .. x.targetId] = true end
+        local healed
+        if anyHeal then
+            healed = {}
+            for _, x in ipairs(st.acts) do
+                if x.act == "staff" and x.targetId then healed[x.unitId .. ">" .. x.targetId] = true end
+            end
         end
         for _, a in ipairs(assigned) do
-            local t = read(a.u, a.tile, pos[a.u.id], a.beside)
-            if a.heal and healed[a.u.id .. ">" .. a.heal] then t = 0 end
+            local tile, base = a.tile, a.turns
+            -- the ally's tile as the plan leaves it: one that moved first is walked to where it
+            -- stands, and the healer's turns before are read to that same tile (the ally's own
+            -- step is no progress of the healer's, nor a loss)
+            local ally = a.heal and pos[a.heal]
+            if ally and (ally.x ~= tile.x or ally.y ~= tile.y) then
+                tile = { x = ally.x, y = ally.y }
+                base = read(a.u, tile, nil, a.beside)
+            end
+            local t = base and read(a.u, tile, pos[a.u.id], a.beside)
+            if base and a.heal and healed[a.u.id .. ">" .. a.heal] then t = 0 end
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
-            local share = (t and not a.noProgress) and (a.turns - t) * keep or 0
+            local share = (t and not a.noProgress) and (base - t) * keep or 0
             out = out + share
             if per then per[a.u.id] = share end
         end
@@ -2824,15 +2837,10 @@ function M.plan(Bot, board, sight, style, opts)
     end
     -- Whether healer `q` (a plan's entry: unit, x, y), from where the plan leaves it, can stand
     -- within reach `r` of `p`'s tile next turn (one of its staves' own reach): Bot.healerReaches,
-    -- the one read of it. Memoised for the decision per healer, its tile, the reach and the tile
-    -- healed.
+    -- the one read of it, memoised for the decision (`healReach`).
     local healReach = {}
     local function healsNext(q, p, r)
-        local k = q.unit.id .. "@" .. q.x .. "," .. q.y .. ">" .. p.x .. "," .. p.y .. "/" .. r
-        if healReach[k] == nil then
-            healReach[k] = Bot.healerReaches(sight, board.map, q.unit, { x = q.x, y = q.y }, p, r)
-        end
-        return healReach[k]
+        return Bot.healerReaches(sight, board.map, q.unit, { x = q.x, y = q.y }, p, r, healReach)
     end
     -- Whether a plan not advancing the level is inadmissible (ADR 0439): opts.idle, the bot's own
     -- stall reading (botrun's GOAL_QUIET), and at least one plan judged that advances. With none,
@@ -3372,7 +3380,7 @@ function M.plan(Bot, board, sight, style, opts)
                 for _, q in ipairs(planned) do
                     if q ~= p and not healerOf[q.unit.id] then
                         local qa = actOf[q.unit.id]
-                        for _, sv in ipairs(sight.staves and sight.staves(q.unit) or {}) do
+                        for _, sv in ipairs(Bot.healStaves(sight, q.unit)) do
                             local left = (sv.uses or M.WEAR)
                                 - ((qa and qa.act == "staff" and qa.slot == sv.slot) and 1 or 0)
                             if left > 0 and (sv.amount or 0) > staff

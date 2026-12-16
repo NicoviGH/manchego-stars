@@ -7092,7 +7092,7 @@ end
 -- test_a_skirmish_healer_trainee_heals_off_its_way (#764): K, a trainee with a staff and no
 -- weapon, can heal A at (0,1) or march to (3,0) toward the enemy at (9,0). In a skirmish its
 -- march is no progress (it brings the rout no nearer), so the heal is played. In a chapter too
--- since ADR 0540: a healer with no job heads for the ally it can restore most, and the heal
+-- since ADR 0540: a healer with no job heads for the nearest ally it can restore whole, and the heal
 -- takes that goal, so the march toward the enemy is no progress of its own (before, the march's
 -- progress, ranked before the score, won).
 do
@@ -7168,8 +7168,8 @@ end
 -- can heal it next turn, and W gets a wait there, labelled "to healer". W missing less than the
 -- staff restores (25 of 30 HP) gets none: the heal would not be spent whole. With the menu cut
 -- to each unit's one best act (PER_UNIT = 1) and the beam and the judge wide, a beam plan with
--- the step is judged: its own score, which sees no heal to come, ranks it below the march, so
--- only the label's keep (planner.lua's menu) lets it through, as the healer's "to heal" march.
+-- the step is judged. Its own score sees no heal to come and ranks it below the march, so
+-- only the label's keep (planner.lua's menu) lets it through, as it does for "to heal".
 do
     local function wounded(hp)
         local W = blue(0x01, 0, 5, 0, { hp = hp, maxhp = 30, minRange = false })
@@ -7203,6 +7203,134 @@ do
         for _, k in ipairs(c.kind == "beam" and c.acts or {}) do reached = reached or k == "1>wait@9,0>nil" end
     end
     check(reached, true, "to healer: kept through the per-unit cut, a beam plan with it is judged")
+end
+
+-- test_a_healers_goal_is_its_own_owner (ADR 0540, review fixes): ctx.goalOf is the one owner of
+-- a unit's goal. H (a staff of 10, range 1) and A (hurt) stand apart, the enemy far east.
+do
+    local function goalOf(opts)
+        opts = opts or {}
+        local A = blue(0x01, 0, 0, 0, { hp = opts.hp or 10, maxhp = 20, minRange = false })
+        local H = blue(0x02, 1, 5, 0, { minRange = false, charId = opts.charId })
+        local E = red(0x81, 13, 0, { minRange = false })
+        local o = {
+            objective = opts.objective,
+            staves = { [0x02] = opts.staves == nil and { { slot = 0, amount = 10, range = 1 } }
+                       or opts.staves },
+            heals = { [0x02] = {} },
+            field = opts.visit and function(t)
+                return t.x == 9 and t.y == 0 and { [0] = { [5] = 20, [0] = 45 } } or nil
+            end or nil,
+            explorable = opts.visit and { { x = 9, y = 0, kind = "visit" } } or nil,
+            canExplore = opts.visit and { [0x02] = { ["9,0"] = "visit" } } or nil,
+        }
+        local _, ctx = B.candidates(boardOf(A, H, E), sightOf(o), style("careful"))
+        local g = ctx.goalOf(H)
+        return g and (g.x .. "," .. g.y .. (g.heal and ("/" .. g.heal) or ""))
+    end
+    check(goalOf(), "0,0/1", "goal owner: a healer heads for the wounded ally")
+    check(goalOf { hp = 15 }, "13,0", "goal owner: an ally missing less than the staff restores is no goal")
+    check(goalOf { staves = {} }, "13,0", "goal owner: a healer with no staff to use keeps the objective")
+    check(goalOf { objective = { kind = "seize", tile = { x = 4, y = 4 }, lord = 0x0F }, charId = 0x0F },
+          "4,4", "goal owner: a unit the Seize needs keeps the objective")
+    check(goalOf { visit = true }, "9,0", "goal owner: a unit with a job keeps its job")
+    -- a Survive map gives a weaponed healer a goal while an ally is hurt (ADR 0540, test 3): its
+    -- march is no advance of the level, so the stall rule reads it idle as any march
+    check(goalOf { objective = { kind = "survive", turnsLeft = 3 } }, "0,0/1",
+          "goal owner: on a Survive map a healer still heads for the wounded")
+    check(goalOf { objective = { kind = "survive", turnsLeft = 3 }, hp = 20 }, nil,
+          "goal owner: on a Survive map with no one hurt it has no goal")
+end
+
+-- test_a_healer_picks_the_nearest_ally_it_restores_whole (ADR 0540, review fixes): a staff of 5.
+-- N (4 tiles off, missing 6) beats F (10 tiles off, missing 10): nearest first. M (also 4 off,
+-- missing 9) beats N on the tie: the most missing. B (missing 3) is below the staff's amount.
+do
+    local function pick(...)
+        local H = blue(0x02, 1, 5, 0, { minRange = false })
+        local E = red(0x81, 13, 9, { minRange = false })
+        local units = { H, E }
+        for _, u in ipairs({ ... }) do units[#units + 1] = u end
+        local sight = sightOf { staves = { [0x02] = { { slot = 0, amount = 5, range = 1 } } },
+                                heals = { [0x02] = {} } }
+        local _, ctx = B.candidates(boardOf(table.unpack(units)), sight, style("careful"))
+        local g = B.healGoal(ctx, H)
+        return g and g.heal
+    end
+    local N = blue(0x03, 2, 1, 0, { hp = 14, maxhp = 20, minRange = false })
+    local F = blue(0x04, 3, 5, 9, { hp = 10, maxhp = 20, minRange = false })
+    local M = blue(0x05, 4, 5, 4, { hp = 11, maxhp = 20, minRange = false })
+    local Bw = blue(0x06, 5, 6, 0, { hp = 17, maxhp = 20, minRange = false })
+    check(pick(F, N), 0x03, "nearest ally: the near one over the far one missing more")
+    check(pick(N, M), 0x05, "nearest ally: the most missing on a tie in turns")
+    check(pick(Bw), nil, "nearest ally: one missing less than the staff restores is none")
+end
+
+-- test_two_healers_head_for_one_ally (ADR 0540, review fixes): each healer's goal is the ally,
+-- no healer is sent elsewhere for the other's sake.
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 5, maxhp = 20, minRange = false })
+    local H1 = blue(0x02, 1, 5, 0, { minRange = false })
+    local H2 = blue(0x03, 2, 7, 0, { minRange = false })
+    local E = red(0x81, 13, 0, { minRange = false })
+    local st = { { slot = 0, amount = 10, range = 1 } }
+    local _, ctx = B.candidates(boardOf(A, H1, H2, E),
+        sightOf { staves = { [0x02] = st, [0x03] = st }, heals = { [0x02] = {}, [0x03] = {} } },
+        style("careful"))
+    check((ctx.goalOf(H1).heal or 0) .. "," .. (ctx.goalOf(H2).heal or 0), "1,1",
+          "two healers: both head for the one wounded ally")
+end
+
+-- test_the_planner_reads_the_allys_planned_tile (ADR 0540, review fixes): H (8,0) heads for A at
+-- (0,0). The plan sends A east past H, to (12,0), and H to (10,0). Where the plan puts A is where
+-- H's goal is, and H's turns before are read to that same tile: H cut 4 tiles to 2, 0.4 turns of
+-- progress. A's own march east to the enemy at (13,9) is 2.4 (12 tiles of 5). Measured to A's start
+-- tile H's step east read as a 0.4 loss.
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 5, maxhp = 20, minRange = false })
+    local H = blue(0x02, 1, 8, 0, { minRange = false })
+    local E = red(0x81, 13, 9, { minRange = false })
+    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }, { 12, 0 }), [0x02] = tiles({ 8, 0 }, { 10, 0 }) },
+        staves = { [0x02] = { { slot = 0, amount = 10, range = 1 } } }, heals = { [0x02] = {} } }
+    local per, beam, final = Planner.PER_UNIT, Planner.BEAM, Planner.FINAL
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = 8, 40, 40
+    local _, rec = Planner.plan(B, boardOf(A, H, E), sight, style("careful"))
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = per, beam, final
+    local got
+    for _, c in ipairs(rec and rec.considered or {}) do
+        local keys = table.concat(c.acts, " ")
+        if keys:find("1>wait@12,0>nil", 1, true) and keys:find("2>wait@10,0>nil", 1, true) then
+            got = c.rank.progress
+        end
+    end
+    check(got ~= nil and math.abs(got - 2.8) < 1e-6, true,
+          "planned tile: H is read toward where A ends: " .. tostring(got))
+end
+
+-- test_to_heal_alone_is_kept_through_the_cut (ADR 0540, review fixes): the healer's best act is a
+-- strike on E, and the careful march falls short of (4,0), where E strikes: with PER_UNIT = 1 only
+-- the label keeps the march to A ("to heal") in the menu (the advance plan, which takes the best
+-- ground, is no proof of it: only a beam plan is).
+do
+    local A = blue(0x01, 0, 0, 0, { hp = 5, maxhp = 20, minRange = false, acted = true })
+    local H = blue(0x02, 1, 6, 0, { minRange = 1, maxRange = 1 })
+    local E = red(0x81, 8, 0, { minRange = 1, maxRange = 1, hp = 5 })
+    -- E can step to (4,1) and strike (4,0) for more than H's HP: the careful march is not that tile
+    local sight = sightOf {
+        reach = { [0x02] = tiles({ 6, 0 }, { 7, 0 }, { 5, 0 }, { 4, 0 }), [0x81] = tiles({ 8, 0 }, { 4, 1 }) },
+        staves = { [0x02] = { { slot = 1, amount = 10, range = 1 } } }, heals = { [0x02] = {} },
+        fc = { [0x02] = { [0x81] = { ["7,0"] = fc { hit = 100, dmg = 5, hits = 1 } } },
+               [0x81] = { [0x02] = { ["4,0"] = fc { takenHit = 100, takenDmg = 30, takenHits = 1 } } } },
+    }
+    local per, beam, final = Planner.PER_UNIT, Planner.BEAM, Planner.FINAL
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = 1, 20, 20
+    local _, rec = Planner.plan(B, boardOf(A, H, E), sight, style("careful"))
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = per, beam, final
+    local kept = false
+    for _, c in ipairs(rec and rec.considered or {}) do
+        for _, k in ipairs(c.kind == "beam" and c.acts or {}) do kept = kept or k == "2>wait@4,0>nil" end
+    end
+    check(kept, true, "to heal: kept through the per-unit cut, a beam plan with the march is judged")
 end
 
 -- test_both_heal_proposals_carry_the_staffs_experience (ADR 0414): the heal for a wounded ally
