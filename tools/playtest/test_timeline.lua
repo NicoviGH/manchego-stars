@@ -602,20 +602,21 @@ do
 end
 
 -- ADR 0539: a healer whose staves ran dry is read off its bag at the opening and at the last
--- player phase it stood in; one that kept a staff with uses, or fell, did not run dry.
+-- player phase it stood in; one that kept a staff, or fell, did not run dry. The trace's bags
+-- are bare item ids, as BotRun.snapshot records them.
 do
     local MEND, VULN = 0x4C, 0x6C
     local function bag(...) local out = {} for _, x in ipairs({ ... }) do out[#out + 1] = x end return out end
     local function with(x, items) x.items = items return x end
     local tl = Timeline.of({
-        phase(1, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag({ id = MEND, uses = 6 })),
-                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag({ id = MEND, uses = 20 })),
-                             with(u(3, 0x0D, 0x2D, "blue", 2, 0, 30), bag({ id = MEND, uses = 9 })) }),
-        phase(5, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag({ id = VULN, uses = 3 })),
-                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag({ id = MEND, uses = 11 })),
-                             with(u(3, 0x0D, 0x2D, "blue", 2, 0, 30), bag({ id = MEND, uses = 2 })) }),
-        phase(6, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag({ id = VULN, uses = 3 })),
-                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag({ id = MEND, uses = 10 })) }),
+        phase(1, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag(MEND)),
+                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag(MEND)),
+                             with(u(3, 0x0D, 0x2D, "blue", 2, 0, 30), bag(MEND)) }),
+        phase(5, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag(VULN)),
+                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag(MEND)),
+                             with(u(3, 0x0D, 0x2D, "blue", 2, 0, 30), bag(MEND)) }),
+        phase(6, "player", { with(u(1, 0x19, 0x2D, "blue", 0, 0, 30), bag(VULN)),
+                             with(u(2, 0x05, 0x2D, "blue", 1, 0, 30), bag(MEND)) }),
     })
     check(#tl.setup.closing, 3, "the closing bags: one per blue unit seen")
     local heals = { [0x4B] = true, [MEND] = true, [0x4D] = true, [0x4E] = true }

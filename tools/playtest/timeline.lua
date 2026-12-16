@@ -967,14 +967,15 @@ function compute.lostGoals(memory)
 end
 
 -- The healers whose staves ran dry in an earlier attempt, as charIds in order: a unit that
--- started the map holding a staff `heals` names with uses left and, at the last player phase it
--- stood in, held none. ADR 0539: a retry seats a second healer for it. A healer that fell with
--- its staff in hand did not run dry.
+-- started the map holding a staff `heals` names and, at the last player phase it stood in, held
+-- none. The bags are bare item ids (BotRun.snapshot): a staff spent to nothing breaks and leaves
+-- the bag. ADR 0539: a retry seats a second healer for it. A healer that fell with its staff in
+-- hand did not run dry.
 function M.driedHealers(memory, heals)
     local out, seen = {}, {}
     local function holds(items)
-        for _, it in ipairs(items or {}) do
-            if heals[it.id] and (it.uses or 0) > 0 then return true end
+        for _, id in ipairs(items or {}) do
+            if heals[id] then return true end
         end
         return false
     end
