@@ -1718,8 +1718,7 @@ do
 end
 
 -- demandsOf: one per red class (need = its count, rep = the first), villages each, chests and
--- doors once, fog only with fog, sustain always (two healers, ADR 0539); blue and off-field
--- units ask nothing.
+-- doors once, fog only with fog, sustain always; blue and off-field units ask nothing.
 do
     local units = {
         { faction = "red", onField = true, classId = 9, id = 0x81 },
@@ -1735,7 +1734,7 @@ do
     local ids = {}
     local d = Sight.demandsOf(units, cmds, 0)
     for _, x in ipairs(d) do ids[#ids + 1] = x.id .. "/" .. x.need end
-    check(table.concat(ids, " "), "enemy:9/2 enemy:7/1 chests/1 village:5,6/1 sustain/2",
+    check(table.concat(ids, " "), "enemy:9/2 enemy:7/1 chests/1 village:5,6/1 sustain/1",
         "demandsOf: classes, chests once, the village, sustain; no fog, no Seize demand")
     check(d[1].rep.id, 0x81, "demandsOf: the class's first unit stands for it")
     check(d[3].locks, 2, "demandsOf: the chests demand counts its tiles (#711: a key each)")

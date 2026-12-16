@@ -375,7 +375,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0536` | [A retry sends help with a goal an earlier attempt's holder lost on the way](decisions/0536-a-retry-sends-help-with-a-goal-its-holder-lost-on-the-way.md) | 2026-12-14 | #849 #764 #510 |
 | `0537` | [A retry starts each lost goal's holder nearest it, through the prep screen's Formation](decisions/0537-a-retry-starts-each-lost-goals-holder-nearest-it-through-formation.md) | 2026-12-14 | #849 #764 #510 |
 | `0538` | [A healer's stock is the staves it heals with](decisions/0538-a-healers-stock-is-the-staves-it-heals-with.md) | 2026-12-15 | #754 #640 #510 |
-| `0539` | [The team seats two healers](decisions/0539-the-team-seats-two-healers.md) | 2026-12-15 | #754 #640 #510 |
+| `0539` | [The team may seat a second healer: one that heals from afar, or on a retry after a staff ran dry](decisions/0539-the-team-may-seat-a-second-healer.md) | 2026-12-15 | #754 #640 #510 |
 
 ---
 

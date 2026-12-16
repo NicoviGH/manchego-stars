@@ -264,6 +264,36 @@ function M.team(t)
     -- ahead of the fill, while a slot is left
     local dancer = best(function(c) return c.refresher and 1 or 0 end)
     if dancer then take(dancer, { why = "dance" }) end
+    -- a second healer, ahead of the fill, while a slot is left (ADR 0539). The fill ranks by
+    -- strength on an enemy class, so a healer past the one the map demands never got a slot:
+    --   a. one that heals from afar (M.reachHealer: a Physic), when no fielded unit does: the
+    --      guides bring two healers to the late maps (docs/research 0017: Ch19, the final), and
+    --      a Physic reaches the wounded lord the fight left far off (Nicolas, 2026-12-15: "worth
+    --      more or as much as a good fighter");
+    --   b. on a retry, any healer, when an earlier attempt's healer ran its staves dry
+    --      (Timeline.driedHealers) and fewer than two healers are fielded.
+    local byChar = {}
+    for _, u in ipairs(roster) do byChar[u.charId] = u end
+    local function fielded(test)
+        local n = 0
+        for _, id in ipairs(deploy) do
+            if test(byChar[id]) then n = n + 1 end
+        end
+        return n
+    end
+    if fielded(M.reachHealer) == 0 then
+        local reacher = best(function(c) return M.reachHealer(c) and 1 or 0 end)
+        if reacher then take(reacher, { why = "reach heal" }) end
+    end
+    local sustain
+    for _, d in ipairs(t.demands) do
+        if d.kind == "sustain" then sustain = d.id end
+    end
+    local function heals(c) return sustain ~= nil and answers(c, sustain) end
+    if #(t.dried or {}) > 0 and fielded(heals) < 2 then
+        local second = best(function(c) return heals(c) and 1 or 0 end)
+        if second then take(second, { why = "second healer" }) end
+    end
     local biggest
     for _, d in ipairs(t.demands) do
         if not biggest or d.need > biggest.need then biggest = d end
@@ -547,6 +577,26 @@ end
 -- turn 14 of a 37-turn Ch21 (vanilla s4003 a11, lap v347; Ephraim sat at 3 HP for 17 turns).
 local function counts(it, t, charId)
     return it.type == t and (t ~= "staff" or staffHeals(it, charId) > 0)
+end
+
+-- Whether staff `it` heals `charId`'s ally from afar: a healing staff (staffHeals) whose range is
+-- not the one tile. The game's item data gives a Physic max range 0, read as the holder's power
+-- halved, at least 5 (bmunit.c GetUnitMagBy2Range), so the test is "not 1", not "more than 1".
+local function reaches(it, charId)
+    return it.staff and it.usable and it.maxRange ~= nil and it.maxRange ~= 1
+        and staffHeals(it, charId) > 0
+end
+
+-- Whether roster unit `u` could heal from afar this chapter: a staff that reaches (above) in its
+-- bag or the convoy's (`stored`, api.roster's), one the supply hands it (takeReach). The team
+-- pick's test of the long-range healer (M.team, ADR 0539).
+function M.reachHealer(u)
+    for _, list in ipairs({ u.items or {}, u.stored or {} }) do
+        for _, it in ipairs(list) do
+            if reaches(it, u.charId) then return true end
+        end
+    end
+    return false
 end
 
 -- Whether `it` arms `charId`: a usable weapon, or a usable staff it heals with. A Torch or a
@@ -1182,6 +1232,32 @@ local function unarmedFirst(party, armed)
     return a
 end
 
+-- The convoy's staff that heals from afar (reaches: a Physic) for the first fielded unit that can
+-- use one, when no fielded unit holds one: the pick seated that unit for it (M.team's reach
+-- heal, ADR 0539), and without the take a healer whose own staff is full never reached for it.
+-- The highest heal for the taker, then the most uses, then the first.
+local function takeReach(L, party)
+    for _, u in ipairs(party) do
+        for _, it in ipairs(L.bags[u.charId]) do
+            if reaches(it, u.charId) then return end
+        end
+    end
+    for _, u in ipairs(party) do
+        local best, bestKey
+        for i, it in ipairs(L.pool) do
+            local held = asHeld(it, u.charId)
+            if reaches(held, u.charId) then
+                local key = { staffHeals(held, u.charId), it.uses or 0 }
+                if not best or keyBeats(key, bestKey) then best, bestKey = i, key end
+            end
+        end
+        if best then
+            L.take(u.charId, best, "a staff that heals from afar")
+            return
+        end
+    end
+end
+
 -- The convoy's weapons and staves: for each type lackedTypes names (the shop's own test), the
 -- convoy's best of that type for the unit: one whose uses end the shortage first (else the
 -- shop would buy another after it), then the highest rank, then the most uses, then the first.
@@ -1812,6 +1888,7 @@ function M.supply(party, convoy, benched, demands, most)
     end
     giveBack(party, true)
     giveBack(benched, false)
+    takeReach(L, party)
     takeWeapons(L, party)
     takeSpares(L, party)
     local short = takeKeys(L, party, demands, most)

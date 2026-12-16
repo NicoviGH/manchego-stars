@@ -3160,6 +3160,59 @@ local function test_a_healer_short_of_heals_takes_the_convoys_staff()
 end
 test_a_healer_short_of_heals_takes_the_convoys_staff()
 
+-- ADR 0539: a healer past the one the map demands gets a slot ahead of the fill when it heals
+-- from afar (a Physic: item range 0, the holder's power halved), or on a retry after a healer ran
+-- its staves dry; the supply hands the long-range healer the convoy's Physic.
+local function test_the_team_seats_a_second_healer_when_it_reaches_or_a_staff_ran_dry()
+    local PHYSIC, HEAL, MEND = 0x4E, 0x4B, 0x4C
+    local function stf(id, maxRange, heal, uses, maxUses)
+        return { kind = "weapon", staff = true, id = id, type = "staff", usable = true,
+                 uses = uses or 15, maxUses = maxUses or 15, maxRange = maxRange, heal = heal }
+    end
+    local function roster(larStored, natStored)
+        return { teamUnit(1, 0x19, "healer", { items = { stf(MEND, 1, 20) }, stored = larStored }),
+                 teamUnit(2, 0x0D, "healer", { items = { stf(HEAL, 1, 10) }, stored = natStored }),
+                 teamUnit(3, 0x02, "mounted"), teamUnit(4, 0x03, "armour") }
+    end
+    local function pick(r, dried)
+        return team({ roster = r, cap = 3, dried = dried,
+                      -- the enemy first: the fill ranks by the first biggest demand, as on a map
+                      demands = { { id = "enemy:9", need = 1 }, { id = "sustain", need = 1 } },
+                      answers = { [0x19] = { sustain = true }, [0x0D] = { sustain = true },
+                                  [0x02] = { ["enemy:9"] = true }, [0x03] = { ["enemy:9"] = true } },
+                      strength = { [0x02] = { ["enemy:9"] = 9 }, [0x03] = { ["enemy:9"] = 8 } } })
+    end
+    local p = pick(roster(nil, { stf(PHYSIC, 0, 10) }))
+    check(csv(p.deploy), "25,2,13", "team: the healer who can take the convoy's Physic gets the slot, not the fill")
+    check(p.reasons[0x0D].why, "reach heal", "team: seated as the healer who heals from afar")
+    check(csv(pick(roster(nil, nil)).deploy), "25,2,3", "team: no Physic to hand: the fill takes the fighter")
+    check(csv(pick(roster({ stf(PHYSIC, 0, 10) }, { stf(PHYSIC, 0, 10) })).deploy), "25,2,3",
+        "team: the demanded healer already heals from afar: no second one")
+    p = pick(roster(nil, nil), { 0x19 })
+    check(csv(p.deploy), "25,2,13", "team: a retry after a healer's staves ran dry seats a second healer")
+    check(p.reasons[0x0D].why, "second healer", "team: seated as the second healer")
+
+    -- the supply: the long-range healer takes the convoy's Physic though her own Heal is full
+    local function convoyPhysic()
+        return { { kind = "weapon", staff = true, id = PHYSIC, type = "staff", rank = 3, uses = 15,
+                   maxUses = 15, maxRange = 0,
+                   ["for"] = { [0x0D] = { usable = true, heal = 10 }, [0x19] = { usable = false } } } }
+    end
+    local function acts(l)
+        local out = {}
+        for _, a in ipairs(l) do out[#out + 1] = string.format("%s %d:%X", a.act, a.unit, a.item) end
+        return table.concat(out, ", ")
+    end
+    local lar = unitOf(1, 0x19, 10, { items = { stf(MEND, 1, 20, 20, 20) } })
+    local nat = unitOf(2, 0x0D, 10, { items = { stf(HEAL, 1, 10, 30, 30) } })
+    check(acts(B.supply({ lar, nat }, convoyPhysic(), {})), "take 13:4E",
+        "supply: the one who can use it takes the convoy's Physic, her own Heal full")
+    local reaching = unitOf(1, 0x19, 10, { items = { stf(PHYSIC, 0, 10, 15, 15) } })
+    check(acts(B.supply({ reaching, nat }, convoyPhysic(), {})), "",
+        "supply: a fielded unit already heals from afar: the Physic stays")
+end
+test_the_team_seats_a_second_healer_when_it_reaches_or_a_staff_ran_dry()
+
 -- Bot.unarm's keeper is the strongest unit holding a weapon that fights: a staff-only unit is
 -- no keeper (it would fight with no weapon, and held() counts no staff). Fails when the keeper
 -- test counts a staff as armed.

@@ -84,6 +84,7 @@ local function fakeGame(o)
         end,
         roster = roster,
         cap = function() return o.cap end,
+        healStaves = function() return { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true } end,
         teamGroups = function()
             return { ["2"] = "lord", ["5"] = "mounted", ["38"] = "healer" }, { mounted = 3 }
         end,

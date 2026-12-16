@@ -485,8 +485,6 @@ M.ITEM_GOLD = 0x77   -- include/constants/items.h: a chest of gold puts nothing 
 -- gSelectInfo_Barrier (vanilla E_16, campaign 4006, turn 5: a crash). Fortify heals in
 -- an area with no target selection (SetStaffUseAction): not one of them.
 M.HEAL_STAVES = { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
--- How many healers the team seats (demandsOf's `sustain`): ADR 0539.
-M.HEALERS = 2
 -- include/bmunit.h CA_DANCE / CA_PLAY (CA_REFRESHER): the class commands that refresh an adjacent
 -- ally who has acted (bmmenu.c DanceCommandUsability, PlayCommandUsability)
 M.CA_DANCE, M.CA_REFRESHER = 1 << 4, (1 << 4) | (1 << 5)
@@ -2015,8 +2013,7 @@ end
 -- test_sight.lua builds every case. units = Board.read's; commands = {{ x, y, cmd }...} the
 -- chapter's tile commands; fog = gPlaySt.chapterVisionRange. One demand per red class on the
 -- field (need = how many stand there, rep = the first), one per village tile, one for chests
--- and one for doors when there are any, fog when the chapter has it, and sustain always
--- (M.HEALERS healers). A lock
+-- and one for doors when there are any, fog when the chapter has it, and sustain always. A lock
 -- demand's `need` is the openers the team seats; its `locks` the tiles a key may still be needed
 -- for (#711), those `needed(command)` accepts (default: all), so a door nobody can reach does
 -- not pull a spare key into a bag.
@@ -2062,11 +2059,7 @@ function M.demandsOf(units, commands, fog, freeTalks, needed)
         out[#out + 1] = { id = string.format("talk:%d", recruit), kind = "talk", need = 1,
                           talkers = talkers }
     end
-    -- two healers (Nicolas, 2026-12-15, #754, ADR 0539): with one, a long map ran her staff dry
-    -- and a second healer stayed on the bench with a staff of its own (vanilla Ch21 s4003, lap
-    -- v347: L'Arachel fielded, Moulder and Natasha benched with Heal staves). An army with one
-    -- healer fields that one; the pick seats what answers.
-    out[#out + 1] = { id = "sustain", kind = "sustain", need = M.HEALERS }
+    out[#out + 1] = { id = "sustain", kind = "sustain", need = 1 }
     return out
 end
 

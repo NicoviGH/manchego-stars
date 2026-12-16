@@ -4980,6 +4980,14 @@ INSPECT.campaignApi = function(game, Campaign)
     end
     api.roster = function()
         local us, stock = units(), stockItems(chapter())
+        -- the convoy's staves (prep's M.reachHealer reads which a unit could heal from afar
+        -- with): none without convoy access
+        local stored = {}
+        if INSPECT.gameCalls(function(call) return call(SYM.HasConvoyAccess, {}) end) ~= 0 then
+            for _, c in ipairs(INSPECT.convoyItems()) do
+                if INSPECT.isStaff(c.id) then stored[#stored + 1] = c end
+            end
+        end
         return INSPECT.gameCalls(function(call)
             local out = {}
             for _, u in ipairs(us) do
@@ -5009,6 +5017,12 @@ INSPECT.campaignApi = function(game, Campaign)
                 end
                 for _, held in ipairs(u.items) do
                     e.items[#e.items + 1] = INSPECT.unitItemFacts(call, u.addr, held, true)
+                end
+                -- the convoy's staves it can use, as it would hold them (its heal, their range)
+                e.stored = {}
+                for _, c in ipairs(stored) do
+                    local f = INSPECT.unitItemFacts(call, u.addr, c, true)
+                    if f.usable then e.stored[#e.stored + 1] = f end
                 end
                 out[#out + 1] = e
             end
@@ -5075,6 +5089,9 @@ INSPECT.campaignApi = function(game, Campaign)
     end
     -- The team caps (team_groups.py, carried in PT_CAMPAIGN): class id -> group, and maxima.
     api.teamGroups = function() return cfg.groups or {}, cfg.maxima or {} end
+    -- the staves the bot heals an ally with (Sight.HEAL_STAVES, its one owner): a retry's read of
+    -- a healer whose staves ran dry (Timeline.driedHealers)
+    api.healStaves = function() return INSPECT.loadSight().HEAL_STAVES end
 
     -- Ride the game to the next chapter's start: its prep screen, else its first player phase.
     -- The world map walks the lord to the game's next story node (GetNextUnclearedNode) by its
