@@ -2541,15 +2541,17 @@ function M.plan(Bot, board, sight, style, opts)
         end
         return out
     end
-    -- The Dances of dancer `dm` on plan `st`: each ally that has acted (in the plan, or on the
-    -- board) and each tile beside it the dancer may end on, joined to a second act of that ally.
-    -- The pair is one step of the beam: a Dance with no act after it buys nothing.
+    -- The Dances of dancer `dm` on plan `st`: for each ally that has acted (in the plan, or on
+    -- the board) and is not stone, each tile beside it the dancer may end on, joined to a second
+    -- act of that ally. The pair is one step of the beam: a Dance with no act after it buys
+    -- nothing.
     local danceMemo = {}
     local function dancePairs(st, dm)
         local out = {}
         for _, x in ipairs(ctx.blues) do
+            -- a stone ally is never listed (Board.statusStone)
             local at = x.id ~= dm.id and x.onField and not x.dead and not x.carriedBy
-                and not st.refreshed[x.id] and finalTile(st, x.id)
+                and not x.stone and not st.refreshed[x.id] and finalTile(st, x.id)
             if at then
                 local k = dm.id .. ">" .. x.id .. "@" .. at.x .. "," .. at.y
                 local dances = danceMemo[k]

@@ -43,6 +43,14 @@ Board.STATUS_SLEEP, Board.STATUS_SILENCED, Board.STATUS_BERSERK = 2, 3, 4   -- i
 function Board.statusHeld(status)
     return status == Board.STATUS_SLEEP or status == Board.STATUS_BERSERK
 end
+-- Petrified (include/bmunit.h UNIT_STATUS_PETRIFY, and UNIT_STATUS_13, its twin): the statuses a
+-- blow sets that end the battle like a death (BattleGenerateHit). A stone unit is never a Dance
+-- target (bmtarget.c TryAddUnitToRefreshTargetList drops both): vanilla Ch20 s4002, lap v349 a5,
+-- a Dance planned on a petrified ally crashed the run ("could not perform dance").
+Board.STATUS_PETRIFY, Board.STATUS_13 = 11, 13
+function Board.statusStone(status)
+    return status == Board.STATUS_PETRIFY or status == Board.STATUS_13
+end
 -- Whether blue unit `u` may still act this phase: not acted, and not asleep or berserked
 -- (`held`, Board.statusHeld). The one test for every act a plan gives a unit, or
 -- counts on a unit making: one that cannot act cannot be moved (the harness's move fails:
@@ -408,7 +416,9 @@ function Board.unitAt(mem, SYM, base, slot)
     -- asleep or berserked: on the board, never an actor (vanilla Ch14, the scout lap of
     -- 2026-11-14: a berserked Cormag was planned an attack and the harness's move failed).
     -- Here, not in leanAt: the lean read is per-frame and counted (test_board)
-    u.held = Board.statusHeld((Board.statusOf(mem.u8(a + Board.UNIT_STATUS)))) or nil
+    local status = Board.statusOf(mem.u8(a + Board.UNIT_STATUS))
+    u.held = Board.statusHeld(status) or nil
+    u.stone = Board.statusStone(status) or nil   -- petrified: no Dance lists it (statusStone)
     u.id = mem.u8(a + 0x0B)
     -- the Rescue pair (bmunit.c UnitRescue): `carrying` the id it carries, `carriedBy` the id
     -- that carries it. A carried unit is off the field (onField) but alive, at its carrier's
@@ -815,7 +825,7 @@ function Board.bind(mem, SYM)
         terrainHealSkips = Board.terrainHealSkips, addHp = Board.addHp,
         sortedKeys = Board.sortedKeys, tileKey = Board.tileKey, tileSet = Board.tileSet,
         unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
-        statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
+        statusStone = Board.statusStone, statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
         statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
         STATUS_TURNS = Board.STATUS_TURNS, AI_ACTION_STAFF = Board.AI_ACTION_STAFF,
         US_HAS_MOVED_AI = Board.US_HAS_MOVED_AI, FOG_BITS = Board.FOG_BITS,

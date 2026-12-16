@@ -277,7 +277,7 @@ local function unit(o)
         id = o.id, slot = o.slot or 0, faction = o.faction or "blue", charId = o.charId or o.id,
         x = o.x, y = o.y, hp = o.hp or 20, maxhp = o.maxhp or o.hp or 20,
         onMap = true, onField = o.onField ~= false, dead = false, acted = o.acted or false,
-        fogged = o.fogged or false, held = o.held,
+        fogged = o.fogged or false, held = o.held, stone = o.stone,
         minRange = o.minRange == nil and 1 or o.minRange or nil,
         maxRange = o.maxRange == nil and 1 or o.maxRange or nil,
         isBoss = o.isBoss or false, classId = o.classId, weapons = o.weapons, level = o.level,
@@ -16587,7 +16587,7 @@ end
 do
     local function case(o)
         o = o or {}
-        local A = blue(0x01, 0, 5, 5, { hp = 20, maxhp = 20, acted = o.acted,
+        local A = blue(0x01, 0, 5, 5, { hp = 20, maxhp = 20, acted = o.acted, stone = o.stone,
                                          weapons = { { slot = 0, min = 1, max = 1 } } })
         local D = blue(0x02, 1, 5, 7, { hp = 15, maxhp = 15, minRange = false })
         local E = red(0x81, 6, 5, { hp = 40, minRange = false })
@@ -16616,6 +16616,10 @@ do
     -- A acted already on the board: the dance is the plan's first act, the strike its second
     check((case({ acted = true })), "2:dance>1@5,6 1:attack^",
           "dance: an ally that acted on the board is refreshed first, then strikes")
+    -- a petrified ally is never listed for a Dance (TryAddUnitToRefreshTargetList; vanilla Ch20
+    -- s4002, lap v349: a Dance on one crashed the run), though it has acted
+    check(case({ acted = true, stone = true }):find("dance", 1, true), nil,
+          "dance: a petrified ally is never refreshed")
     -- a unit that cannot act and has not acted is never danced on
     local p = case({ held = true })
     check(p:find("dance>3", 1, true), nil, "dance: a unit that has not acted is never refreshed")
