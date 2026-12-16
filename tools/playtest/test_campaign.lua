@@ -84,7 +84,10 @@ local function fakeGame(o)
         end,
         roster = roster,
         cap = function() return o.cap end,
-        healStaves = function() return { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true } end,
+        healStaves = function()
+            g.healStavesAsked = (g.healStavesAsked or 0) + 1
+            return { [0x4B] = true, [0x4C] = true, [0x4D] = true, [0x4E] = true }
+        end,
         teamGroups = function()
             return { ["2"] = "lord", ["5"] = "mounted", ["38"] = "healer" }, { mounted = 3 }
         end,
@@ -153,7 +156,8 @@ local function fakeGame(o)
                      deaths = deaths, trace = "t" .. g.attempt,
                      -- botrun's timeline of the attempt, tagged by its number
                      timeline = { tag = g.attempt, units = {}, deaths = {}, closings = {},
-                                  items = {}, setup = {}, jobs = o.jobs },
+                                  items = {}, setup = o.setup and o.setup(g.attempt) or {},
+                                  jobs = o.jobs },
                      clear = { won = won, lost = deaths,
                                recruits_missing = out == "spoiled" and { 0x30 } or {},
                                rewards_missing = {} } }
@@ -313,6 +317,35 @@ local function test_seal_at_is_the_campaign_setting()
     for _, p in ipairs(g.plays) do check(p.style.sealAt, 20, "every attempt's style carries sealAt") end
 end
 test_seal_at_is_the_campaign_setting()
+
+-- ADR 0539: a retry after a healer's staff ran dry seats a second healer. The first attempt
+-- stalls with unit 3's Mend (0x4C) spent to nothing (its bags are bare ids, as BotRun.snapshot
+-- records them); the retry fields unit 4, the other healer, where the first fielded unit 2 (the
+-- fill's first joiner).
+local function test_a_retry_after_a_staff_ran_dry_seats_a_second_healer()
+    local g = fakeGame({ cap = 3,
+                         setup = function(n)
+                             if n ~= 1 then return {} end
+                             return { units = { { charId = 0x03, items = { 0x4C } } },
+                                      closing = { { charId = 0x03, items = { 0x6C } } } }
+                         end,
+                         chapters = { { id = 1, outcomes = { "stuck", "won" },
+                                        needs = { demands = { { id = "s", kind = "sustain", need = 1 } },
+                                                  answers = { [0x03] = { s = true }, [0x04] = { s = true } },
+                                                  strength = {} } } } })
+    local base = g.api.roster
+    g.api.roster = function()
+        local r = base()
+        r[4].classId = 0x26
+        return r
+    end
+    Campaign.run(g.api)
+    check(#g.deployed, 2, "two attempts, each fielded")
+    check(table.concat(g.deployed[1], ","), "1,3,2", "the first: one healer, then the fill")
+    check(table.concat(g.deployed[2], ","), "1,3,4", "the retry: the second healer before the fill")
+    check((g.healStavesAsked or 0) > 0, true, "the heal staves are the game's (api.healStaves)")
+end
+test_a_retry_after_a_staff_ran_dry_seats_a_second_healer()
 
 -- The promotions a prep made are on the chapter line's prep entry (montecarlo.py files them on the
 -- attempt's BOTRUN record as `promotions`), and the use is handed the branch rule.

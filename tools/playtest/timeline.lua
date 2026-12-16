@@ -30,7 +30,8 @@
 --   setup     what the attempt was played with (#849, R9 step 1): { team = { { charId, why,
 --             group, forced } } (the prep's pick, the start's info.team), deployed (charIds, the
 --             deploy order), units = { { charId, x, y, items } } (each blue unit's start tile and
---             bag, the first player phase), aggression, claims, trades, bag (botrun's records),
+--             bag, the first player phase), closing = { { charId, items } } (each blue unit's bag
+--             at the last player phase it stood in; bags are bare item ids), aggression, claims, trades, bag (botrun's records),
 --             prep (campaign.lua's buys, supply and Formation placements, M.withPrep; nil in a
 --             botrun-only record) }
 --   jobs      each goal the attempt had (#849): { key (M.goalKey: stable between attempts),
@@ -970,7 +971,9 @@ end
 -- started the map holding a staff `heals` names and, at the last player phase it stood in, held
 -- none. The bags are bare item ids (BotRun.snapshot): a staff spent to nothing breaks and leaves
 -- the bag. ADR 0539: a retry seats a second healer for it. A healer that fell with its staff in
--- hand did not run dry.
+-- hand did not run dry. The read is the player phases' alone: a staff spent to nothing in the
+-- last player phase (or the enemy phase after it) is not seen dry, and one traded or given away
+-- reads as dry; both are rare, and the cost of either is one seat on one retry.
 function M.driedHealers(memory, heals)
     local out, seen = {}, {}
     local function holds(items)

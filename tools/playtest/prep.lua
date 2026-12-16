@@ -580,10 +580,10 @@ local function counts(it, t, charId)
 end
 
 -- Whether staff `it` heals `charId`'s ally from afar: a healing staff (staffHeals) whose range is
--- not the one tile. The game's item data gives a Physic max range 0, read as the holder's power
--- halved, at least 5 (bmunit.c GetUnitMagBy2Range), so the test is "not 1", not "more than 1".
+-- past the one tile. The game's item data gives a Physic max range 0, read as the holder's power
+-- halved, at least 5 (bmunit.c GetUnitMagBy2Range), so 0 reaches as a range over 1 does.
 local function reaches(it, charId)
-    return it.staff and it.usable and it.maxRange ~= nil and it.maxRange ~= 1
+    return it.staff and it.usable and it.maxRange ~= nil and (it.maxRange == 0 or it.maxRange > 1)
         and staffHeals(it, charId) > 0
 end
 
@@ -1232,9 +1232,10 @@ local function unarmedFirst(party, armed)
     return a
 end
 
--- The convoy's staff that heals from afar (reaches: a Physic) for the first fielded unit that can
--- use one, when no fielded unit holds one: the pick seated that unit for it (M.team's reach
--- heal, ADR 0539), and without the take a healer whose own staff is full never reached for it.
+-- The convoy's staff that heals from afar (reaches: a Physic) for the first fielded unit, in party
+-- order, that can use one, when no fielded unit holds one. M.team fielded a unit that can (its
+-- reach heal, ADR 0539), so one is here, though the first in order may be another that can; without
+-- the take a healer whose own staff is full never reached for it.
 -- The highest heal for the taker, then the most uses, then the first.
 local function takeReach(L, party)
     for _, u in ipairs(party) do
@@ -2143,10 +2144,8 @@ function M.fullBag(held, new, convoyFull)
         -- short of the type (the shop's and the convoy's own test, rule B), or it adds reach
         -- or bonus damage
         -- (a staff that heals nothing answers no healer's shortage: counts; a bag item's heal is
-        -- its holder's read, so no charId)
-        -- a convoy-shaped staff carries its heal only per unit (`for`): fullBag has no holder to
-        -- read it for, so such an item would never count; its callers hand bag facts
-        assert(not (new.staff and new.heal == nil and new["for"]), "fullBag: a staff with no holder's heal read")
+        -- its holder's read, so no charId: L.take hands a convoy staff through asHeld, which
+        -- reads its per-unit heal for the taker, so a nil heal is one that heals nothing)
         if (counts(new, new.type) and shortfall(held, new.type, fullUses(new)) > 0) or special(new, with) then
             wanted = true
         else

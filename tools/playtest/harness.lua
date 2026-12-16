@@ -4666,17 +4666,17 @@ INSPECT.itemsLine = function(list)
     return table.concat(out, " ")
 end
 
--- An item's own facts, whoever holds it (the one read of the item's data; unitItemFacts adds
--- what a unit changes): a weapon or staff -- kind "weapon", its type (a staff's is "staff"),
--- rank, full uses, reach and effectiveness list -- which item is the Vulnerary, and whether it
--- is a seal or a booster (`use`, K.USE). Bot.shop's stock and a unit's bag both read it, so a
--- staff or a tome is told from a sword the same way in each.
 -- Whether item `id` is a staff (IA_STAFF): the one read of the bit, itemFacts' and healOf's.
 INSPECT.isStaff = function(id)
     local data = SYM.gItemData + id * BOARD.ITEMDATA_STRIDE
     return (ru32(data + INSPECT.CAMPAIGN.ITEM_ATTRIBUTES) & INSPECT.BAG.IA_STAFF) ~= 0
 end
 
+-- An item's own facts, whoever holds it (the one read of the item's data; unitItemFacts adds
+-- what a unit changes): a weapon or staff -- kind "weapon", its type (a staff's is "staff"),
+-- rank, full uses, reach and effectiveness list -- which item is the Vulnerary, and whether it
+-- is a seal or a booster (`use`, K.USE). Bot.shop's stock and a unit's bag both read it, so a
+-- staff or a tome is told from a sword the same way in each.
 INSPECT.itemFacts = function(id)
     local C, K = INSPECT.CAMPAIGN, INSPECT.BAG
     local data = SYM.gItemData + id * BOARD.ITEMDATA_STRIDE
