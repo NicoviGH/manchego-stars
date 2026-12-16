@@ -38,8 +38,9 @@ retry memory did not even keep it: `arrivals_seen` listed red arrivals only.
    state is cleared, bmunit.c `ClearUnit`, and the loader sets no `US_UNSELECTABLE`), and the
    bot replans with it after the act. So it then takes its own move on the staged board (the
    plan's kills gone, its doors open, its units standing): to the tile of its reach (the game's
-   movement map, `reachIn`) that the fewest reds reach (the danger count, `dangerRead`), the
-   nearest on a tie (`M.safestTile`). Only the death its own move and the plan cannot avoid is
+   movement map, `reachIn`) that the fewest reds can reach (the game's danger count,
+   `GenerateDangerZoneRange` via `dangerRead`: a count of reds, not of their blows), the
+   nearest on a tie (`M.safestTile`, `M.stepLoaded`). Only the death its own move and the plan cannot avoid is
    priced. An ally beside it, a blocker on the reds' way or a kill of its striker lowers that
    death like any unit's. One no blue slot was free for is counted as `unloaded` (its own count,
    apart from the Talked recruits' `unjoined`); its death is not read.
@@ -67,9 +68,15 @@ memory (ADR 0385).
 **When it can still delay a visit.** `fell_recruit` ranks strictly before progress, so a visit
 waits only while every plan that makes it reads a death for the arrival on its safest tile: every
 tile of its reach is in some red's reach and the phase strikes it there, and no move in the plan
-blocks or kills the striker. The safest tile is the one the fewest reds reach, not one read by a
-judged phase per tile: where two tiles tie on that count it takes the nearer, which may be the
-deadlier. A turn with a tile out of every reach reads 0 and the Visit is played at once.
+blocks or kills the striker. The tile is ranked by how many reds can reach it, not by what they
+deal: a tile one strong red reaches wins over one two weak reds reach that the unit would
+survive, and then a safe visit can read a death and wait. A judged phase per tile would rank by
+the death itself, at a phase's cost per tile; not done. A turn with a tile out of every reach
+reads 0 and the Visit is played at once.
+
+**Known limit.** The judged phase moves the arrival to that tile; the bot's real replan may park
+it elsewhere (its own march or job). So its read death is an optimistic bound, where a Talked
+recruit read on the tile it joins on is a pessimistic one (ADR 0471).
 
 **Against ADR 0396's five tests.** (1) The quantity is the arrival's death chance in the judged
 phase, which the game's own AI plays. (2) It is a price, not a ban: admission is untouched.
@@ -104,8 +111,11 @@ with an arrival remembered from another act, the plan judges as before. `loads`:
 already on the board is left out. `test_botrun.lua`: only the blue unit our Visit loaded is in
 `joins_seen`, with its act, tile, class and struct. `test_timeline.lua`: `joins` and its keying.
 `test_sight.lua`: `standLoads` (slot, index, nearest free tile, HP, journal, no struct, no loads)
-and `safestTile` (out of every reach, fewest then nearest, holds where nothing is safer). The move
-itself runs only in the emulator's sandbox (`GenerateUnitMovementMap`, `GenerateDangerZoneRange`):
-a source count in `test_sight.lua` pins that it reads the staged board. `test_botrun.lua`: a turn
+and `safestTile` (out of every reach, fewest then nearest, holds where nothing is safer), and
+`stepLoaded` on a fake board: a load stood on a tile two reds reach moves to its reach's tile
+none reaches, its struct and unit-map cell with it (where the phase's AI strikes it), and its
+phase record (`loaded[i]`) carries the tile; it holds where nothing is safer. The two game reads
+it is given (`GenerateUnitMovementMap`, `GenerateDangerZoneRange`) run only in the emulator; a
+source count in `test_sight.lua` pins that they read the staged board. `test_botrun.lua`: a turn
 event's blue and a returning unit are no join. `test_bot.lua`: a load not stood is `unloaded`, not
 `unjoined`; a character remembered twice stands once.

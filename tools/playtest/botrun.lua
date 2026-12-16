@@ -1090,9 +1090,10 @@ function M.run(api)
                   -- M.phaseWays); floored: the ways of a plan's uncertain kills left unsplit
                   -- (the planner's, ADR 0415); unjoined: per decision, the most Talked
                   -- recruits a judged phase found no blue slot for (sight's M.joinTalked, ADR
-                  -- 0471), summed over decisions; unloaded: the same for the remembered arrivals
-                  -- a plan's acts load that no judged phase could stand (#849); area_positional, area_truncated: the Misc
-                  -- scripts' CHAI_AT (#727) and budget-cut walks the judged phases left unread
+                  -- 0471), summed over decisions; unloaded: the same for the remembered
+                  -- arrivals a plan's acts load that no judged phase could stand (#849);
+                  -- area_positional, area_truncated: the Misc scripts' CHAI_AT (#727) and
+                  -- budget-cut walks the judged phases left unread
                   -- (M.areaWake); slowest: the decision that ran the most frames, and its
                   -- turn (what M.DECISION_FRAMES is sized from)
                   plans = { made = 0, kept = 0, phases = 0, averaged = 0, unsplit = 0, floored = 0,
@@ -1528,7 +1529,8 @@ function M.run(api)
                 local by = e.kind == "arrive" and e.faction == "blue" and not hereBefore[e.charId]
                     and Bot.Timeline.triggerOf(actNow)
                 local u = by and now[e.id]
-                local boardTurn, t = boardTurnOf(after, e.id)
+                local boardTurn, t
+                if u then boardTurn, t = boardTurnOf(after, e.id) end
                 if u and not u.fogged and not M.scriptedOn(playSight, e.charId, boardTurn) then
                     rec.joins_seen[#rec.joins_seen + 1] = {
                         turn = t, boardTurn = boardTurn, x = e.x, y = e.y, charId = e.charId,

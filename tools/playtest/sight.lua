@@ -3061,7 +3061,8 @@ function M.standLoads(api, byId, loads)
 end
 -- The tile a unit that has just arrived moves to before the enemy phase (#849, PR 858 review): of
 -- `tiles` (its reach from where it arrived, { x, y }), the one the fewest enemies reach
--- (`danger(x, y)`, the game's danger count), ties the nearest (x, y), then the first in row
+-- (`danger(x, y)`, the game's danger count: reds that can reach it, whatever their blows; one
+-- strong red's tile can win over two weak ones'), ties the nearest (x, y), then the first in row
 -- order; nil with no tile. A loaded unit can move and act on the player phase it arrives in (a
 -- loaded unit's state is cleared, bmunit.c ClearUnit, and its loader sets no
 -- US_UNSELECTABLE), and the bot replans with it after the act that loaded it. Pure.
@@ -3075,6 +3076,30 @@ function M.safestTile(tiles, danger, x, y)
         end
     end
     return best
+end
+
+-- Inside a sandbox: each remembered arrival a phase stood (`loaded`, M.standLoads') takes its own
+-- move before the enemy phase. It may act on the player phase it arrives in, so it stands on the
+-- tile M.safestTile picks of its reach: `read(u, x, y)` -> { tiles (its reach from (x, y), the
+-- game's movement map), danger (danger[y][x], the game's GenerateDangerZoneRange count: how many
+-- reds can reach the tile, not how hard they strike) }. Its struct and gBmMapUnit cell move
+-- there (M.standOn), which is where the phase's AI finds and strikes it, and `loaded[i]` carries
+-- the tile. Known limit: the bot's real replan may park it elsewhere (its own march, a job), so
+-- this is the arrival's best tile by that count, an optimistic bound, as a Talked recruit read
+-- where it joins is a pessimistic one (stagePhase). api writes only.
+function M.stepLoaded(api, byId, loaded, read)
+    for _, i in ipairs(api.Board.sortedKeys(loaded)) do
+        local l = loaded[i]
+        local u = byId[l.id]
+        local r = read(u, l.x, l.y)
+        local t = M.safestTile(r.tiles, function(x, y)
+            return r.danger[y] and r.danger[y][x] or 0
+        end, l.x, l.y)
+        if t and (t.x ~= l.x or t.y ~= l.y) then
+            M.standOn(api, u, t.x, t.y)
+            u.x, u.y, l.x, l.y = t.x, t.y, t.x, t.y
+        end
+    end
 end
 
 -- Inside a sandbox: the HP a plan leaves its enemies (`reds` = plan.reds, { [id] = hp }) written
@@ -5904,24 +5929,14 @@ function M.new(outer)
         -- them reach through (vanilla Ch3: Colm opened (6,9) and the Brigand behind it killed
         -- him at 0%)
         M.openAll(api, call, S, plan.opened)
-        -- each remembered arrival then takes its own move (#849): it may act on the phase it
-        -- arrives in, so it stands on the tile of its reach the fewest reds reach on this
-        -- staged board (the plan's kills gone, its doors open, its units blocking), the nearest
-        -- on a tie (M.safestTile). Read in a sandbox of its own: the maps it makes are put back
-        for _, i in ipairs(Board.sortedKeys(loaded)) do
-            local l = loaded[i]
-            local u = byId[l.id]
-            local read = sandbox(function(call2)
-                return { danger = dangerRead(call2), tiles = reachIn(call2, u, l.x, l.y) }
+        -- each remembered arrival then takes its own move (#849, M.stepLoaded) on this staged
+        -- board (the plan's kills gone, its doors open, its units blocking). Its reach and the
+        -- danger count are read in a sandbox of their own: the maps they make are put back
+        M.stepLoaded(api, byId, loaded, function(u, x, y)
+            return sandbox(function(call2)
+                return { danger = dangerRead(call2), tiles = reachIn(call2, u, x, y) }
             end)
-            local t = M.safestTile(read.tiles, function(x, y)
-                return read.danger[y] and read.danger[y][x] or 0
-            end, l.x, l.y)
-            if t and (t.x ~= l.x or t.y ~= l.y) then
-                M.standOn(api, u, t.x, t.y)
-                u.x, u.y, l.x, l.y = t.x, t.y, t.x, t.y
-            end
-        end
+        end)
         -- The berserk phase (#660): the player's berserked units (M.berserkers, `after` as its)
         -- on a phase start of their own (M.berserkPhaseStart) -> their ids, in the game's order.
         -- Its decisions refresh the maps under the player's faction, which rewrites a red unit's

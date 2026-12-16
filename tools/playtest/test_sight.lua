@@ -2284,8 +2284,27 @@ do
           "standLoads: the first free blue slot, its index, the nearest free tile, the unit map, its HP")
     check(byId[2] and byId[2].faction, "blue", "standLoads: it joins the phase's units as a blue unit")
     check(out[2] == nil and missed == 1, true, "standLoads: one with no struct is not stood, and counted")
+    -- stepLoaded (#849, PR 858 re-review): it arrived on (2,3), two reds reach it there; of its
+    -- reach, (2,4) is out of every red's. It moves there before the phase: its struct and its
+    -- unit-map cell (what the phase's AI strikes) and the phase's record of it (out[1])
+    local readAt
+    Sight.stepLoaded(api, byId, out, function(u, x, y)
+        readAt = string.format("%X@%d,%d", u.id, x, y)
+        return { tiles = { { x = 2, y = 3 }, { x = 2, y = 4 }, { x = 1, y = 3 } },
+                 danger = { [3] = { [1] = 1, [2] = 2 }, [4] = { [2] = 0 } } }
+    end)
+    check(readAt, "2@2,3", "stepLoaded: its reach and danger are read from where it arrived")
+    check(string.format("%d,%d %d,%d %X %X", a.x, a.y, m.u8(addr + 0x10), m.u8(addr + 0x11),
+                        m.u8(cellAt(2, 4)), m.u8(cellAt(2, 3))), "2,4 2,4 2 0",
+          "stepLoaded: it stands on the tile no red reaches, struct and unit map, the cell left")
+    -- nowhere safer: it holds
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 4 }, { x = 2, y = 5 } }, danger = { [5] = { [2] = 1 } } }
+    end)
+    check(a.x .. "," .. a.y, "2,4", "stepLoaded: no safer tile, it holds")
     for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
     check(m.u32(addr) .. " " .. m.u8(cellAt(2, 3)), "0 0", "standLoads: the journal empties the slot and the cell")
+    check(m.u8(cellAt(2, 4)), 0, "stepLoaded: and its move")
     local none, n = Sight.standLoads(api, {}, nil)
     check(next(none) == nil and n == 0, true, "standLoads: no loads, none stood")
 end
