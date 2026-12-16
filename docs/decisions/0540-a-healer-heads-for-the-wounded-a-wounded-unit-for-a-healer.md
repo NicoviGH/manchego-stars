@@ -55,7 +55,9 @@ own safety. The wear (ADR 0421, 0495) read a healer's reach, but no act put a un
   every tile can be admitted only in a healer's reach. The mend also tries the step for a unit
   the best plan may lose.
 - Weighing a heal next turn against progress for every wounded unit would change how every plan
-  with a wounded unit is scored. That call is left to Nicolas, on #754.
+  with a wounded unit is scored. **Declined for now (Nicolas, 2026-12-15):** giving a wounded
+  unit a healer's reach as its goal may have downstream effects on the chapters with green
+  units, so the step stays an offered act, not a goal.
 
 ## ADR 0396's five tests
 
