@@ -3443,13 +3443,13 @@ end
 -- the label is decided where the run ends, on the phase the departure was seen in. A red that truly
 -- escaped on an earlier turn stays `left_map`.
 do
-    local function ends(inEnemyPhase, lag, early)
+    local function ends(inEnemyPhase, lag, early, mid)
         local units = rout()
         units[#units + 1] = unit(0x30, 2, "red", 9, 9, 10)
         -- lag: a second blue acts after the unload, in the phase won() has yet to flip in
         if lag then units[#units + 1] = unit(0x02, 1, "blue", 0, 2, 20) end
-        local g = fakeGame({ units = units, recruits = { 0x30 }, hit = lag and 10 or nil })
-        local lagging, escaped, unloaded
+        local g = fakeGame({ units = units, recruits = { 0x30 }, hit = (mid and 0) or (lag and 10) or nil })
+        local lagging, escaped, unloaded, actsSeen
         local function unload()
             -- lag: the chapter index moves on only when the game next runs (the next act or
             -- phase end), so won() reads false until then
@@ -3462,6 +3462,18 @@ do
         g.api.act = function(a)
             if lagging then g.ended, lagging = true, nil end
             local ok = act(a)
+            if mid then
+                -- the first act sees 0x30 leave (no kill); the second act's end wins the chapter
+                actsSeen = (actsSeen or 0) + 1
+                if actsSeen == 1 then
+                    for i, u in ipairs(g.units) do
+                        if u.id == 0x30 then table.remove(g.units, i); break end
+                    end
+                elseif actsSeen == 2 then
+                    g.ended = true
+                end
+                return ok
+            end
             local e = g.units[2]
             if not inEnemyPhase and not unloaded and e.id == 0x81 and e.dead then
                 unloaded = true
@@ -3504,6 +3516,12 @@ do
     check(r.outcome, "won", "unloaded before won() flips: the chapter is won")
     check(m and m.reason, "ended_unrecruited", "unloaded before won() flips: still ended unrecruited")
     check(m and m.boardTurn, nil, "unloaded before won() flips: no departure turn to remember")
+    -- a red that escaped mid-phase (an act that ends nothing) before a later act wins the same
+    -- phase left the map: the ending did not unload it
+    local mid = ends(false, true, false, true)
+    local mm = mid.missed_recruits and mid.missed_recruits[1]
+    check(mm and mm.reason, "left_map", "a red that left mid-phase before the winning act: left_map")
+    check(mm and mm.boardTurn ~= nil, true, "and its departure turn is remembered (mid-phase)")
     -- a red that escaped on an earlier turn left the map, whatever the ending
     local e = ends(true, false, true)
     local m2 = e.missed_recruits and e.missed_recruits[1]

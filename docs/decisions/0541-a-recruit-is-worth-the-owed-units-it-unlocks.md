@@ -37,9 +37,10 @@ unrecruited forfeited nothing for it (only its death was priced, ADR 0452).
 4. **The record (`botrun.lua`).** A red unit first seen gone in the act or phase that ended the
    chapter (the ending unloads every unit) is no departure: its reason is `ended_unrecruited`
    (where `left_map` stood in the order), with no `boardTurn`, so no retry remembers a departure
-   for it. It is decided where the run ends, on the phase (`turn/phase`) of the last record
-   against the one the departure was seen in, so an unload a step before `api.won()` flips (in
-   the same phase) reads the same; a red that left in an earlier phase stays `left_map`.
+   for it. It is decided where the run ends, on a record count: a departure first seen in the last
+   record, or in the one before it when that was an act able to end the chapter (a Seize or a
+   kill) whose unload `api.won()` flipped a frame after, is the ending's; any other departure,
+   in whatever phase, stays `left_map`.
 5. **The memory (`timeline.lua`).** A green recruit whose blue entry loads in another slot is
    `turned`, as a red one already was (a green that walks off while a same-character green or
    red loads stays `left`: only a red's change of side, or a green's to blue, counts). Read as `left`, `Timeline.deadlines` dated its recruit
@@ -54,7 +55,7 @@ recruit (a retry's behaviour changes only where an earlier attempt recruited one
 goal: its worth counts the unit and its chance carries the `(1 - pWin)` discount, so the win's
 cost to the unit is paid there. The planner's loose-unit term (ADR 0452: `W.death * (spared - 1)`)
 then reads only the blows on such a unit, not the win's discount again; a taken goal's chance is 1,
-so its unlocked unit still pays the win in its own term. The rank's forfeit (item 3) orders the
+so its unlocked unit still pays the win in its own term; so does one whose row is not feasible (nothing of it is held). The rank's forfeit (item 3) orders the
 win before either is read.
 
 **Measured (lap v350g, vanilla Ch10, campaign s4005: Marisa missed in 8 of 11 attempts).**
@@ -75,4 +76,4 @@ before). `test_goals.lua`: a row shut through a goal it needs ends the chain; th
 unlocker forfeit the chained unit; another feasible row or taking the unlocker keeps it; a stalled
 row does not; `Goals.worth` counts each unlocked unit. `test_botrun.lua`: a recruit on the field
 when the chapter ends (player act and enemy phase) is `ended_unrecruited` with no departure turn.
-`test_timeline.lua`: a green recruit's new slot is `turned`, `deadlines` remembers no departure, and a green walking off beside a same-character green stays `left`. `test_bot.lua` also: a non-owed Talkable recruit chains; a win is charged once; only a feasible row's unlocked units are owed. `test_botrun.lua`: an unload a step before `api.won()` flips is still `ended_unrecruited`, an earlier escape `left_map`.
+`test_timeline.lua`: a green recruit's new slot is `turned`, `deadlines` remembers no departure, and a green walking off beside a same-character green stays `left`. `test_bot.lua` also: a non-owed Talkable recruit chains; a win is charged once; only a feasible row's unlocked units are owed. `test_botrun.lua`: an unload a step before `api.won()` flips is still `ended_unrecruited`, an earlier or mid-phase escape `left_map`.

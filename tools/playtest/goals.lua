@@ -734,6 +734,16 @@ function M.released(g, stakes)
     return false
 end
 
+-- The ledger's rows by id, built once and kept on the list (`byId`): what Goals.forfeited and the
+-- planner's owed set and win pricing read a row's status and needs through.
+function M.rowsById(ledger)
+    if not ledger.byId then
+        ledger.byId = {}
+        for _, r in ipairs(ledger) do ledger.byId[r.id] = r end
+    end
+    return ledger.byId
+end
+
 function M.forfeited(ledger, goals, closes)
     local took, lost, shut = closes.took or {}, closes.lost or {}, {}
     local wins = (closes.win or 0) > M.DUST
@@ -788,13 +798,12 @@ function M.forfeited(ledger, goals, closes)
     -- unlocking row can be taken, and it stalls as any row does (ctx.quietGoals), which ends the
     -- chain's hold too. With no feasible row unlocking it, only its death counts (above).
     local chained, open = {}, {}
-    local needsOf = {}
-    for _, r in ipairs(ledger) do needsOf[r.id] = r.needs end
+    local rowOf = M.rowsById(ledger)
     for _, g in ipairs(goals) do
         if g.unlocks and counted[g.id] then
             for _, id in ipairs(g.unlocks) do
                 chained[id] = true
-                if not rowGone(g.id, needsOf[g.id]) then open[id] = true end
+                if not rowGone(g.id, rowOf[g.id].needs) then open[id] = true end
             end
         end
     end

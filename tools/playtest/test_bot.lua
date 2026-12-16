@@ -12502,6 +12502,16 @@ do
         check(with and without and with.rank.value - without.rank.value > -W.death, true,
               "chain: a win's cost to the loose unit a feasible row unlocks is charged once")
     end
+    -- and only a FEASIBLE row's chain pays it through the goal: with I's row stalled the goal's
+    -- discount holds nothing of M (nor the forfeit), so M's own term still charges the win, a
+    -- whole W.death more than the board without M owed
+    do
+        local quiet = { ["recruit:64"] = true }
+        local with = seizeOf(planOf(true, true, quiet))
+        local without = seizeOf(planOf(true, true, quiet, nil, true))
+        check(with and without and with.rank.value - without.rank.value < -W.death, true,
+              "chain stalled: a win still costs the loose unit its own term")
+    end
     -- test_the_planner_owes_only_what_a_feasible_row_unlocks: the owed set Goals.forfeited reads
     -- holds G (a green no blue may Talk, so in no other set) only while I's row is feasible
     do
