@@ -3059,42 +3059,52 @@ function M.standLoads(api, byId, loads)
     end
     return out, missed
 end
--- The tile a unit that has just arrived moves to before the enemy phase (#849, PR 858 review): of
--- `tiles` (its reach from where it arrived, { x, y }), the one the fewest enemies reach
--- (`danger(x, y)`, the game's danger count: reds that can reach it, whatever their blows; one
--- strong red's tile can win over two weak ones'), ties the nearest (x, y), then the first in row
--- order; nil with no tile. A loaded unit can move and act on the player phase it arrives in (a
--- loaded unit's state is cleared, bmunit.c ClearUnit, and its loader sets no
--- US_UNSELECTABLE), and the bot replans with it after the act that loaded it. Pure.
-function M.safestTile(tiles, danger, x, y)
-    local best, bd, bn
+-- How many tiles of a just-arrived unit's reach the planner judges it on (#849): the shortlist
+-- M.safestTiles gives, each read by a judged phase of its own (planner's `loadPick`).
+M.LOAD_SHORTLIST = 3
+
+-- The tiles a unit that has just arrived may move to before the enemy phase (#849, PR 858
+-- review), best first, at most `k`: of `tiles` (its reach from where it arrived, { x, y }), the
+-- fewest enemies reaching it first (`danger(x, y)`, the game's danger count), then the nearest
+-- (x, y), then row order. A count only, so it is a shortlist: the planner judges the arrival's
+-- death on each (M.LOAD_SHORTLIST of them) and keeps the lowest. A loaded unit can move and act
+-- on the player phase it arrives in (a loaded unit's state is cleared, bmunit.c ClearUnit, and
+-- its loader sets no US_UNSELECTABLE), and the bot replans with it after the act. Pure.
+function M.safestTiles(tiles, danger, x, y, k)
+    local list = {}
     for _, t in ipairs(tiles) do
-        local d, n = danger(t.x, t.y), math.abs(t.x - x) + math.abs(t.y - y)
-        if not best or d < bd or (d == bd and (n < bn or (n == bn
-                and (t.y < best.y or (t.y == best.y and t.x < best.x))))) then
-            best, bd, bn = t, d, n
-        end
+        list[#list + 1] = { t = t, d = danger(t.x, t.y), n = math.abs(t.x - x) + math.abs(t.y - y) }
     end
-    return best
+    table.sort(list, function(a, b)
+        if a.d ~= b.d then return a.d < b.d end
+        if a.n ~= b.n then return a.n < b.n end
+        if a.t.y ~= b.t.y then return a.t.y < b.t.y end
+        return a.t.x < b.t.x
+    end)
+    local out = {}
+    for i = 1, math.min(k, #list) do out[i] = list[i].t end
+    return out
 end
 
 -- Inside a sandbox: each remembered arrival a phase stood (`loaded`, M.standLoads') takes its own
--- move before the enemy phase. It may act on the player phase it arrives in, so it stands on the
--- tile M.safestTile picks of its reach: `read(u, x, y)` -> { tiles (its reach from (x, y), the
--- game's movement map), danger (danger[y][x], the game's GenerateDangerZoneRange count: how many
--- reds can reach the tile, not how hard they strike) }. Its struct and gBmMapUnit cell move
--- there (M.standOn), which is where the phase's AI finds and strikes it, and `loaded[i]` carries
--- the tile. Known limit: the bot's real replan may park it elsewhere (its own march, a job), so
--- this is the arrival's best tile by that count, an optimistic bound, as a Talked recruit read
--- where it joins is a pessimistic one (stagePhase). api writes only.
-function M.stepLoaded(api, byId, loaded, read)
+-- move before the enemy phase, to the `picks[i]`-th tile (1 when none) of its shortlist
+-- (M.safestTiles, M.LOAD_SHORTLIST long): `read(u, x, y)` -> { tiles (its reach from (x, y), the
+-- game's movement map), danger (danger[y][x], the game's GenerateDangerZoneRange count) }. Its
+-- struct and gBmMapUnit cell move there (M.standOn), which is where the phase's AI finds and
+-- strikes it; `loaded[i]` carries the tile and `choices`, the shortlist's length, for the
+-- planner's other picks. Known limit: the bot's real replan may park it elsewhere (its own march,
+-- a job), so this is an optimistic bound, as a Talked recruit read where it joins is a
+-- pessimistic one (stagePhase). api writes only.
+function M.stepLoaded(api, byId, loaded, read, picks)
     for _, i in ipairs(api.Board.sortedKeys(loaded)) do
         local l = loaded[i]
         local u = byId[l.id]
         local r = read(u, l.x, l.y)
-        local t = M.safestTile(r.tiles, function(x, y)
+        local list = M.safestTiles(r.tiles, function(x, y)
             return r.danger[y] and r.danger[y][x] or 0
-        end, l.x, l.y)
+        end, l.x, l.y, M.LOAD_SHORTLIST)
+        l.choices = #list
+        local t = list[math.min((picks or {})[i] or 1, #list)]
         if t and (t.x ~= l.x or t.y ~= l.y) then
             M.standOn(api, u, t.x, t.y)
             u.x, u.y, l.x, l.y = t.x, t.y, t.x, t.y
@@ -5932,11 +5942,13 @@ function M.new(outer)
         -- each remembered arrival then takes its own move (#849, M.stepLoaded) on this staged
         -- board (the plan's kills gone, its doors open, its units blocking). Its reach and the
         -- danger count are read in a sandbox of their own: the maps they make are put back
+        local picks = {}
+        for i, l in ipairs(plan.loads or {}) do picks[i] = l.pick end
         M.stepLoaded(api, byId, loaded, function(u, x, y)
             return sandbox(function(call2)
                 return { danger = dangerRead(call2), tiles = reachIn(call2, u, x, y) }
             end)
-        end)
+        end, picks)
         -- The berserk phase (#660): the player's berserked units (M.berserkers, `after` as its)
         -- on a phase start of their own (M.berserkPhaseStart) -> their ids, in the game's order.
         -- Its decisions refresh the maps under the player's faction, which rewrites a red unit's

@@ -3231,6 +3231,8 @@ function M.plan(Bot, board, sight, style, opts)
         -- the blue units its acts load that a retry saw them load (#849): each stands in the
         -- judged phase on its remembered tile (sight's plan.loads), where the reds may strike it
         local loads = loadsIn(st.acts)
+        -- which tile of its shortlist each stands on (sight's M.stepLoaded; judgeLoads' pick)
+        for _, l in ipairs(loads or {}) do l.pick = st.loadPick end
         st.phase = { blues = blues0, waits = M.waitsIn(planned, {}, blues0), gone = gone, reds = reds,
                      redWear = st.redWear, joined = joined, summons = summons,
                      opened = st.opened, carry = st.carry, trades = trades, loads = loads }
@@ -3338,6 +3340,9 @@ function M.plan(Bot, board, sight, style, opts)
             -- each remembered arrival the phase stood: the same in every way
             for i, l in pairs(s.loaded or {}) do loaded[i] = l end
         end
+        -- the most tiles any of them was shortlisted (judgeLoads reads the others)
+        st.loadChoices = 1
+        for _, l in pairs(loaded) do st.loadChoices = math.max(st.loadChoices, l.choices or 1) end
         cost.averaged = cost.averaged + st.averaged
         cost.unsplit = cost.unsplit + unsplit
         cost.unjoined = math.max(cost.unjoined, unjoined)
@@ -4230,10 +4235,40 @@ function M.plan(Bot, board, sight, style, opts)
         if any then admit(st) end
         wearCpu = wearCpu + (os.clock() - clock)
     end
+    -- A plan whose act loads a remembered arrival (#849): the phase stands it on the first tile of
+    -- its shortlist (sight's M.safestTiles: the fewest reds reaching, a count, not their blows).
+    -- Where it may die there, the plan is judged again with it on each other shortlisted tile
+    -- (sight.LOAD_SHORTLIST, the k-th of each arrival's list together), and keeps the reading
+    -- where its death is least (the first on a tie): one strong red's tile no longer reads a
+    -- death where two weak ones' would leave it alive. A plan with no load is judged once.
+    local function judgeLoads(st)
+        st.loadPick = nil
+        judge(st)
+        local function arrivalDie()
+            local d = 0
+            for _, p in ipairs(st.predict or {}) do
+                if p.loaded then d = d + (p.die or 0) end
+            end
+            return d
+        end
+        local n, best, pick = st.loadChoices or 1, arrivalDie(), 1
+        if n <= 1 or best <= M.DUST then return end
+        for k = 2, n do
+            st.loadPick = k
+            judge(st)
+            local d = arrivalDie()
+            if d < best - M.DUST then best, pick = d, k end
+            if best <= M.DUST then break end
+        end
+        if st.loadPick ~= pick then
+            st.loadPick = pick
+            judge(st)
+        end
+    end
     local function consider(st, kind)
         if now then now.stage, now.judged = "judge " .. kind, #considered end
         local before, phases = screen(st), cost.phases
-        judge(st)
+        judgeLoads(st)
         wear(st)
         st.outcomes, st.hitOf = nil, nil   -- the wear's alone: not kept on every judged plan
         st.kind = kind

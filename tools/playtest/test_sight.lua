@@ -2294,6 +2294,7 @@ do
                  danger = { [3] = { [1] = 1, [2] = 2 }, [4] = { [2] = 0 } } }
     end)
     check(readAt, "2@2,3", "stepLoaded: its reach and danger are read from where it arrived")
+    check(out[1].choices, 3, "stepLoaded: its shortlist's length, for the planner's other picks")
     check(string.format("%d,%d %d,%d %X %X", a.x, a.y, m.u8(addr + 0x10), m.u8(addr + 0x11),
                         m.u8(cellAt(2, 4)), m.u8(cellAt(2, 3))), "2,4 2,4 2 0",
           "stepLoaded: it stands on the tile no red reaches, struct and unit map, the cell left")
@@ -2302,29 +2303,39 @@ do
         return { tiles = { { x = 2, y = 4 }, { x = 2, y = 5 } }, danger = { [5] = { [2] = 1 } } }
     end)
     check(a.x .. "," .. a.y, "2,4", "stepLoaded: no safer tile, it holds")
+    -- the planner's second pick: the shortlist's second tile
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 4 }, { x = 2, y = 5 } }, danger = { [5] = { [2] = 1 } } }
+    end, { 2 })
+    check(a.x .. "," .. a.y .. "/" .. m.u8(cellAt(2, 5)), "2,5/2", "stepLoaded: a pick stands it on that tile")
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 5 } }, danger = {} }
+    end, { 3 })
+    check(a.x .. "," .. a.y, "2,5", "stepLoaded: a pick past the shortlist takes its last")
     for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
     check(m.u32(addr) .. " " .. m.u8(cellAt(2, 3)), "0 0", "standLoads: the journal empties the slot and the cell")
-    check(m.u8(cellAt(2, 4)), 0, "stepLoaded: and its move")
+    check(m.u8(cellAt(2, 4)) .. m.u8(cellAt(2, 5)), "00", "stepLoaded: and its moves")
     local none, n = Sight.standLoads(api, {}, nil)
     check(next(none) == nil and n == 0, true, "standLoads: no loads, none stood")
 end
 
--- safestTile (#849, PR 858 review): a unit a visit loads moves before the enemy phase, to the
--- tile of its reach the fewest reds reach, the nearest on a tie; it holds where no tile is safer.
+-- safestTiles (#849, PR 858 review): the shortlist a just-arrived unit is judged on, fewest reds
+-- reaching first, then nearest, then row order, at most k.
 do
     local reach = { { x = 5, y = 11 }, { x = 4, y = 11 }, { x = 5, y = 10 }, { x = 3, y = 11 },
                     { x = 6, y = 11 } }
     local danger = { ["5,11"] = 2, ["4,11"] = 1, ["5,10"] = 1, ["3,11"] = 0, ["6,11"] = 0 }
     local function d(x, y) return danger[x .. "," .. y] or 0 end
-    local t = Sight.safestTile(reach, d, 5, 11)
-    check(t and (t.x .. "," .. t.y), "6,11", "safestTile: out of every reach, the nearer of two")
-    danger["3,11"], danger["6,11"] = 1, 1
-    t = Sight.safestTile(reach, d, 5, 11)
-    check(t and (t.x .. "," .. t.y), "5,10", "safestTile: the fewest reds, nearest, then row order")
-    danger["5,11"] = 1
-    t = Sight.safestTile(reach, d, 5, 11)
-    check(t and (t.x .. "," .. t.y), "5,11", "safestTile: no tile safer, it holds")
-    check(Sight.safestTile({}, d, 5, 11), nil, "safestTile: no reach, none")
+    local function keys(l)
+        local out = {}
+        for _, t in ipairs(l) do out[#out + 1] = t.x .. "," .. t.y end
+        return table.concat(out, " ")
+    end
+    check(keys(Sight.safestTiles(reach, d, 5, 11, 3)), "6,11 3,11 5,10",
+          "safestTiles: out of every reach first, nearest, then fewest reds, nearest, row order")
+    check(keys(Sight.safestTiles(reach, d, 5, 11, 9)), "6,11 3,11 5,10 4,11 5,11", "safestTiles: all, ranked")
+    check(#Sight.safestTiles({}, d, 5, 11, 3), 0, "safestTiles: no reach, none")
+    check(Sight.LOAD_SHORTLIST, 3, "safestTiles: the planner judges three")
 end
 
 -- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot

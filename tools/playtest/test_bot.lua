@@ -14533,6 +14533,26 @@ local function visitArrival(opts)
             local l = plan.loads and plan.loads[1]
             most = math.max(most, plan.loads and #plan.loads or 0)
             if l and opts.unloaded then return { unloaded = 1 } end
+            if l and opts.weak then
+                -- its shortlist (sight's M.safestTiles): first the tile one strong red reaches,
+                -- then one two weak reds reach that it survives
+                local pick = l.pick or 1
+                out.loaded = { [1] = { id = 0x05, charId = l.charId, hp = 10, x = 1 + pick, y = 1,
+                                       choices = 3 } }
+                if pick == 1 then
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                elseif pick == 2 then
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 3,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                    out[2] = { enemy = 0x83, target = 0x05, takenHit = 100, takenDmg = 3,
+                               takenHits = 1, takenCrit = 0, targetHp = 7 }
+                else
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                end
+                return out
+            end
             if l then
                 asked = asked + 1
                 out.loaded = { [1] = { id = 0x05, charId = l.charId, hp = 10, x = l.x, y = l.y } }
@@ -14594,6 +14614,12 @@ do
     check(a0 and a0.act, "visit", "visit arrival: with no memory the Visit is made, as before")
     check(a1 and a1.act, "visit", "visit arrival: a remembered arrival of another act loads none here")
     check(p1 and p1.value, p0 and p0.value, "visit arrival: and the plan judges as with no memory")
+    -- the count-best tile one strong red reaches loses to the one two weak reds reach that it
+    -- survives: each shortlisted tile is judged, the least death kept, and the Visit is made now
+    local aw, _, byW = visitArrival { weak = true }
+    local rw = rankOf(byW, { "1>visit@1,0" })
+    check(rw and rw.fell_recruit, 0, "visit arrival: judged on its shortlist, the survivable tile is kept")
+    check(aw and aw.act, "visit", "visit arrival: and the Visit is made at once")
     -- a remembered arrival no judged phase could stand is counted apart from the Talked recruits
     local _, _, _, _, _, cost = visitArrival { lethal = true, unloaded = true }
     check(cost and (cost.unloaded .. "/" .. cost.unjoined), "1/0",
