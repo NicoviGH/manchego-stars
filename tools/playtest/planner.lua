@@ -1608,12 +1608,27 @@ function M.plan(Bot, board, sight, style, opts)
             pos[u.id] = { x = u.x, y = u.y, acted = u.acted, alive = alive and alive[u.id] or 1,
                         opens = st.opens and st.opens[u.id] }
         end
+        -- a unit a Rescue carries is off the map with its carrier (bmunit.c UnitRescue): it
+        -- stands on its carrier's planned tile, not the one it started on, until a Drop sets
+        -- it on act.dropAt (UnitDrop)
+        local carried = {}
         for _, a in ipairs(st.acts) do
             local p = pos[a.unitId]
             if p then
                 local at = endTile(a)
                 p.x, p.y, p.acted = at.x, at.y, true
             end
+            if a.act == "rescue" and a.targetId then
+                carried[a.targetId] = a.unitId
+            elseif a.act == "drop" and a.targetId and a.dropAt then
+                carried[a.targetId] = nil
+                local d = pos[a.targetId]
+                if d then d.x, d.y = a.dropAt.x, a.dropAt.y end
+            end
+        end
+        for id, by in pairs(carried) do
+            local p, c = pos[id], pos[by]
+            if p and c then p.x, p.y = c.x, c.y end
         end
         return pos
     end
@@ -1813,7 +1828,11 @@ function M.plan(Bot, board, sight, style, opts)
                 base = read(a.u, tile, nil, a.beside)
             end
             local t = base and read(a.u, tile, pos[a.u.id], a.beside)
-            if base and a.heal and healed[a.u.id .. ">" .. a.heal] then t = 0 end
+            -- the credit is capped at the turns to the ally's start tile (a.turns): an ally that
+            -- stepped away is a longer walk for the healer, which is no more progress
+            if base and a.heal and healed[a.u.id .. ">" .. a.heal] then
+                t, base = 0, math.min(base, a.turns)
+            end
             local keep = a.chest and st.opens and st.opens[a.u.id] or 1
             local share = (t and not a.noProgress) and (base - t) * keep or 0
             out = out + share

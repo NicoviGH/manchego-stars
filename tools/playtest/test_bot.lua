@@ -7307,6 +7307,62 @@ do
           "planned tile: H is read toward where A ends: " .. tostring(got))
 end
 
+-- test_a_heal_credit_is_capped_at_the_turns_to_the_allys_start_tile (ADR 0540, review fixes): H
+-- (2,0) heads for A at (4,0). Both plans heal A from (3,0). In one A then stays; in the other it
+-- steps east to (8,0) after the heal. A heal is the healer's whole goal taken,
+-- its turns to A's START tile (a.turns); read to where A stands in the second plan it was a longer
+-- walk, so a plan where the ally stepped away scored more than the one where it stayed.
+do
+    local A = blue(0x01, 0, 4, 0, { hp = 5, maxhp = 20, minRange = false })
+    local H = blue(0x02, 1, 2, 0, { minRange = false })
+    local E = red(0x81, 13, 9, { minRange = false })
+    local heal = { { slot = 0, amount = 10, targets = { 0x01 } } }
+    local sight = sightOf { reach = { [0x01] = tiles({ 4, 0 }, { 8, 0 }), [0x02] = tiles({ 2, 0 }, { 3, 0 }, { 7, 0 }) },
+        staves = { [0x02] = { { slot = 0, amount = 10, range = 1 } } },
+        heals = { [0x02] = { ["3,0"] = heal } } }
+    local per, beam, final = Planner.PER_UNIT, Planner.BEAM, Planner.FINAL
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = 8, 40, 40
+    local _, rec = Planner.plan(B, boardOf(A, H, E), sight, style("careful"))
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = per, beam, final
+    local stay, away
+    for _, c in ipairs(rec and rec.considered or {}) do
+        local keys = table.concat(c.acts, " ")
+        if keys:find("1>wait@4,0>nil 2>staff@3,0>1", 1, true) then stay = c.rank.progress end
+        if keys:find("2>staff@3,0>1 1>wait@8,0>nil", 1, true) then away = c.rank.progress end
+    end
+    check(stay ~= nil and away ~= nil and math.abs((away or 0) - (stay or 0) - 0.8) < 1e-6, true,
+          "heal credit: the ally's step away adds only its own march (0.8): " .. tostring(stay) .. " -> " .. tostring(away))
+end
+
+-- test_a_carried_unit_stands_on_its_carriers_tile (ADR 0540, review fixes; bmunit.c UnitRescue)
+do
+    local A = blue(0x01, 0, 0, 0, { minRange = false })
+    local C = blue(0x02, 1, 1, 0, { minRange = false })
+    local E = red(0x81, 13, 9, { minRange = false })
+    local sight = sightOf { reach = { [0x01] = tiles({ 0, 0 }, { 1, 1 }, { 2, 0 }, { 5, 0 }), [0x02] = tiles({ 1, 0 }) },
+        rescue = { [0x01] = { [0x02] = true } } }
+    local board = boardOf(A, C, E)
+    local cands, ctx = B.candidates(board, sight, style("careful"))
+    -- the bot offers a Rescue of a green only: the act of a blue target is handed in as the
+    -- offer, as a full-information replay hands in the acts of another board
+    local wait = cands[1].acts[1]
+    local rescue = {}
+    for k, v in pairs(wait) do rescue[k] = v end
+    rescue.move, rescue.act, rescue.target, rescue.targetId = { x = 2, y = 0 }, "rescue", C.charId, C.id
+    cands[1].acts[#cands[1].acts + 1] = rescue
+    local per, beam, final = Planner.PER_UNIT, Planner.BEAM, Planner.FINAL
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = 8, 40, 40
+    local _, rec = Planner.plan(B, board, sight, style("careful"), { offer = { cands = cands, ctx = ctx } })
+    Planner.PER_UNIT, Planner.BEAM, Planner.FINAL = per, beam, final
+    local got
+    for _, c in ipairs(rec and rec.considered or {}) do
+        if table.concat(c.acts, " "):find("1>rescue@2,0>2", 1, true) then got = c.rank.progress end
+    end
+    -- A's 2 tiles toward E and C's 1 (carried from (1,0) to (2,0)), 5 tiles to a turn
+    check(got ~= nil and math.abs(got - 0.6) < 1e-6, true,
+          "carried: C stands on A's planned tile: " .. tostring(got))
+end
+
 -- test_to_heal_alone_is_kept_through_the_cut (ADR 0540, review fixes): the healer's best act is a
 -- strike on E, and the careful march falls short of (4,0), where E strikes: with PER_UNIT = 1 only
 -- the label keeps the march to A ("to heal") in the menu (the advance plan, which takes the best

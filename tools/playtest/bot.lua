@@ -3131,6 +3131,9 @@ function M.healGoal(ctx, u)
     local memo = ctx.healGoals[u.id]
     if memo ~= nil then return memo or nil end
     local best
+    -- Only the Seize unit is exempt: a unit with a job keeps it ahead of the heal goal (goalFor's
+    -- order), and neither vanilla lord can use a staff, so a lord or boss-kill unit leaving its
+    -- objective for a heal does not arise.
     if not (ctx.seizeTile and canSeize(ctx, u)) then
         for _, b in ipairs(ctx.blues) do
             if b ~= u and M.healBar(ctx.sight, u, b) > 0 then
