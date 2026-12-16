@@ -1977,8 +1977,17 @@ function M.plan(Bot, board, sight, style, opts)
         -- the lookahead only (`rows`): a menu's or the beam's partial score that pre-pays it
         -- prunes the plan the rank would pick (a kill that is the one admitted plan; #722's
         -- lesson). The rank orders by what the game forbids, and its forfeit already counts it
+        -- A loose unit an untaken recruit goal unlocks pays the win's cost through that goal's
+        -- own (1 - pWin) discount on its worth (Goals.worth counts it, ADR 0541): here only the
+        -- blows, so a win is charged once. A taken goal's chance is 1, so it pays here
+        local viaGoal = {}
+        for _, g in ipairs(rows and goals or {}) do
+            if not st.took[g.id] then
+                for _, id in ipairs(g.unlocks or {}) do viaGoal[id] = true end
+            end
+        end
         for _, id in ipairs(rows and sortedKeys(st.loose) or {}) do
-            v = v + W.death * (sparedOf(st, felled, id, 1 - pWin) - 1)
+            v = v + W.death * (sparedOf(st, felled, id, viaGoal[id] and 1 or 1 - pWin) - 1)
         end
         -- the win now rather than a turn later: one death's worth x (1 - GAMMA). With nothing
         -- left to get, a unit beside the boss whose way there is already sure would otherwise
@@ -3678,10 +3687,13 @@ function M.plan(Bot, board, sight, style, opts)
                 if byId[id] and not winByDeath(st, id) then owed[id] = true end
             end
         end
-        -- and each one a recruit's goal unlocks (a green no blue may Talk yet too: ADR 0541's
-        -- chain, which Goals.forfeited loses with its row)
+        -- and each one a FEASIBLE recruit row unlocks (a green no blue may Talk yet too: ADR
+        -- 0541's chain, which Goals.forfeited loses with its row; a stalled or lost row's chain
+        -- holds nothing there, so its unlocked units stay out of the set as there)
+        local feasibleRow = {}
+        for _, r in ipairs(ledger) do feasibleRow[r.id] = r.status == "feasible" end
         for _, g in ipairs(goals) do
-            for _, id in ipairs(g.unlocks or {}) do
+            for _, id in ipairs(feasibleRow[g.id] and g.unlocks or {}) do
                 if byId[id] and not winByDeath(st, id) then owed[id] = true end
             end
         end

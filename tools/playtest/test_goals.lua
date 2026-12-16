@@ -1098,6 +1098,13 @@ do
           "chain: a stalled row completes no chain; the win forfeits nothing of it")
     check(ids(Goals.forfeited(stalled, goals, { win = 1, owed = owed, lost = { [129] = 1 } })),
           "owed:129", "chain: with no chain its death still counts")
+    -- a row is gone when a goal it needs is shut, as the ledger loop reads it: the chain ends
+    -- with it, not only when its own goal is shut (here the visit it needs closes this turn)
+    local needy = { { id = "recruit:64", kind = "recruit", status = "feasible",
+                      needs = { "visit:4,0" } } }
+    local needGoals = { rec(64, { 129 }), { id = "visit:4,0", kind = "visit", closes = 1 } }
+    check(ids(Goals.forfeited(needy, needGoals, { win = 0, owed = owed })),
+          "owed:129 recruit:64", "chain: a row shut through a goal it needs ends the chain too")
     check(Goals.worth(rec(64, { 129, 130 }), { gold = 0.04, death = 1000 }), 3000,
           "chain: a recruit is worth each unit it unlocks")
 end

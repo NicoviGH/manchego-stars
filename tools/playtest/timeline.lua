@@ -311,8 +311,12 @@ function M.recorder()
                 -- green's too (vanilla Ch10's Innes, green 65 to blue 20): read as left, a retry
                 -- dated his recruit goal to close on the turn an earlier attempt Talked him over
                 -- (ADR 0541)
-                if not (u and u.charId == s.charId) and not k and joined[s.charId] then
-                    u = joined[s.charId]
+                -- only a red's (to any side we hold) or a green's (to a blue slot): a green that
+                -- walks off the frame another same-character unit joins is still `left`
+                local j = joined[s.charId]
+                if not (u and u.charId == s.charId) and not k and j
+                    and (s.faction == "red" or (s.faction == "green" and j.faction == "blue")) then
+                    u = j
                 end
                 local how = (u and u.charId == s.charId and "turned") or (k and "killed") or "left"
                 s.gone = { how = how, boardTurn = boardTurnOf(ev.turn, ev.phase),

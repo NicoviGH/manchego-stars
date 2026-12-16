@@ -2851,14 +2851,14 @@ local function recruitsOf(ctx)
         end
     end
     -- The chains (ADR 0541): an owed unit on the field no blue may Talk yet (`locked`: a loose
-    -- red, or a green no blue may Talk) that an owed talker recruit R would Talk over once R
+    -- red, or a green no blue may Talk) that a talker recruit R would Talk over once R
     -- joins (mayTalkOver with R as the talker: the game's check reads the two charIds and the
     -- event flags, never R's side), and so on through it (vanilla Ch10: Innes unlocks Gerik and
     -- Tethys, Gerik unlocks Marisa). unlocks[R's id] = the sorted ids R's recruit opens the way
     -- to, transitively; none without a locked owed unit, so no other board reads anything new
     local unlocks = {}
     for _, r in ipairs(#locked > 0 and units or {}) do
-        if out[r.id] and owed[r.charId] then
+        if out[r.id] then
             local got, frontier = {}, { r }
             while #frontier > 0 do
                 local u = table.remove(frontier)

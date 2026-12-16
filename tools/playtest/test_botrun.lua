@@ -3438,27 +3438,45 @@ end
 -- Marisa, alive and unTalked at the Seize, read as left_map on the turn it ended): the ending
 -- unloads every unit still on the field, so the owed red gone from the last board is
 -- `ended_unrecruited`, with no departure turn for a retry to remember. Both endings: our act's
--- (the player phase) and the enemy phase's ("ended").
+-- (the player phase) and the enemy phase's ("ended"). And the unload a frame BEFORE api.won()
+-- flips (the Seize event unloads, the chapter index moves on later): still the ending's, since
+-- the label is decided where the run ends, on the phase the departure was seen in. A red that truly
+-- escaped on an earlier turn stays `left_map`.
 do
-    local function ends(inEnemyPhase)
+    local function ends(inEnemyPhase, lag, early)
         local units = rout()
         units[#units + 1] = unit(0x30, 2, "red", 9, 9, 10)
-        local g = fakeGame({ units = units, recruits = { 0x30 } })
+        -- lag: a second blue acts after the unload, in the phase won() has yet to flip in
+        if lag then units[#units + 1] = unit(0x02, 1, "blue", 0, 2, 20) end
+        local g = fakeGame({ units = units, recruits = { 0x30 }, hit = lag and 10 or nil })
+        local lagging, escaped, unloaded
         local function unload()
-            g.ended = true
+            -- lag: the chapter index moves on only when the game next runs (the next act or
+            -- phase end), so won() reads false until then
+            if lag then lagging = true else g.ended = true end
             for i, u in ipairs(g.units) do
                 if u.id == 0x30 then table.remove(g.units, i); break end
             end
         end
         local act, endPhase = g.api.act, g.api.endPhase
         g.api.act = function(a)
+            if lagging then g.ended, lagging = true, nil end
             local ok = act(a)
             local e = g.units[2]
-            if not inEnemyPhase and e.id == 0x81 and e.dead then unload() end
+            if not inEnemyPhase and not unloaded and e.id == 0x81 and e.dead then
+                unloaded = true
+                unload()
+            end
             return ok
         end
         g.api.endPhase = function()
             local phase, deaths, acts = endPhase()
+            if early and not escaped then
+                escaped = true   -- it escaped in the first enemy phase, long before the end
+                for i, u in ipairs(g.units) do
+                    if u.id == 0x30 then table.remove(g.units, i); break end
+                end
+            end
             if inEnemyPhase and g.turn > 2 then
                 unload()
                 return "ended", deaths, acts
@@ -3480,6 +3498,17 @@ do
         check(m and m.boardTurn, nil,
               "ended unrecruited (" .. where .. "): no departure turn for a retry to remember")
     end
+    -- the unload one step before won() flips: the same ending
+    local r = ends(false, true)
+    local m = r.missed_recruits and r.missed_recruits[1]
+    check(r.outcome, "won", "unloaded before won() flips: the chapter is won")
+    check(m and m.reason, "ended_unrecruited", "unloaded before won() flips: still ended unrecruited")
+    check(m and m.boardTurn, nil, "unloaded before won() flips: no departure turn to remember")
+    -- a red that escaped on an earlier turn left the map, whatever the ending
+    local e = ends(true, false, true)
+    local m2 = e.missed_recruits and e.missed_recruits[1]
+    check(m2 and m2.reason, "left_map", "a red that escaped turns before the end: left_map")
+    check(m2 and m2.boardTurn ~= nil, true, "and its departure turn is remembered")
 end
 
 -- test_a_slot_freed_without_a_kill_is_free_for_an_arrival (re-review of fwd1 A): a red unit

@@ -752,11 +752,16 @@ function M.forfeited(ledger, goals, closes)
                 or M.released(g, closes.released)
         end
     end
+    -- a row is gone when the plan shuts its own goal or any goal it needs (a reward's): the one
+    -- reading both loops here share, so a chain's unlocker row ends as its ledger row does
+    local function rowGone(id, needs)
+        local gone = shut[id]
+        for _, n in ipairs(needs or {}) do gone = gone or shut[n] end
+        return gone
+    end
     local out = {}
     for _, r in ipairs(ledger) do
-        local gone = shut[r.id]
-        for _, id in ipairs(r.needs or {}) do gone = gone or shut[id] end
-        if r.status == "feasible" and gone then out[#out + 1] = r.id end
+        if r.status == "feasible" and rowGone(r.id, r.needs) then out[#out + 1] = r.id end
     end
     -- What the record's clean clear loses whatever the ledger says (ADR 0475, #730, #711): an
     -- owed recruit's death (closes.owed, a set of unit ids: every owed recruit on the field, one
@@ -783,11 +788,13 @@ function M.forfeited(ledger, goals, closes)
     -- unlocking row can be taken, and it stalls as any row does (ctx.quietGoals), which ends the
     -- chain's hold too. With no feasible row unlocking it, only its death counts (above).
     local chained, open = {}, {}
+    local needsOf = {}
+    for _, r in ipairs(ledger) do needsOf[r.id] = r.needs end
     for _, g in ipairs(goals) do
         if g.unlocks and counted[g.id] then
             for _, id in ipairs(g.unlocks) do
                 chained[id] = true
-                if not shut[g.id] then open[id] = true end
+                if not rowGone(g.id, needsOf[g.id]) then open[id] = true end
             end
         end
     end
