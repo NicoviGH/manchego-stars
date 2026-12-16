@@ -273,6 +273,24 @@ do
     check(table.concat(got, " "), "nil nil true true true", "held: sleep and berserk, by the low nibble")
 end
 
+-- petrified (UNIT_STATUS_PETRIFY 11, UNIT_STATUS_13) marks a unit stone, never held; the low
+-- nibble only (a duration in the high one keeps it)
+do
+    local m = fakeMem()
+    defineItems(m)
+    for slot, status in ipairs({ 0, 2, 11, 13, 0x3B }) do
+        putUnit(m, SYM.gUnitArrayBlue, slot, { charId = slot + 1, x = slot, y = 1 })
+        m.w8(SYM.gUnitArrayBlue + slot * 0x48 + Board.UNIT_STATUS, status)
+    end
+    local got = {}
+    for slot = 1, 5 do
+        local u = Board.unitAt(m, SYM, SYM.gUnitArrayBlue, slot)
+        got[slot] = tostring(u.stone) .. "/" .. tostring(u.held)
+    end
+    check(table.concat(got, " "), "nil/nil nil/true true/nil true/nil true/nil",
+          "stone: petrify and its twin, by the low nibble, and never held")
+end
+
 -- The lean read: position/hp/state, and NOT the item/boss reads (which it must never touch).
 do
     local m = fakeMem()

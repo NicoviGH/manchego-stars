@@ -539,9 +539,9 @@ M.PHASES = { 0x00, 0x40, 0x80 }   -- gPlaySt.faction: blue, green, red
 local BU = { weapon = 0x48, weaponBefore = 0x4A, weaponAttributes = 0x4C, weaponSlotIndex = 0x51,
              canCounter = 0x52, attack = 0x5A, defense = 0x5C, hit = 0x64, crit = 0x6A,
              statusOut = 0x6F, hpInitial = 0x72, nonZeroDamage = 0x7C, weaponBroke = 0x7D }
--- include/bmunit.h UNIT_STATUS_PETRIFY and UNIT_STATUS_13: the two statuses a blow sets that
--- end the battle like a death (BattleGenerateHit)
-local STATUS_PETRIFY, STATUS_13 = 11, 13
+-- board.lua's status reads (Board.statusStone, the petrified statuses), loaded as planner.lua does
+local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
+    or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
 -- struct BattleUnit is 0x80 bytes; its word at +0x10 holds xPos, yPos (the low half), maxHP
 -- and curHP. struct BattleStats: +00 config and +02 range share its first word.
 local BU_SIZE, BU_POSITION, POSITION_BITS = 0x80, 0x10, 0xFFFF
@@ -1273,7 +1273,7 @@ end
 function M.lost(mem, bu)
     local initial = mem.s8(bu + BU.hpInitial)
     local status = mem.s8(bu + BU.statusOut)
-    if status == STATUS_PETRIFY or status == STATUS_13 then return initial end
+    if Board.statusStone(status) then return initial end
     return initial - mem.u8(bu + UNIT_HP)
 end
 

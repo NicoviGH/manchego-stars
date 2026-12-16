@@ -2377,7 +2377,9 @@ function M.plan(Bot, board, sight, style, opts)
         return at or (u and u.acted and { x = u.x, y = u.y }) or nil
     end
     local function dancesOn(st, a)
-        local at = not st.refreshed[a.targetId] and finalTile(st, a.targetId)
+        local x = byId[a.targetId]
+        local at = not (x and x.stone) and not st.refreshed[a.targetId]
+            and finalTile(st, a.targetId)
         return at and Board.distance(a.move.x, a.move.y, at.x, at.y) == 1 or false
     end
     -- `exact`: the act alone, never the ally's step aside: a replay of acts a plan already
@@ -2542,14 +2544,15 @@ function M.plan(Bot, board, sight, style, opts)
         return out
     end
     -- The Dances of dancer `dm` on plan `st`: each ally that has acted (in the plan, or on the
-    -- board) and each tile beside it the dancer may end on, joined to a second act of that ally.
+    -- board) and is not stone and each tile beside it the dancer may end on, joined to a second act of that ally.
     -- The pair is one step of the beam: a Dance with no act after it buys nothing.
     local danceMemo = {}
     local function dancePairs(st, dm)
         local out = {}
         for _, x in ipairs(ctx.blues) do
+            -- a stone ally is never listed (Board.statusStone)
             local at = x.id ~= dm.id and x.onField and not x.dead and not x.carriedBy
-                and not st.refreshed[x.id] and finalTile(st, x.id)
+                and not x.stone and not st.refreshed[x.id] and finalTile(st, x.id)
             if at then
                 local k = dm.id .. ">" .. x.id .. "@" .. at.x .. "," .. at.y
                 local dances = danceMemo[k]
