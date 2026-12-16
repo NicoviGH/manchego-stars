@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-535 decisions. Read this index, then open the two or three you need — the whole
+536 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -377,6 +377,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0538` | [A healer's stock is the staves it heals with](decisions/0538-a-healers-stock-is-the-staves-it-heals-with.md) | 2026-12-15 | #754 #640 #510 |
 | `0539` | [The team may seat a second healer: one that heals from afar, or on a retry after a staff ran dry](decisions/0539-the-team-may-seat-a-second-healer.md) | 2026-12-15 | #754 #640 #510 |
 | `0540` | [A healer heads for the wounded, a wounded unit for a healer](decisions/0540-a-healer-heads-for-the-wounded-a-wounded-unit-for-a-healer.md) | 2026-12-15 | #754 #510 |
+| `0541` | [A recruit is worth the owed units it unlocks, and a win ends an open chain](decisions/0541-a-recruit-is-worth-the-owed-units-it-unlocks.md) | 2026-12-16 | #849 #510 |
 
 ---
 

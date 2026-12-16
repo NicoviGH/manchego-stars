@@ -307,9 +307,11 @@ function M.recorder()
             if not u or u.charId ~= s.charId or u.faction ~= s.faction then
                 local k = killed[id]
                 local last = s.last or {}
-                -- the same character on another side: a recruit (or a turncoat), not a loss
-                if not (u and u.charId == s.charId) and not k and s.faction == "red"
-                    and joined[s.charId] then
+                -- the same character on another side: a recruit (or a turncoat), not a loss. A
+                -- green's too (vanilla Ch10's Innes, green 65 to blue 20): read as left, a retry
+                -- dated his recruit goal to close on the turn an earlier attempt Talked him over
+                -- (ADR 0541)
+                if not (u and u.charId == s.charId) and not k and joined[s.charId] then
                     u = joined[s.charId]
                 end
                 local how = (u and u.charId == s.charId and "turned") or (k and "killed") or "left"

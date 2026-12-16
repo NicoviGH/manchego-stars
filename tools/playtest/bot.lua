@@ -2821,6 +2821,8 @@ end
 -- They are NOT in `out`: no one can Talk them, so the march has nothing to stand beside and a
 -- red keeps its damage and advance credit; only their death is priced (Planner's looseHit,
 -- Goals.forfeited's `owed`, ADR 0475), with no goal and no row: a row nobody can take would hold the win.
+-- Then `unlocks` (ADR 0541): for each talker recruit, the owed units no blue may Talk yet that
+-- its recruit opens the way to (below); Goals.worth prices them on its goal.
 local function recruitsOf(ctx)
     local out, talkers, loose = {}, {}, {}
     -- a carried recruit too (ctx.carried): a Drop sets it down to be talked to
@@ -2839,9 +2841,35 @@ local function recruitsOf(ctx)
         end
     end
     local owed = ctx.owedRecruits or {}
+    local locked = {}
     for _, t in ipairs(ctx.onField) do
         if t.faction == "red" and not t.fogged and owed[t.charId] and not out[t.id] then
             loose[t.id] = true
+        end
+        if t.faction ~= "blue" and not t.fogged and owed[t.charId] and not out[t.id] then
+            locked[#locked + 1] = t
+        end
+    end
+    -- The chains (ADR 0541): an owed unit on the field no blue may Talk yet (`locked`: a loose
+    -- red, or a green no blue may Talk) that an owed talker recruit R would Talk over once R
+    -- joins (mayTalkOver with R as the talker: the game's check reads the two charIds and the
+    -- event flags, never R's side), and so on through it (vanilla Ch10: Innes unlocks Gerik and
+    -- Tethys, Gerik unlocks Marisa). unlocks[R's id] = the sorted ids R's recruit opens the way
+    -- to, transitively; none without a locked owed unit, so no other board reads anything new
+    local unlocks = {}
+    for _, r in ipairs(#locked > 0 and units or {}) do
+        if out[r.id] and owed[r.charId] then
+            local got, frontier = {}, { r }
+            while #frontier > 0 do
+                local u = table.remove(frontier)
+                for _, l in ipairs(locked) do
+                    if not got[l.id] and mayTalkOver(ctx, u, l) then
+                        got[l.id] = true
+                        frontier[#frontier + 1] = l
+                    end
+                end
+            end
+            if next(got) then unlocks[r.id] = Board.sortedKeys(got) end
         end
     end
     local pending, here = {}, {}
@@ -2865,7 +2893,7 @@ local function recruitsOf(ctx)
             end
         end
     end
-    return out, talkers, pending, loose
+    return out, talkers, pending, loose, unlocks
 end
 
 -- The recruits a talker marches on: those on the field, then each pending one (ctx.pendingRecruits,
@@ -3681,8 +3709,9 @@ end
 -- chased (#764).
 -- -> its net worth (0: no job), the turn it meets him on, and the meeting tile.
 local function talkWorth(ctx, u, t, g)
-    local v = Goals.worth({ kind = RECRUIT, gold = -hirePrice(ctx, u, t) },
-                          weightsFor(ctx.style.aggression))
+    -- and what his recruit unlocks (g.unlocks, ADR 0541): one owner of a recruit's worth
+    local v = Goals.worth({ kind = RECRUIT, gold = -hirePrice(ctx, u, t),
+                            unlocks = g and g.unlocks }, weightsFor(ctx.style.aggression))
     if v <= 0 then
         notePrice(ctx, u, t, RECRUIT, "points", v, 0, 0, 0)
         return 0
@@ -5456,7 +5485,8 @@ function M.candidates(board, sight, style, opts)
     end
     ctx.pending = opts and opts.pending
     ctx.owedRecruits = opts and opts.owedRecruits   -- a set of charIds (botrun's owed), Goals.scriptedCloses'
-    ctx.recruits, ctx.recruitTalkers, ctx.pendingRecruits, ctx.looseRecruits = recruitsOf(ctx)
+    ctx.recruits, ctx.recruitTalkers, ctx.pendingRecruits, ctx.looseRecruits, ctx.recruitUnlocks =
+        recruitsOf(ctx)
     -- the doors memory says bring reds, still shut, and whether their strikers stand ready
     -- (#766); not in the planner's re-listing past a change (opts.only), whose ctx it never
     -- reads: the plan's forfeit reads the board's own

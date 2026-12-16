@@ -8,6 +8,8 @@ issues: [730, 711, 764, 510]
 
 # The planner forfeits what the record's clean clear loses: a spoiling theft, and an owed recruit's death whatever its row
 
+**Amended by ADR 0541 (2026-12-16).** `owed` also forfeits an owed unit a feasible row unlocks, on a win or once every unlocking row is shut.
+
 **Decided (Nicolas, 2026-11-26, #764's "After R4" item 1).** Amends ADR 0442 (a thief's steal is
 priced from the simulated phase) and ADR 0452 (an owed recruit no one may Talk yet is a recruit to
 spare), and ADR 0379's premise "a stolen item never comes back".

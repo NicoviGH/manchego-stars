@@ -3678,6 +3678,13 @@ function M.plan(Bot, board, sight, style, opts)
                 if byId[id] and not winByDeath(st, id) then owed[id] = true end
             end
         end
+        -- and each one a recruit's goal unlocks (a green no blue may Talk yet too: ADR 0541's
+        -- chain, which Goals.forfeited loses with its row)
+        for _, g in ipairs(goals) do
+            for _, id in ipairs(g.unlocks or {}) do
+                if byId[id] and not winByDeath(st, id) then owed[id] = true end
+            end
+        end
         st.thieves, st.lockThieves, st.stolen = spoiled, locked, stolen
         -- each door the plan opens that memory says brings reds, before the strikers its front
         -- needs stand ready (Bot's releasesOf): what that door's units lost before is lost again

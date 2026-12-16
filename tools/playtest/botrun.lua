@@ -793,7 +793,8 @@ M.DETAILS = {
 -- `stalled` is set by `finish`, not by the log: the tile's goal row was a stalled ROW (goals.lua:
 -- no unit neared it over M.GOAL_QUIET waiting player phases) in the last plan made, so the win did not wait
 -- for it (ADR 0403). It overrides the log's word for that tile. A missed recruit's reason is
--- `stalled` the same way (its `recruit:` row), after left_map and before talk_skipped.
+-- `stalled` the same way (its `recruit:` row), after left_map and ended_unrecruited (on the field
+-- when the chapter ended: ADR 0541) and before talk_skipped.
 M.REWARD_REASONS = { skipped = "skipped", unreached = "never_offered", closed = "closed",
                      failed = "failed" }
 
@@ -1163,9 +1164,11 @@ function M.run(api)
     -- Talk was offered to, and the turn each green unit was first seen at a phase's start
     local lords, felled, talked, greenSeen = {}, {}, {}, {}
     -- leftMap: the red units gone from the field that the game did not kill (charId -> { boardTurn, x, y });
+    -- endedOn: those gone only because the chapter ended (charId -> true): on the field when it
+    -- ended, they left nothing, and no retry may remember a departure for them (ADR 0541);
     -- lordFell: the game killed a unit whose death ends it (Bot.gameOver). The game-over event
     -- runs only once the death quote and the act are over, so its screen is not up yet
-    local leftMap, lordFell = {}, false
+    local leftMap, endedOn, lordFell = {}, {}, false
     -- per unit index of another side, the decision count when it fell: a slot the game freed
     -- after a plan's snapshot and reloaded with an arrival is not the snapshot's unit
     local diedAt = {}
@@ -1619,8 +1622,9 @@ function M.run(api)
     -- plan that last moved its unit this turn (`movers`, unit slot -> plan) is kept beside it.
     local deathFaults = {}
     -- `now` (optional): the board read after the deaths, where a killer that arrived during the
-    -- phase stands (lastBoard, from before it, does not hold one)
-    local function record(list, phase, plan, action, movers, now)
+    -- phase stands (lastBoard, from before it, does not hold one). `ended`: the act or phase
+    -- ended the chapter, whose ending unloads the units still on the field
+    local function record(list, phase, plan, action, movers, now, ended)
         -- killed: the unit slots the game killed in this record; unread: those the watch
         -- could not read, which neither fell nor left as far as anyone can say
         local seen, killed, unread = {}, {}, {}
@@ -1687,6 +1691,8 @@ function M.run(api)
                 if killed[d.id] then
                     progressed = progressed or phase == "player"
                     if phase == "player" then markEvent("kill") end
+                elseif ended and not unread[d.id] then
+                    endedOn[d.charId] = true
                 elseif not unread[d.id] then
                     -- the first player turn it is gone on (the removal's boardTurn, #741)
                     leftMap[d.charId] = { boardTurn = Bot.Timeline.boardTurnOf(turn, phase),
@@ -1792,6 +1798,7 @@ function M.run(api)
                 local reason = (fellOurs[c] and "died_after_joining")
                     or (felled[c] and "killed_before_talk")
                     or (leftMap[c] and "left_map")
+                    or (endedOn[c] and "ended_unrecruited")
                     or (outcome == "won" and planned and stalledRows["recruit:" .. c] and "stalled")
                     or (talked[c] and "talk_skipped")
                     or (planned and "not_reached") or "unknown"
@@ -2582,7 +2589,7 @@ function M.run(api)
                     progressed = true
                 end
                 actNow = action   -- what stamp() reads on this board, in record() or changes()
-                record(fell, "player", playing, action, nil, after)
+                record(fell, "player", playing, action, nil, after, api.won())
                 if not trapped then
                     M.noteDance(rec.dances, pendingDance, turn, action, fell, byId(board))
                     M.noteSummon(rec.summons, turn, action, after)
@@ -2689,7 +2696,7 @@ function M.run(api)
             for _, d in ipairs(fallen(before, now, nil)) do
                 if not counted[d.id] then all[#all + 1] = d end
             end
-            record(all, "enemy", commit, nil, movers, now)
+            record(all, "enemy", commit, nil, movers, now, phase == "ended")
             -- lordFell: the game killed a unit it ends on, whatever the phase came back as
             if phase == "gameover" or lordFell then
                 return "lost", "game over in the enemy phase"

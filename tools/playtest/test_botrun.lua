@@ -3434,6 +3434,54 @@ do
     check(r.watch_faults[1] and r.watch_faults[1].why, "replaced", "and the fault is recorded")
 end
 
+-- test_a_recruit_on_the_field_when_the_chapter_ends_did_not_leave (ADR 0541; vanilla Ch10's
+-- Marisa, alive and unTalked at the Seize, read as left_map on the turn it ended): the ending
+-- unloads every unit still on the field, so the owed red gone from the last board is
+-- `ended_unrecruited`, with no departure turn for a retry to remember. Both endings: our act's
+-- (the player phase) and the enemy phase's ("ended").
+do
+    local function ends(inEnemyPhase)
+        local units = rout()
+        units[#units + 1] = unit(0x30, 2, "red", 9, 9, 10)
+        local g = fakeGame({ units = units, recruits = { 0x30 } })
+        local function unload()
+            g.ended = true
+            for i, u in ipairs(g.units) do
+                if u.id == 0x30 then table.remove(g.units, i); break end
+            end
+        end
+        local act, endPhase = g.api.act, g.api.endPhase
+        g.api.act = function(a)
+            local ok = act(a)
+            local e = g.units[2]
+            if not inEnemyPhase and e.id == 0x81 and e.dead then unload() end
+            return ok
+        end
+        g.api.endPhase = function()
+            local phase, deaths, acts = endPhase()
+            if inEnemyPhase and g.turn > 2 then
+                unload()
+                return "ended", deaths, acts
+            end
+            return phase, deaths, acts
+        end
+        g.api.won = function() return g.ended == true end
+        Botrun.run(g.api)
+        return recordOf(g)
+    end
+    for _, enemy in ipairs({ false, true }) do
+        local r = ends(enemy)
+        local where = enemy and "enemy phase" or "player phase"
+        check(r.outcome, "won", "ended unrecruited (" .. where .. "): the chapter is won")
+        local m = r.missed_recruits and r.missed_recruits[1]
+        check(m and m.charId, 0x30, "ended unrecruited (" .. where .. "): the owed recruit is missed")
+        check(m and m.reason, "ended_unrecruited",
+              "ended unrecruited (" .. where .. "): on the field at the end, not left_map")
+        check(m and m.boardTurn, nil,
+              "ended unrecruited (" .. where .. "): no departure turn for a retry to remember")
+    end
+end
+
 -- test_a_slot_freed_without_a_kill_is_free_for_an_arrival (re-review of fwd1 A): a red unit
 -- leaves the field unkilled after a plan's snapshot, an arrival loads into its slot under the
 -- same generic charId and kills the unit that plan moved. The killer is no unit the plan saw.
