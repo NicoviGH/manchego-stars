@@ -2291,8 +2291,9 @@ do
     -- whose s.weapons read the bag of a stand-in record that had none): its HP and class, and
     -- its weapon as the reply's weapon read lists it
     local u2 = byId[2] or {}
-    check(string.format("%s %s %X", tostring(u2.hp), tostring(u2.maxhp), u2.charId or 0), "15 17 18",
-          "standLoads: its record is the unit's own read, HP and character")
+    check(string.format("%s %s %X %s,%s", tostring(u2.hp), tostring(u2.maxhp), u2.charId or 0,
+                        tostring(u2.x), tostring(u2.y)), "15 17 18 2,3",
+          "standLoads: its record is the unit's own read, HP and character, on the tile it stands")
     local sws = Sight.weapons(api, u2, function(fn)
         return fn(function(fnAddr) return fnAddr == SYM.CanUnitUseWeaponNow and 1 or 0 end)
     end)
@@ -2756,14 +2757,18 @@ do
     for id = 3, 0x3F do m.w32(slotOf(id), 0x08AA0000 + id) end
     m.w8(0x300, 0x10); m.w8(0x301, 0x3E)   -- gSummonConfig row 0: summoner 0x10 calls Phantom 0x3E
     local kept, calls = {}, {}
+    S.gUnitArrayBlue = slotOf(1)
     local api = { mem = m, SYM = S,
-                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys },
+                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys,
+                            -- the slot's own read: blue slot 1 is id 2 (gUnitArrayBlue + 1 * SIZE)
+                            unitAt = function(base, slot)
+                                if base == S.gUnitArrayBlue and slot == 1 then
+                                    return { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E,
+                                             level = 7, x = 0, y = 0 }
+                                end
+                            end },
                   write8 = m.w8, write32 = m.w32,
                   keep16 = function(a, n) kept[#kept + 1] = string.format("%X:%d", a, n) end }
-    api.board = function()
-        local u = { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E, level = 7 }
-        return { units = { u } }
-    end
     local call = function(fn)
         calls[#calls + 1] = string.format("%X", fn)
         local to = slotOf(2)
@@ -2780,6 +2785,8 @@ do
     local ph = out[0x01]
     check(ph and string.format("%d|%X|%d|%d,%d|%d", ph.id, ph.charId, ph.hp, ph.x, ph.y, ph.level),
           "2|3E|1|3,2|7", "summonPhantoms: the Phantom the game loaded, stood on its tile")
+    check(byId[0x02] and (byId[0x02].x .. "," .. byId[0x02].y), "3,2",
+          "summonPhantoms: its record on the tile it stands, not the one the load wrote")
     check(calls[1], "800CCCC", "summonPhantoms: the game's own GenerateSummonUnitDef")
     check(table.concat(kept, ","), "5090:36,110:2,132:2", "summonPhantoms: slot, summoner and tile kept first")
     check(m.u8(S.gActionData + 0x13) .. "," .. m.u8(S.gActionData + 0x14) .. "|" .. m.u32(S.gActiveUnit)

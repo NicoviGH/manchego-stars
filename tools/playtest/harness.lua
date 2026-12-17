@@ -4499,12 +4499,14 @@ INSPECT.botApi = function(game)
     -- An act and an enemy phase play with the drop and theft watches on, their catches kept
     -- in dropLog and theftLog; an act also with the death watch (endPhase runs its own), its
     -- catches in killLog.
+    -- an error keeps the traceback of where it was raised through the rethrow (Board.traced, #849)
+    local traced = dofile(PLAYTEST_DIR .. "/board.lua").traced
     local function watched(fn, deaths)
         return function(...)
             local stopDrops = INSPECT.watchDrops(sightApi.cpu)
             local stopThefts = INSPECT.watchThefts(sightApi.cpu)
             local stopDeaths = deaths and INSPECT.watchDeaths()
-            local out = table.pack(pcall(fn, ...))
+            local out = table.pack(xpcall(fn, traced, ...))
             for _, d in ipairs(stopDrops()) do dropLog[#dropLog + 1] = d end
             for _, t in ipairs(stopThefts()) do theftLog[#theftLog + 1] = t end
             for _, k in ipairs(stopDeaths and stopDeaths() or {}) do killLog[#killLog + 1] = k end

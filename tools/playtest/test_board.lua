@@ -615,7 +615,8 @@ do
     for raw in f:lines() do
         local line = raw:gsub("%-%-.*$", "")   -- code only: a comment may name a pattern ("US_*")
         for name in line:gmatch("Board%.([%w_]+)") do
-            if not seen[name] and name ~= "bind" then
+            -- `traced` is read off the module (sight's top-level `traced`), never the bound reader
+            if not seen[name] and name ~= "bind" and name ~= "traced" then
                 seen[name] = true
                 if bound[name] == nil then missing[#missing + 1] = name end
             end

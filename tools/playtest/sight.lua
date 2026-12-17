@@ -2994,13 +2994,18 @@ function M.summonChars(mem, S)
     end
     return out
 end
--- The blue unit of `charId` in slot `id`, read fresh off memory a game call or a write just
--- filled: the whole record a phase's unit is (bag, HP, class, state: the reply's weapons and the
--- wear read them), nil when the slot holds no such unit. summonPhantoms' and standLoads' one read.
-function M.freshUnit(api, id, charId)
-    for _, u in ipairs(api.board().units) do
-        if u.id == id and u.faction == "blue" and u.charId == charId then return u end
-    end
+-- Inside a sandbox: the blue unit of `charId` that a game call or a write just put in slot `id`,
+-- read fresh off that slot alone (Board.unitAt: the whole record a phase's unit is, bag, HP,
+-- class, state, which the army's reply and the wear read), stood on (x, y) (M.standOn) with its
+-- record's tile set to it, and joined to `byId`. nil, and nothing stood, when the slot holds no
+-- such unit. summonPhantoms' and standLoads' one owner.
+function M.standFresh(api, byId, id, charId, x, y)
+    local u = api.Board.unitAt(api.SYM.gUnitArrayBlue, id - BLUE_FIRST)
+    if not (u and u.faction == "blue" and u.charId == charId) then return nil end
+    M.standOn(api, u, x, y)
+    u.x, u.y = x, y
+    byId[id] = u
+    return u
 end
 -- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
 -- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
@@ -3027,10 +3032,8 @@ function M.summonPhantoms(api, call, S, byId, plan)
             api.write8(S.gActionData + ACTION_Y_OTHER, sm.y)
             call(S.GenerateSummonUnitDef, {})
             -- read fresh, off the memory the call wrote: the Phantom's record as a phase's unit
-            local u = M.freshUnit(api, slot.id, phantom)
+            local u = M.standFresh(api, byId, slot.id, phantom, sm.x, sm.y)
             if u then
-                byId[u.id] = u
-                M.standOn(api, u, sm.x, sm.y)
                 out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
                                x = sm.x, y = sm.y, level = u.level }
             end
@@ -3059,11 +3062,9 @@ function M.standLoads(api, byId, loads)
         if x then
             M.standIn(api, { id = f.id, addr = f.addr, words = l.words })
             -- the whole unit, as every other blue of the phase is (the army's reply reads its bag)
-            u = M.freshUnit(api, f.id, l.charId)
+            u = M.standFresh(api, byId, f.id, l.charId, x, y)
         end
         if u then
-            M.standOn(api, u, x, y)
-            byId[f.id] = u
             out[i] = { id = f.id, charId = l.charId, hp = mem.u8(f.addr + UNIT_HP), x = x, y = y }
         else
             missed = missed + 1

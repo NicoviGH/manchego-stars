@@ -1281,7 +1281,8 @@ function M.run(api)
         end
     end
 
-    local ok, outcome, why = pcall(play)
+    -- a Lua error keeps the traceback of where it was raised (Board.traced, #849)
+    local ok, outcome, why = xpcall(play, api.Bot.Board.traced)
     if not ok then return stop("crashed", "Lua error: " .. tostring(outcome)) end
     return stop(outcome, why)
 end
