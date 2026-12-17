@@ -668,5 +668,21 @@ do
     check(select(2, xpcall(error, Board.traced, t)), t, "traced: a table error passes through")
 end
 
+-- Board.berserks (ADR 0544): a +30 byte BERSERK moves in the berserk phase after this player
+-- phase, however few turns it has left (no start ticks it first), unless the state has a bit
+-- the game's order skips; asleep, it does not. Board.castLands: even odds or better.
+do
+    local B1 = Board.STATUS_BERSERK | (1 << 4)
+    check(Board.berserks(B1, 0, 0), true, "berserks: one turn left still berserks this phase")
+    check(Board.berserks(B1, 0, 1), false, "berserks: one more phase's start ticks it clear")
+    check(Board.berserks(Board.STATUS_SLEEP | (3 << 4), 0, 0), false, "berserks: asleep is no berserker")
+    for name, bit in pairs({ hidden = Board.US_HIDDEN, acted = Board.US_UNSELECTABLE,
+                             dead = Board.US_DEAD, carried = Board.US_RESCUED,
+                             movedByAi = Board.US_HAS_MOVED_AI }) do
+        check(Board.berserks(B1, bit, 0), false, "berserks: the order skips a unit that is " .. name)
+    end
+    check(Board.castLands(0.5) and not Board.castLands(0.49), true, "castLands: even odds or better")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

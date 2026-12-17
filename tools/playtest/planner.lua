@@ -1363,8 +1363,10 @@ end
 -- or a counter counts only as far as its unit lives the first phase (`alive`, the judge's:
 -- nextPhase plays that phase along its expected way, so a unit it leaves standing may still
 -- die there). `struckIn` is the judge's; `worn` the units the wear read (ADR 0421), whose
--- later phases are its reading. Pure given struckIn and ends.
-function M.secondRead(r, hit, struckIn, worn, ends, alive)
+-- later phases are its reading. `keep` (optional, strike -> bool) narrows the strikes struckIn
+-- reads to those it keeps (M.statusRead's); the kills and the win read the whole phase. Pure
+-- given struckIn and ends.
+function M.secondRead(r, hit, struckIn, worn, ends, alive, keep)
     worn = worn or {}
     ends = ends or function() return false end
     local live, unworn = {}, {}
@@ -1392,16 +1394,55 @@ function M.secondRead(r, hit, struckIn, worn, ends, alive)
     end
     local fell = 0
     for _, o in ipairs(r.outcomes or { { p = 1, strikes = r } }) do
-        local res, none = struckIn(o.strikes, live)
+        local read = o.strikes
+        if keep then
+            read = {}
+            for _, t in ipairs(o.strikes) do
+                if keep(t) then read[#read + 1] = t end
+            end
+        end
+        local res, none = struckIn(read, live)
         for _, u in ipairs(live) do
             second[u.id] = (second[u.id] or 0) + o.p * res[u.id].d
             lost[u.id] = (lost[u.id] or 0) + o.p * res[u.id].t
         end
-        if #unworn < #live then none = select(2, struckIn(o.strikes, unworn)) end
+        if #unworn < #live then none = select(2, struckIn(read, unworn)) end
         over = over + o.p * (1 - none)
         fell = fell + o.p * M.fellBy(o.strikes, ends, gone, alive)
     end
     return second, lost, over, M.either(won, fell)
+end
+
+-- The army's units a plan's judged phase leaves berserked or asleep (`casts`, st.casts: the
+-- status staves it casts, by target), as the lookahead's first phase leaves them: a Berserk or
+-- Sleep whose hit lands on the expected way (Board.castLands), on a blue unit (`byId`). -> a
+-- set of ids, or nil for none. Their cost comes in the phase after: a berserked unit strikes
+-- its own side in the berserk phase, a sleeping one neither counters nor moves (ADR 0433), and
+-- the judged phase reads neither (ADR 0544). Pure.
+function M.statusLands(casts, byId)
+    local out
+    for id, c in pairs(casts or {}) do
+        local u = byId[id]
+        if u and u.faction == "blue" and Board.castLands(c.p)
+                and (c.status == Board.STATUS_BERSERK or c.status == Board.STATUS_SLEEP) then
+            out = out or {}
+            out[id] = true
+        end
+    end
+    return out
+end
+
+-- What a lookahead's second phase `r` (sight.nextPhase's) reads of the units the first phase
+-- may strike (`hit`), by the strikes a status the first phase landed takes part in (`statused`,
+-- M.statusLands'): those its unit makes (a berserk strike, whose counter its striker takes:
+-- blowsOn) and those made on it (asleep, it gives no counter). -> { [id] = death chance }, each
+-- alive at the HP r.hp gives it. The cap reads it for the "status" trigger (ADR 0544); the
+-- rest of the second phase stays out of the cap (ADR 0470). Pure given struckIn.
+function M.statusRead(r, hit, struckIn, statused)
+    local second = M.secondRead(r, hit, struckIn, nil, nil, nil, function(t)
+        return statused[t.enemy] or statused[t.target]
+    end)
+    return second
 end
 
 -- What makes a decision irreversible enough to look a second enemy phase ahead (FR-017), over
@@ -1416,8 +1457,10 @@ end
 -- leaves one of our units or a green on (Manhattan, no terrain: it over-reads, as a trigger
 -- may). The second phase places the wave where the game lands it (sight.nextPhase), which ADR
 -- 0389 dropped this trigger for lacking; the next phase's own arrivals are in the judged phase
--- already. `enemies` are the ones in sight and those a retry remembers (Bot.candidates'
--- ctx.threats, ADR 0399): a remembered boss in fog is a boss whose reach a unit steps into.
+-- already. A Berserk or Sleep a finalist's judged phase lands on one of our units ("status",
+-- M.statusLands, ADR 0544): what it costs is played only in the phase after. `enemies` are the
+-- ones in sight and those a retry remembers (Bot.candidates' ctx.threats, ADR 0399): a
+-- remembered boss in fog is a boss whose reach a unit steps into.
 -- -> the kinds, sorted, or nil.
 function M.triggers(fin, byId, enemies, sight)
     local hit = {}
@@ -1447,6 +1490,7 @@ function M.triggers(fin, byId, enemies, sight)
         if e.isBoss and sight.threat then bosses[#bosses + 1] = sight.threat(e) end
     end
     for _, st in ipairs(fin) do
+        if M.statusLands(st.casts, byId) then hit.status = true end
         for _, a in ipairs(st.acts) do
             if a.act == "door" or a.obstacle then hit.breach = true end
             if a.why == "bait" then hit.bait = true end
@@ -3321,6 +3365,9 @@ function M.plan(Bot, board, sight, style, opts)
         -- each way's staged board and chance, and the units its own counters killed: what the
         -- playout judge plays (PT_PLAYOUT, ADR 0512)
         st.playWays = {}
+        -- the status staves the phase casts on units, by target: the status and the best hit
+        -- chance any way read (sight's .casts; Planner.statusLands, ADR 0544)
+        st.casts = {}
         for i, w in ipairs(ways) do
             if phase then cost.phases = cost.phases + 1 end
             if now then now.phases = cost.phases end
@@ -3353,6 +3400,10 @@ function M.plan(Bot, board, sight, style, opts)
             for id, ph in pairs(s.summoned or {}) do summoned[id] = ph end
             -- each remembered arrival the phase stood: the same in every way
             for i, l in pairs(s.loaded or {}) do loaded[i] = l end
+            for _, c in ipairs(s.casts or {}) do
+                local was = st.casts[c.target]
+                if not was or c.p > was.p then st.casts[c.target] = { status = c.status, p = c.p } end
+            end
         end
         -- the most tiles any of them was shortlisted (judgeLoads reads the others)
         st.loadChoices = 1
@@ -4907,15 +4958,29 @@ function M.plan(Bot, board, sight, style, opts)
                     local rank, first = st.rank, {}
                     for _, p in ipairs(st.predict) do first[p.id] = p end
                     local protected = {}
+                    -- the status trigger's read (ADR 0544): the strikes a Berserk or Sleep the
+                    -- first phase lands takes part in, which the cap reads
+                    local statused = M.statusLands(st.casts, byId)
+                    local statusDie = statused and M.statusRead(r, st.phase.hit, struckIn, statused)
+                        or {}
                     for _, pr in ipairs(st.protected) do
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
                         -- the cap's reading stays the next phase's (ADR 0470, 0515), but for a
-                        -- unit the retry remembers losing, whose cap reads both phases (ADR 0514)
-                        if remembered and remembered[pr.charId] then
-                            pr.capWear = M.either(Board.capDieWear(pr), pr.second)
-                            pr.capDie = M.either(capDieOf(pr), pr.second)
-                            pr.remembered = true
+                        -- unit the retry remembers losing, whose cap reads both phases (ADR
+                        -- 0514), and, a narrow amendment of ADR 0470, for the death a status the
+                        -- first phase lands brings in the second (ADR 0544): a cast is no
+                        -- irreversible step the plan takes, and without it the plan that walked a
+                        -- unit into a Bishop's staff read 0 (vanilla Ch14 s4002 a4, turn 9). A
+                        -- unit both remembered and statused reads both.
+                        local remember = remembered and remembered[pr.charId]
+                        local sd = statusDie[pr.id] or 0
+                        if sd > 0 then pr.statusDie = sd end
+                        if remember or sd > 0 then
+                            local more = remember and M.either(pr.second, sd) or sd
+                            pr.capWear = M.either(Board.capDieWear(pr), more)
+                            pr.capDie = M.either(capDieOf(pr), more)
+                            pr.remembered = remember or nil
                         end
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)
@@ -5229,6 +5294,13 @@ function M.plan(Bot, board, sight, style, opts)
                 if out and u.faction == "red" and not best.brings[u.id] then best.brings[u.id] = i end
             end
         end
+    end
+    -- the status staves its judged phase casts on units (st.casts), as a list for the trace:
+    -- what the status trigger read (M.statusLands, ADR 0544)
+    best.castList = {}
+    for _, id in ipairs(sortedKeys(best.casts or {})) do
+        local c = best.casts[id]
+        best.castList[#best.castList + 1] = { target = id, status = c.status, p = c.p }
     end
     best.talks = {}
     for c in pairs(talks) do best.talks[#best.talks + 1] = c end

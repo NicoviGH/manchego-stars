@@ -66,12 +66,28 @@ function Board.statusAfter(byte, after)
     if left ~= 0 and left <= (after or 0) then return 0 end
     return status
 end
+-- The ONE owner of whether a blue unit moves in the berserk phase that follows a player phase
+-- (cp_order.c CpOrderBerserkInit): its +30 byte `status` is BERSERK once `after` more player
+-- phases have started (Board.statusAfter), and its `state` has none of the bits the order skips
+-- (hidden, has acted, dead, carried, already moved by the AI). A caller checks the faction and
+-- the field. Read off the struct by sight.berserkers (the judged phase) and off the board's
+-- unit by the bot's menus (Bot's exposure, ADR 0544, with `after` 0).
+function Board.berserks(status, state, after)
+    local skips = Board.US_HIDDEN | Board.US_UNSELECTABLE | Board.US_DEAD | Board.US_RESCUED
+        | Board.US_HAS_MOVED_AI
+    return Board.statusAfter(status, after) == Board.STATUS_BERSERK and (state & skips) == 0
+end
 -- The status staves and what a hit sets (bmusemind.c ExecStatusStaff, on one roll of
 -- GetOffensiveStaffAccuracy), for SetUnitStatus's turns (bmunit.c). Item ids:
 -- include/constants/items.h ITEM_STAFF_SILENCE, _SLEEP, _BERSERK.
 Board.STATUS_STAVES = { [0x51] = Board.STATUS_SILENCED, [0x52] = Board.STATUS_SLEEP,
                         [0x53] = Board.STATUS_BERSERK }
 Board.STATUS_TURNS = 5
+-- Whether a status staff's hit at chance `q` lands on a phase's expected way: even odds or
+-- better, as a counter kill is taken there (ADR 0433 rule 4). The one owner: the lookahead's
+-- first phase lands it by this (sight's nextPhase), and the planner reads the cast it lands as
+-- a trigger to read the phase after (Planner.statusLands, ADR 0544).
+function Board.castLands(q) return q >= 0.5 end
 -- Unit state bits, include/bmunit.h.
 Board.US_HIDDEN = 1 << 0
 Board.US_UNSELECTABLE = 1 << 1  -- "has acted this phase"
@@ -416,7 +432,9 @@ function Board.unitAt(mem, SYM, base, slot)
     -- asleep or berserked: on the board, never an actor (vanilla Ch14, the scout lap of
     -- 2026-11-14: a berserked Cormag was planned an attack and the harness's move failed).
     -- Here, not in leanAt: the lean read is per-frame and counted (test_board)
-    local status = Board.statusOf(mem.u8(a + Board.UNIT_STATUS))
+    -- the +30 byte whole (status and duration): Board.berserks reads how long it lasts
+    u.status = mem.u8(a + Board.UNIT_STATUS)
+    local status = Board.statusOf(u.status)
     u.held = Board.statusHeld(status) or nil
     u.stone = Board.statusStone(status) or nil   -- petrified: no Dance lists it (statusStone)
     u.id = mem.u8(a + 0x0B)
@@ -839,7 +857,9 @@ function Board.bind(mem, SYM)
         sortedKeys = Board.sortedKeys, tileKey = Board.tileKey, tileSet = Board.tileSet,
         unit = Board.unit, at = Board.at, statusHeld = Board.statusHeld, canAct = Board.canAct,
         statusStone = Board.statusStone, statusOf = Board.statusOf, STATUS_BERSERK = Board.STATUS_BERSERK,
-        statusAfter = Board.statusAfter, STATUS_STAVES = Board.STATUS_STAVES,
+        statusAfter = Board.statusAfter, berserks = Board.berserks,
+        STATUS_STAVES = Board.STATUS_STAVES,
+        castLands = Board.castLands,
         STATUS_TURNS = Board.STATUS_TURNS, AI_ACTION_STAFF = Board.AI_ACTION_STAFF,
         US_HAS_MOVED_AI = Board.US_HAS_MOVED_AI, FOG_BITS = Board.FOG_BITS,
         UNIT_STATUS = Board.UNIT_STATUS, live = Board.live, inPhase = Board.inPhase,

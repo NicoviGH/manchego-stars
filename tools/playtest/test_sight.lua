@@ -1164,14 +1164,28 @@ do
     -- aiPhaseStart's own keep comes before its call: its test above runs under the guard;
     -- berserkPhaseStart's (#660) is the same phaseFields'
     check(keeps, 2, "keepAi: aiDecide and phaseFields (both phase starts) are its callers")
-    -- the berserk phase starts in one place, stagePhase's berserkFirst, which both judged
-    -- phases call: playPhase (enemyPhase, nextPhase's second) and nextPhase's first
+    -- the judged phase's casts reach the planner (Planner.statusLands, ADR 0544): playPhase
+    -- returns them
+    local pp = src:find("local function playPhase(", 1, true)
+    local ppBody = pp and src:sub(pp, src:find("\n    end\n", pp, true)) or ""
+    check(ppBody:find("out.casts = casts", 1, true) ~= nil
+          and ppBody:find("casts[#casts + 1] = cast1[k]", 1, true) ~= nil
+          and ppBody:find("cast1[k].p = math.max(cast1[k].p, q)", 1, true) ~= nil
+, true,
+          "casts: playPhase returns each status cast")
+    -- the berserk phase starts in two places: stagePhase's berserkFirst, which both judged
+    -- phases call (playPhase: enemyPhase, nextPhase's second; and nextPhase's first), only when
+    -- a unit berserks; and aiDecide, for the one strike of our berserked unit a menu reads
+    -- (s.strike with a blue striker, ADR 0544)
     local at = src:find("local function berserkFirst(after)", 1, true)
     local first = at and src:sub(at, src:find("\n        end\n", at, true)) or ""
     local _, bany = src:gsub("M%.berserkPhaseStart%(api,", "")
+    local blueStart = src:find("if starts and e.faction == \"blue\" then", 1, true)
     check(first:find("if #ids == 0 then return ids end", 1, true) ~= nil
-          and first:find("M.berserkPhaseStart(api, call, S, byId)", 1, true) ~= nil and bany, 2,
-          "berserkPhaseStart: called once, by berserkFirst, only when a unit berserks")
+          and first:find("M.berserkPhaseStart(api, call, S, byId)", 1, true) ~= nil
+          and blueStart ~= nil
+          and src:find("M.berserkPhaseStart(api, call, S, all, known)", blueStart, true) ~= nil and bany, 3,
+          "berserkPhaseStart: by berserkFirst when a unit berserks, and by a blue striker's strike")
     local _, firsts = src:gsub("local berserk = berserkFirst%(after%)", "")
     local _, inNext = src:gsub("decideAll%(berserkFirst%(0%)%)%s+decideAll%(order%(%)%)", "")
     -- the lookahead's second phase asks those still berserked after one more player phase
@@ -4682,6 +4696,15 @@ do
           S.UpdateAllPhaseHealingAIStatus .. "," .. S.SetupUnitInventoryAIFlags,
           "berserkPhaseStart: the heal statuses, then the inventory flags")
     check(kept, 4, "berserkPhaseStart: each unit's AI bytes kept for the sandbox to put back")
+    -- a kept start (M.phaseStarted) is written back in place of the two calls
+    ran = {}
+    m.w8(AI + 0x7B, 0)
+    Sight.berserkPhaseStart(api, function(list)
+        for _, c in ipairs(list) do ran[#ran + 1] = c[1] end
+    end, S, { units[1], units[2] }, { mov = 7, flags = { [units[1].addr] = 3, [units[2].addr] = 5 } })
+    check(#ran .. "," .. m.u8(AI + 0x7B) .. "," .. m.u8(AI + 0x85) .. "," ..
+          m.u8(units[1].addr + Sight.UNIT_AI_FLAGS) .. m.u8(units[2].addr + Sight.UNIT_AI_FLAGS),
+          "0,4,7,35", "berserkPhaseStart: a kept start makes no calls and writes the kept bytes back")
 
     -- the enemy order reads the red units' fog bits as the phase found them: the berserk
     -- decisions' refreshes under the player's faction rewrite them (review of PR #673)
@@ -5008,7 +5031,8 @@ do
     local src = sightSrc
     check(select(2, src:gsub("local target, side, act = aiDecide%(call, proc, e, byId%)", "")), 2,
           "staff: playPhase's ways and nextPhase's first phase both read the act")
-    check(src:find("if q >= 0.5 then land() end", 1, true) ~= nil, true,
+    check(src:find("if Board.castLands(q) then land() end", 1, true) ~= nil
+          and Board.castLands(0.5) and not Board.castLands(0.49), true,
           "staff: nextPhase's expected way lands a hit of even odds or better")
     check(src:find("if not M.heldAtReply(mem, Board, o) then", 1, true) ~= nil, true,
           "staff: the army's reply moves no unit M.heldAtReply holds")
