@@ -789,6 +789,19 @@ end
 -- staff's use is no REAL battle, so Board.battle refuses it; this reads its actor alone.
 function Board.itemUser(mem, SYM) return battleSide(mem, SYM.gBattleActor) end
 
+-- The message handler of every xpcall in the bot's path that catches an error to clean up and
+-- raise it again (sight's machine and sandboxes, bot's wall reads, botrun's decision and run): a
+-- string error gains the traceback of where it was raised, once (a rethrown one already holds
+-- it); a table (the watch's timeout) passes through as it is. Without it an error raised from C
+-- ("attempt to index a nil value": ipairs over nil) reached the run's log with no line (#849,
+-- the Ch12 replay that crashed on turn 3).
+function Board.traced(e)
+    if type(e) == "table" then return e end
+    local msg = tostring(e)
+    if msg:find("stack traceback:", 1, true) then return msg end
+    return debug.traceback(msg, 2)
+end
+
 -- The reader with its memory and symbols bound, for harness.lua: one top-level local there
 -- instead of one per helper.
 function Board.bind(mem, SYM)

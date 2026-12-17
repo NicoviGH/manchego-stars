@@ -651,5 +651,32 @@ do
     check(#Timeline.driedHealers({ attempts = {} }, heals), 0, "driedHealers: no attempt, no healer")
 end
 
+-- test_joins_are_the_blue_units_our_acts_loaded (#849): the record's joins_seen is the timeline's
+-- `joins`; Timeline.joins keys each by its act and tile, the latest attempt that made the act
+-- replacing an older one's; a memory with none, or no memory, reads {}.
+do
+    local tl = Timeline.of({ { t = "end", record = { joins_seen = {
+        { turn = 3, boardTurn = 3, x = 5, y = 11, charId = 0x18, classId = 0x2B,
+          by = { act = "visit", x = 5, y = 12 }, words = { 1, 2 } } } } } })
+    check(#tl.joins, 1, "joins: the record's list is the timeline's")
+    local old = Fakeline.attempt({ joins = { { charId = 0x18, x = 5, y = 11,
+                                             by = { act = "visit", x = 5, y = 12 }, words = { 1 } },
+                                           { charId = 0x30, x = 2, y = 2,
+                                             by = { act = "chest", x = 2, y = 3 } } } })
+    local new = Fakeline.attempt({ joins = { { charId = 0x18, x = 4, y = 11,
+                                             by = { act = "visit", x = 5, y = 12 }, words = { 2 } } } })
+    local j = Timeline.joins({ attempts = { old, new } })
+    local v = j["visit:5,12"] or {}
+    check(#v, 1, "joins: one per act's latest attempt")
+    check(v[1] and (v[1].x .. "," .. v[1].y .. "/" .. v[1].words[1]), "4,11/2",
+          "joins: the latest attempt's sighting")
+    check(j["chest:2,3"] and j["chest:2,3"][1].charId, 0x30, "joins: an older attempt's other act is kept")
+    check(next(Timeline.joins({ attempts = { tl.joins and Fakeline.attempt({}) } })), nil,
+          "joins: a memory with none reads none")
+    check(next(Timeline.joins(nil)), nil, "joins: no memory, none")
+    check(Timeline.triggerKey(Timeline.triggerOf({ act = "visit", move = { x = 5, y = 12 } })),
+          "visit:5,12", "triggerKey: an act's trigger, keyed")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

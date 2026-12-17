@@ -615,7 +615,8 @@ do
     for raw in f:lines() do
         local line = raw:gsub("%-%-.*$", "")   -- code only: a comment may name a pattern ("US_*")
         for name in line:gmatch("Board%.([%w_]+)") do
-            if not seen[name] and name ~= "bind" then
+            -- `traced` is read off the module (sight's top-level `traced`), never the bound reader
+            if not seen[name] and name ~= "bind" and name ~= "traced" then
                 seen[name] = true
                 if bound[name] == nil then missing[#missing + 1] = name end
             end
@@ -652,6 +653,19 @@ do
     local same = Board.intersect(set, { ["2,2"] = true, ["3,3"] = true })
     check(same == set and not set["1,1"] and set["2,2"] and not set["3,3"], true,
           "intersect: narrowed in place, only the keys both hold")
+end
+
+-- Board.traced (#849): an error raised from C (ipairs over nil) names its line through a caught
+-- and rethrown xpcall, with one traceback, not one per layer; a table passes through as it is.
+do
+    local _, e = xpcall(function()
+        local _, inner = xpcall(function() for _ in ipairs(nil) do end end, Board.traced)
+        error(inner, 0)
+    end, Board.traced)
+    local _, n = e:gsub("stack traceback:", "")
+    check(e:find("test_board.lua:%d+") ~= nil and n, 1, "traced: the raise's line, one traceback")
+    local t = { timeout = true }
+    check(select(2, xpcall(error, Board.traced, t)), t, "traced: a table error passes through")
 end
 
 print(string.format("%d tests, %d failures", tests, fails))

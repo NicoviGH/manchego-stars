@@ -14499,6 +14499,177 @@ do
           "joined: the mend swaps the deadly Talk for the talker's other act")
 end
 
+-- test_a_remembered_visit_arrival_is_judged_where_it_stands (#849): an earlier attempt saw the
+-- Visit at (1,0) load a blue unit (charId 0x18) on (1,1) (Timeline.joins). A plan that makes that
+-- Visit stands it in its judged phase (plan.loads), where Z kills it unless Z is dead or a blue
+-- holds (2,1), Z's way to it. Its death is ranked (`fell_recruit`) and paid in the value, never
+-- the cap's: careful visits later where nothing shields it, visits now where the village closes
+-- this phase, and visits now with a kill or a block that keeps it alive. With no remembered
+-- arrival, or one the Visit made elsewhere, the plan is as before.
+do
+local function visitArrival(opts)
+    opts = opts or {}
+    local V = blue(0x01, 0, 0, 0, { minRange = false })
+    local units = { V }
+    local reachK
+    if opts.helper then
+        units[#units + 1] = blue(0x02, 1, 3, 1, { minRange = opts.helper == "kill" and 1 or false })
+        reachK = opts.helper == "kill" and tiles({ 3, 1 }, { 6, 0 }) or tiles({ 3, 1 }, { 2, 1 })
+    end
+    local Z = red(0x82, 7, 0, { hp = 5, minRange = false })
+    local Y = red(0x83, 14, 9, { minRange = false })
+    units[#units + 1] = Z
+    units[#units + 1] = Y
+    local asked, most = 0, 0
+    local o = {
+        objective = { kind = "survive", turnsLeft = 9 },
+        reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }), [0x02] = reachK },
+        explorable = { { x = 1, y = 0, kind = "visit" } },
+        canExplore = { [0x01] = { ["1,0"] = "visit" } },
+        closings = opts.closings,
+        fc = { [0x02] = { [0x82] = { ["6,0"] = fc { hit = 100, dmg = 99, hits = 1, killsTarget = true } } } },
+        enemyPhase = function(plan)
+            local out = {}
+            local l = plan.loads and plan.loads[1]
+            most = math.max(most, plan.loads and #plan.loads or 0)
+            if l and opts.unloaded then return { unloaded = 1 } end
+            if l and opts.weak then
+                -- its shortlist (sight's M.safestTiles): first the tile one strong red reaches,
+                -- then one two weak reds reach that it survives
+                local pick = l.pick or 1
+                out.loaded = { [1] = { id = 0x05, charId = l.charId, hp = 10, x = 1 + pick, y = 1,
+                                       choices = 3 } }
+                if pick == 1 then
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                elseif pick == 2 then
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 3,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                    out[2] = { enemy = 0x83, target = 0x05, takenHit = 100, takenDmg = 3,
+                               takenHits = 1, takenCrit = 0, targetHp = 7 }
+                else
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                end
+                return out
+            end
+            if l then
+                asked = asked + 1
+                out.loaded = { [1] = { id = 0x05, charId = l.charId, hp = 10, x = l.x, y = l.y } }
+                local blocked = false
+                for _, b in ipairs(plan.blues) do
+                    if b.x == 2 and b.y == 1 then blocked = true end
+                end
+                if opts.lethal and not (plan.gone and plan.gone[0x82]) and not blocked then
+                    out[1] = { enemy = 0x82, target = 0x05, takenHit = 100, takenDmg = 99,
+                               takenHits = 1, takenCrit = 0, targetHp = 10 }
+                end
+            end
+            return out
+        end,
+    }
+    local st = gifted("careful", 1000)
+    if opts.memory ~= false then
+        local joins = { { charId = 0x18, classId = 1, x = 1, y = 1,
+                          by = { act = "visit", x = opts.at or 1, y = 0 }, words = {} } }
+        -- the same character listed twice for the act: one unit of it stands
+        if opts.twice then joins[2] = joins[1] end
+        st.memory = Fakeline.memory({ joins = joins })
+    end
+    local a, plan, cost = Planner.plan(B, boardOf(table.unpack(units)), sightOf(o), st)
+    -- the judged plans by their acts, and the chosen one's
+    local byActs = {}
+    for _, c in ipairs(plan and plan.considered or {}) do
+        local k = table.concat(c.acts, " ")
+        byActs[k] = byActs[k] or c
+    end
+    local chosen = {}
+    for _, x in ipairs(plan and plan.acts or {}) do chosen[#chosen + 1] = x.act .. "@" .. at(x) end
+    return a, plan, byActs, table.concat(chosen, " "), asked, cost, most
+end
+local function rankOf(byActs, want)
+    for k, c in pairs(byActs) do
+        local all = true
+        for _, w in ipairs(want) do all = all and k:find(w, 1, true) ~= nil end
+        if all and c.rank then return c.rank, k end
+    end
+end
+do
+    -- nothing shields it: the Visit's plan reads its death, ranked, not barred; careful waits
+    local a, _, byActs, _, asked = visitArrival { lethal = true }
+    check(asked > 0, true, "visit arrival: the judged phase is told the Visit loads it")
+    check(a and a.act ~= "visit", true, "visit arrival: careful does not visit it into the reds' reach")
+    local r = rankOf(byActs, { "1>visit@1,0" })
+    check(r and r.fell_recruit, 1, "visit arrival: the Visit's plan ranks the arrival's death")
+    check(r and r.admitted, true, "visit arrival: its death is no admission's (the cap never bars the Visit)")
+    -- the village closes in this enemy phase: the Visit is made now all the same
+    a = visitArrival { lethal = true, closings = { ["1,0"] = 1 } }
+    check(a and a.act, "visit", "visit arrival: a village about to close is still visited")
+    -- no red reaches it: the Visit is made now
+    a = visitArrival {}
+    check(a and a.act, "visit", "visit arrival: where nothing reaches it, careful visits")
+    -- no memory, or a remembered arrival of another act: the plan is as before
+    local a0, p0 = visitArrival { lethal = true, memory = false }
+    local a1, p1 = visitArrival { lethal = true, at = 9 }
+    check(a0 and a0.act, "visit", "visit arrival: with no memory the Visit is made, as before")
+    check(a1 and a1.act, "visit", "visit arrival: a remembered arrival of another act loads none here")
+    check(p1 and p1.value, p0 and p0.value, "visit arrival: and the plan judges as with no memory")
+    -- the count-best tile one strong red reaches loses to the one two weak reds reach that it
+    -- survives: each shortlisted tile is judged, the least death kept, and the Visit is made now
+    local aw, _, byW = visitArrival { weak = true }
+    local rw = rankOf(byW, { "1>visit@1,0" })
+    check(rw and rw.fell_recruit, 0, "visit arrival: judged on its shortlist, the survivable tile is kept")
+    check(aw and aw.act, "visit", "visit arrival: and the Visit is made at once")
+    -- a remembered arrival no judged phase could stand is counted apart from the Talked recruits
+    local _, _, _, _, _, cost = visitArrival { lethal = true, unloaded = true }
+    check(cost and (cost.unloaded .. "/" .. cost.unjoined), "1/0",
+          "visit arrival: one not stood is `unloaded`, never `unjoined`")
+    -- the same character remembered twice for the Visit: one unit of it stands (PR 858 review)
+    local _, _, _, _, _, _, most = visitArrival { lethal = true, twice = true }
+    check(most, 1, "visit arrival: a character is stood once in a plan")
+end
+do
+    -- the ally kills Z in the same plan: the arrival lives in the judged phase, so the Visit is
+    -- made now, and the plan outranks both the Visit alone and waiting a turn
+    local a, _, byActs, chosen = visitArrival { lethal = true, helper = "kill" }
+    check(chosen:find("visit@1,0", 1, true) ~= nil and chosen:find("attack@6,0", 1, true) ~= nil, true,
+          "visit arrival: the Visit is made now beside the kill that saves it")
+    local kill = rankOf(byActs, { "1>visit@1,0", "2>attack@6,0" })
+    local alone = rankOf(byActs, { "1>visit@1,0", "2>wait" })
+    local wait = rankOf(byActs, { "1>wait", "2>attack@6,0" })
+    check(kill and kill.fell_recruit, 0, "visit arrival: the kill reads it safe")
+    check(alone and alone.fell_recruit, 1, "visit arrival: the Visit alone reads it dead")
+    check(kill and alone and Planner.outranks(kill, alone), true, "visit arrival: the kill's plan outranks the Visit alone")
+    check(kill and wait and Planner.outranks(kill, wait), true, "visit arrival: and outranks waiting a turn")
+    check(a ~= nil, true, "visit arrival: a plan is made")
+    -- the ally stands on Z's way instead: the same
+    local _, _, byB, chosenB = visitArrival { lethal = true, helper = "block" }
+    check(chosenB:find("visit@1,0", 1, true) ~= nil and chosenB:find("@2,1", 1, true) ~= nil, true,
+          "visit arrival: the Visit is made now with the ally on the red's way")
+    local block = rankOf(byB, { "1>visit@1,0", "2>wait@2,1" })
+    local open = rankOf(byB, { "1>visit@1,0", "2>wait@3,1" })
+    check(block and block.fell_recruit, 0, "visit arrival: the block reads it safe")
+    check(open and open.fell_recruit, 1, "visit arrival: the Visit with the way open reads it dead")
+end
+end
+
+-- test_loads_leave_out_a_unit_already_here (#849, Bot's loadsOf): a remembered arrival whose
+-- character stands on the board now has come (or is another's to read), so no plan stands it.
+do
+    local st = style("careful")
+    st.memory = Fakeline.memory({ joins = { { charId = 0x18, x = 1, y = 1,
+                                              by = { act = "visit", x = 1, y = 0 }, words = {} } } })
+    local V = blue(0x01, 0, 0, 0, { minRange = false })
+    local Y = red(0x83, 14, 9, { minRange = false })
+    local _, ctx = B.candidates(boardOf(V, Y), sightOf({}), st)
+    check(ctx.loads["visit:1,0"] and ctx.loads["visit:1,0"][1].charId, 0x18, "loads: the remembered arrival")
+    local E = blue(0x05, 4, 1, 1, { charId = 0x18, minRange = false })
+    _, ctx = B.candidates(boardOf(V, E, Y), sightOf({}), st)
+    check(next(ctx.loads), nil, "loads: none once its character stands on the board")
+    _, ctx = B.candidates(boardOf(V, Y), sightOf({}), style("careful"))
+    check(next(ctx.loads), nil, "loads: no memory, none")
+end
+
 -- PR #773 review: a joined recruit gets no fog read (her blue unit lives only in the judged
 -- phase; the real strike stands the unit by its address, which she has none of there), so a
 -- Talk beside the fog never asks for one; and a recruit the phase found no blue slot for is

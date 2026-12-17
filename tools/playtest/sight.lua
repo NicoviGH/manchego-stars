@@ -542,6 +542,8 @@ local BU = { weapon = 0x48, weaponBefore = 0x4A, weaponAttributes = 0x4C, weapon
 -- board.lua's status reads (Board.statusStone, the petrified statuses), loaded as planner.lua does
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
+-- the error handler every rethrowing xpcall here keeps its traceback with (Board.traced, #849)
+local traced = Board.traced
 -- struct BattleUnit is 0x80 bytes; its word at +0x10 holds xPos, yPos (the low half), maxHP
 -- and curHP. struct BattleStats: +00 config and +02 range share its first word.
 local BU_SIZE, BU_POSITION, POSITION_BITS = 0x80, 0x10, 0xFFFF
@@ -1097,7 +1099,7 @@ function M.machine(cpu, keep)
         end
         -- Everything after the save is inside the pcall, the mode switch included: whatever
         -- raises, the state is loaded back.
-        local ok, a, b = pcall(function()
+        local ok, a, b = xpcall(function()
             cpsr = cpu.read("cpsr")
             cpu.write("cpsr", (cpsr & ~0xFF) | SYSTEM_THUMB_NOIRQ)
             top = M.top(cpu.read("sp"))
@@ -1111,7 +1113,7 @@ function M.machine(cpu, keep)
                 cpu.write("cpsr", (cpsr & ~0xFF) | SYSTEM_THUMB_NOIRQ)
             end
             return fn(call, scratch)
-        end)
+        end, traced)
         if keep then
             writeRegisters(cpu, state)
         else
@@ -1141,10 +1143,10 @@ end
 -- -> what body returns. (INSPECT.breakWhile is the live game's: held frame by frame.)
 function M.withBreaks(cpu, holds, body)
     local ids = {}
-    local out = table.pack(pcall(function()
+    local out = table.pack(xpcall(function()
         for _, h in ipairs(holds) do ids[#ids + 1] = cpu.breakpoint(h[1], h[2]) end
         return body()
-    end))
+    end, traced))
     for _, id in ipairs(ids) do cpu.unbreak(id) end
     if not out[1] then error(out[2], 0) end
     return table.unpack(out, 2, out.n)
@@ -2992,6 +2994,19 @@ function M.summonChars(mem, S)
     end
     return out
 end
+-- Inside a sandbox: the blue unit of `charId` that a game call or a write just put in slot `id`,
+-- read fresh off that slot alone (Board.unitAt: the whole record a phase's unit is, bag, HP,
+-- class, state, which the army's reply and the wear read), stood on (x, y) (M.standOn) with its
+-- record's tile set to it, and joined to `byId`. nil, and nothing stood, when the slot holds no
+-- such unit. summonPhantoms' and standLoads' one owner.
+function M.standFresh(api, byId, id, charId, x, y)
+    local u = api.Board.unitAt(api.SYM.gUnitArrayBlue, id - BLUE_FIRST)
+    if not (u and u.faction == "blue" and u.charId == charId) then return nil end
+    M.standOn(api, u, x, y)
+    u.x, u.y = x, y
+    byId[id] = u
+    return u
+end
 -- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
 -- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
 -- summoner active and the tile in gActionData (SummonSelection_OnSelect), which loads the
@@ -3017,18 +3032,99 @@ function M.summonPhantoms(api, call, S, byId, plan)
             api.write8(S.gActionData + ACTION_Y_OTHER, sm.y)
             call(S.GenerateSummonUnitDef, {})
             -- read fresh, off the memory the call wrote: the Phantom's record as a phase's unit
-            for _, u in ipairs(api.board().units) do
-                if u.id == slot.id and u.faction == "blue" and u.charId == phantom then
-                    byId[u.id] = u
-                    M.standOn(api, u, sm.x, sm.y)
-                    out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
-                                   x = sm.x, y = sm.y, level = u.level }
-                end
+            local u = M.standFresh(api, byId, slot.id, phantom, sm.x, sm.y)
+            if u then
+                out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
+                               x = sm.x, y = sm.y, level = u.level }
             end
         end
     end
     return out
 end
+-- Inside a sandbox: each blue unit a plan's act loads that a retry remembers (`plan.loads` =
+-- { { charId, x, y, words } }, the planner's loadsIn over Timeline.joins, #849), stood as the
+-- earlier attempt's board showed it: its struct (`words`, M.wordsAt's) in the first free blue slot,
+-- its index the slot's, on its remembered tile or the nearest free one (M.arrivalTile, as the
+-- game's loader moves a unit off a taken tile), so the reds may strike it as any player unit.
+-- `byId` (a phase's units by id) gains it. One with no words, no free slot or no tile is not
+-- stood. api writes only: the journal undoes them when the sandbox returns.
+-- -> { [i] = { id, charId, hp, x, y } } for plan.loads[i] stood, and the number not stood
+function M.standLoads(api, byId, loads)
+    local mem, S, Board = api.mem, api.SYM, api.Board
+    local out, missed = {}, 0
+    if not loads then return out, missed end
+    local w, h = Board.mapSize()
+    local io = { grid = function(x, y) return grid(mem, S.gBmMapUnit, x, y) end }
+    for i, l in ipairs(loads) do
+        local f = l.words and M.freeSlots(mem, S, BLUE_FIRST, BLUE_LAST)[1]
+        local x, y, u
+        if f then x, y = M.arrivalTile(io, l.x, l.y, w, h, Board) end
+        if x then
+            M.standIn(api, { id = f.id, addr = f.addr, words = l.words })
+            -- the whole unit, as every other blue of the phase is (the army's reply reads its bag)
+            u = M.standFresh(api, byId, f.id, l.charId, x, y)
+        end
+        if u then
+            out[i] = { id = f.id, charId = l.charId, hp = mem.u8(f.addr + UNIT_HP), x = x, y = y }
+        else
+            missed = missed + 1
+        end
+    end
+    return out, missed
+end
+-- How many tiles of a just-arrived unit's reach the planner judges it on (#849): the shortlist
+-- M.safestTiles gives, each read by a judged phase of its own (planner's `loadPick`).
+M.LOAD_SHORTLIST = 3
+
+-- The tiles a unit that has just arrived may move to before the enemy phase (#849, PR 858
+-- review), best first, at most `k`: of `tiles` (its reach from where it arrived, { x, y }), the
+-- fewest enemies reaching it first (`danger(x, y)`, the game's danger count), then the nearest
+-- (x, y), then row order. A count only, so it is a shortlist: the planner judges the arrival's
+-- death on each (M.LOAD_SHORTLIST of them) and keeps the lowest. A loaded unit can move and act
+-- on the player phase it arrives in (a loaded unit's state is cleared, bmunit.c ClearUnit, and
+-- its loader sets no US_UNSELECTABLE), and the bot replans with it after the act. Pure.
+function M.safestTiles(tiles, danger, x, y, k)
+    local list = {}
+    for _, t in ipairs(tiles) do
+        list[#list + 1] = { t = t, d = danger(t.x, t.y), n = math.abs(t.x - x) + math.abs(t.y - y) }
+    end
+    table.sort(list, function(a, b)
+        if a.d ~= b.d then return a.d < b.d end
+        if a.n ~= b.n then return a.n < b.n end
+        if a.t.y ~= b.t.y then return a.t.y < b.t.y end
+        return a.t.x < b.t.x
+    end)
+    local out = {}
+    for i = 1, math.min(k, #list) do out[i] = list[i].t end
+    return out
+end
+
+-- Inside a sandbox: each remembered arrival a phase stood (`loaded`, M.standLoads') takes its own
+-- move before the enemy phase, to the `picks[i]`-th tile (1 when none) of its shortlist
+-- (M.safestTiles, M.LOAD_SHORTLIST long): `read(u, x, y)` -> { tiles (its reach from (x, y), the
+-- game's movement map), danger (danger[y][x], the game's GenerateDangerZoneRange count) }. Its
+-- struct and gBmMapUnit cell move there (M.standOn), which is where the phase's AI finds and
+-- strikes it; `loaded[i]` carries the tile and `choices`, the shortlist's length, for the
+-- planner's other picks. Known limit: the bot's real replan may park it elsewhere (its own march,
+-- a job), so this is an optimistic bound, as a Talked recruit read where it joins is a
+-- pessimistic one (stagePhase). api writes only.
+function M.stepLoaded(api, byId, loaded, read, picks)
+    for _, i in ipairs(api.Board.sortedKeys(loaded)) do
+        local l = loaded[i]
+        local u = byId[l.id]
+        local r = read(u, l.x, l.y)
+        local list = M.safestTiles(r.tiles, function(x, y)
+            return r.danger[y] and r.danger[y][x] or 0
+        end, l.x, l.y, M.LOAD_SHORTLIST)
+        l.choices = #list
+        local t = list[math.min((picks or {})[i] or 1, #list)]
+        if t and (t.x ~= l.x or t.y ~= l.y) then
+            M.standOn(api, u, t.x, t.y)
+            u.x, u.y, l.x, l.y = t.x, t.y, t.x, t.y
+        end
+    end
+end
+
 -- Inside a sandbox: the HP a plan leaves its enemies (`reds` = plan.reds, { [id] = hp }) written
 -- on each. A recruit that joined (`joined` = M.joinTalked's) stands under her blue id now, and
 -- the HP the plan's blows left her is hers there: the planner reads her death off it.
@@ -3054,9 +3150,16 @@ end
 -- struct's halfwords, for M.standIn). `Board` is the bound reader (api.Board). Pure over mem.
 function M.arrivalOf(mem, S, Board, id)
     local u = Board.unitAt(S.gUnitArrayRed, id - RED_FIRST)
-    u.mov, u.reach, u.words = M.movOf(mem, u.addr), Board.itemsReach(u.items), {}
-    for k = 0, Board.UNIT_SIZE // 2 - 1 do u.words[k + 1] = mem.u16(u.addr + k * 2) end
+    u.mov, u.reach, u.words = M.movOf(mem, u.addr), Board.itemsReach(u.items), M.wordsAt(mem, Board, u.addr)
     return u
+end
+
+-- The struct at `addr` as its halfwords, in order (Board.UNIT_SIZE // 2 of them): what M.standIn
+-- and M.standLoads write back. Pure over mem.
+function M.wordsAt(mem, Board, addr)
+    local out = {}
+    for k = 0, Board.UNIT_SIZE // 2 - 1 do out[k + 1] = mem.u16(addr + k * 2) end
+    return out
 end
 
 -- Inside a sandbox: the stand-in `e` ({ id, addr, words }, s.strike's) loaded into its free red
@@ -3461,7 +3564,8 @@ function M.batching(outer, guarded, log)
     local function sandbox(fn)
         if depth == 0 then
             depth, journal, kept = 1, {}, { {} }
-            local ok, a, b = pcall(machine, function(call, scratch)
+            -- the sandboxed call's own traceback survives the rethrow below (#849)
+            local ok, a, b = xpcall(machine, traced, function(call, scratch)
                 outerCall, outerScratch = call, scratch
                 return fn(call, scratch)
             end)
@@ -3473,7 +3577,7 @@ function M.batching(outer, guarded, log)
         local was = guarded and M.spanWords(mem0, guarded())
         depth = depth + 1
         kept[depth] = {}
-        local ok, a, b = pcall(fn, outerCall, outerScratch)
+        local ok, a, b = xpcall(fn, traced, outerCall, outerScratch)
         kept[depth] = nil
         depth = depth - 1
         for k = #journal, mark + 1, -1 do
@@ -4473,7 +4577,7 @@ end
 -- kept for the board as it is. fullInfo's and Sight.changed's one shape.
 function M.isolated(sandbox, isolate, fn)
     local restore = isolate()
-    local ok, a, b = pcall(sandbox, fn)
+    local ok, a, b = xpcall(sandbox, traced, fn)
     restore()
     if not ok then error(a, 0) end
     return a, b
@@ -5260,7 +5364,7 @@ function M.new(outer)
         return function(call, proc)
             if ghosts ~= nil then return fn(call, proc) end
             ghosts, ghostLevel = false, level()
-            local ok, a, b = pcall(fn, call, proc)
+            local ok, a, b = xpcall(fn, traced, call, proc)
             ghosts, ghostLevel = nil, nil
             if not ok then error(a, 0) end
             return a, b
@@ -5311,7 +5415,9 @@ function M.new(outer)
     -- counts every unit with a character, a hidden one too, and leaves out only one under a roof
     -- or in fog: a red `roofed(o, state)` names is put under a roof for the read, then taken out.
     -- s.danger's, s.threat's and armyReply's one reader.
-    local function dangerGrid(call, roofed)
+    -- dangerRead: the same read on a board whose ghosts already stand (a judged phase's staged
+    -- board, in a sandbox nested in it: placeGhosts runs once, in the ghostly scope's own body)
+    local function dangerRead(call, roofed)
         local roof = {}
         for _, o in ipairs(units()) do
             local st = mem.u32(o.addr + UNIT_STATE)
@@ -5320,7 +5426,6 @@ function M.new(outer)
                 roof[#roof + 1] = o
             end
         end
-        placeGhosts(units())
         liftRemembered()
         call(S.GenerateDangerZoneRange, { 0 })
         local g = readGrid(mem, S.gBmMapRange, w, h)
@@ -5328,6 +5433,10 @@ function M.new(outer)
             api.write32(o.addr + UNIT_STATE, mem.u32(o.addr + UNIT_STATE) & ~US_UNDER_A_ROOF)
         end
         return g
+    end
+    local function dangerGrid(call, roofed)
+        placeGhosts(units())
+        return dangerRead(call, roofed)
     end
 
     function s.danger(x, y)
@@ -5815,6 +5924,9 @@ function M.new(outer)
         -- the Phantoms the plan's Summons call (M.summonPhantoms): blue on their tiles, where the
         -- reds may strike them, as the game plays the command
         local summoned = M.summonPhantoms(api, call, S, byId, plan)
+        -- the blue units the plan's acts load that a retry remembers (M.standLoads, #849): on
+        -- their tiles, where the reds may strike them; one not stood is counted (`unloaded`)
+        local loaded, unloaded = M.standLoads(api, byId, plan.loads)
         -- the waits the plan makes run the chapter's Misc events before the enemy phase: an AREA
         -- event that wakes an enemy (vanilla Ch16's Sage, #712) has done so by then
         seen.area = seen.area or { tiles = {}, scripts = {} }
@@ -5841,6 +5953,16 @@ function M.new(outer)
         -- them reach through (vanilla Ch3: Colm opened (6,9) and the Brigand behind it killed
         -- him at 0%)
         M.openAll(api, call, S, plan.opened)
+        -- each remembered arrival then takes its own move (#849, M.stepLoaded) on this staged
+        -- board (the plan's kills gone, its doors open, its units blocking). Its reach and the
+        -- danger count are read in a sandbox of their own: the maps they make are put back
+        local picks = {}
+        for i, l in ipairs(plan.loads or {}) do picks[i] = l.pick end
+        M.stepLoaded(api, byId, loaded, function(u, x, y)
+            return sandbox(function(call2)
+                return { danger = dangerRead(call2), tiles = reachIn(call2, u, x, y) }
+            end)
+        end, picks)
         -- The berserk phase (#660): the player's berserked units (M.berserkers, `after` as its)
         -- on a phase start of their own (M.berserkPhaseStart) -> their ids, in the game's order.
         -- Its decisions refresh the maps under the player's faction, which rewrites a red unit's
@@ -5989,7 +6111,7 @@ function M.new(outer)
             return M.pilfer(api, call, S, Board, standOn, e, act)
         end
         return byId, order, decides, strike, remove, gone, wearing, berserkFirst, cast, pilfer, area,
-               joined, unjoined, summoned
+               joined, unjoined, summoned, loaded, unloaded
     end
 
     -- The phase over `list`, each enemy deciding in turn (M.phaseWays splits it where a counter
@@ -6049,9 +6171,11 @@ function M.new(outer)
     function s.enemyPhase(plan)
         return learningAs(true, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, _, berserkFirst, cast, pilfer, area,
-                  joined, unjoined, summoned = stagePhase(call, proc, plan)
+                  joined, unjoined, summoned, loaded, unloaded = stagePhase(call, proc, plan)
             local out = playPhase(call, proc, byId, berserkFirst, 0, order, decides, strike, remove,
                                   plan.mass, cast, pilfer)
+            -- each remembered arrival the plan's acts load, by its index in plan.loads (#849)
+            out.loaded, out.unloaded = loaded, unloaded
             -- each Phantom the plan's Summons stood (M.summonPhantoms), by its summoner's id:
             -- the id the strikes on it carry
             out.summoned = summoned
@@ -6240,7 +6364,7 @@ function M.new(outer)
     function s.nextPhase(plan, reply, safe)
         return learningAs(false, function() return sandbox(ghostly(function(call, proc)
             local byId, order, decides, strike, remove, _, wearing, berserkFirst, cast, pilfer, area,
-                  joined, unjoined = stagePhase(call, proc, plan)
+                  joined, unjoined, _, loaded, unloaded = stagePhase(call, proc, plan)
             -- the arrivals that land before the second phase (ADR 0525), read before the turn
             -- advances: a green-phase event of this turn and a blue-phase one of the next land
             -- before the army's reply, a red-phase one of the next at the second phase's start
@@ -6330,8 +6454,9 @@ function M.new(outer)
             local out = playPhase(call, proc, byId, berserkFirst, 1, order, decides, strike,
                                   remove, nil, cast, pilfer)
             out.hp, out.moved, out.reply, out.fell = hp, moved, played, fell
-            -- as enemyPhase's: a joined recruit's .hp is under its blue id
-            out.joined, out.unjoined = joined, unjoined
+            -- as enemyPhase's: a joined recruit's .hp is under its blue id, a loaded arrival's
+            -- under its own
+            out.joined, out.unjoined, out.loaded, out.unloaded = joined, unjoined, loaded, unloaded
             out.areaPositional, out.areaTruncated = area.positional, area.truncated
             return out
         end)) end)
@@ -7316,6 +7441,10 @@ function M.new(outer)
     -- saw. Kept for the sight's
     -- life, one attempt (botrun's play makes a sight each attempt): the levels and items are
     -- that one draw for the whole attempt, an estimate either way.
+    -- The struct of the unit at `addr` as its halfwords (M.wordsAt): botrun keeps a blue unit our
+    -- act loaded so (joins_seen, #849), for a retry's judged phase to stand it (M.standLoads)
+    function s.unitWords(addr) return M.wordsAt(mem, Board, addr) end
+
     function s.arrivalUnits()
         if arrivalUnits then return arrivalUnits end
         assert(not open(), "sight.arrivalUnits inside a sandbox: botrun reads it at the phase start")

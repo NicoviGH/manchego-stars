@@ -1267,8 +1267,10 @@ do
     check(reds, 2, "playsAsSeen: keySources and holders read s.seenRed")
     local _, plays = src:gsub("M%.playsAsSeen%(Board, [^\n]-, s%.plays%(%a%)%)", "")
     check(plays, 4, "playsAsSeen: decides, the army's reply, the danger lift and the live stage ask plays")
-    local _, lifts = src:gsub("placeGhosts%(units%(%)%)\n%s+liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
-    check(lifts, 1, "knows: the one danger reader (dangerGrid) places the ghosts, then lifts the fog")
+    local _, lifts = src:gsub("liftRemembered%(%)\n%s+call%(S%.GenerateDangerZoneRange", "")
+    local _, grids = src:gsub("placeGhosts%(units%(%)%)\n%s+return dangerRead%(call, roofed%)", "")
+    check(lifts .. "/" .. grids, "1/1",
+          "knows: the one danger reader (dangerRead) lifts the fog; dangerGrid places the ghosts first")
     -- #713: every sandbox that places ghosts is ghostly (placeGhosts asserts it at run time):
     -- the danger and threat reads and both judged phases
     local _, ghostlies = src:gsub("sandbox%(ghostly%(function", "")
@@ -1278,8 +1280,9 @@ do
     local _, readers = src:gsub("call%(S%.GenerateDangerZoneRange", "")
     local _, users = src:gsub("dangerGrid%(call", "")
     users = users - select(2, src:gsub("function dangerGrid%(", ""))
-    check(readers .. "/" .. users, "1/3",
-          "knows: danger, threat and the army's reply read it there")
+    local _, staged = src:gsub("dangerRead%(call2%)", "")
+    check(readers .. "/" .. users .. "/" .. staged, "1/3/1",
+          "knows: danger, threat and the army's reply read it there; a loaded arrival's step on the staged board")
     local _, fogTests = src:gsub("& Board%.US_BIT9%)", "")
     check(fogTests, 1, "the fog bit is read in playsAsSeen alone")
 
@@ -2247,6 +2250,109 @@ local function laidBoard(m, SYM, W, H, maps, at)
     return function(x, y, name) return data[name or "gBmMapUnit"] + (y + 2) * (W + 2) + x end
 end
 
+-- standLoads (#849), on a board the test sets: a remembered blue arrival lands in the first free
+-- blue slot under that slot's index, with the HP its struct holds, on its tile or the nearest free
+-- one; one with no words is not stood and is counted; the journal undoes it all. No loads: none.
+do
+    local m = fakeMem()
+    local BLUE = 0x0202BE4C
+    local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
+                  gBmMapSize = 0x03006000, gItemData = 0x08840000, gUnitArrayBlue = BLUE,
+                  gUnitArrayGreen = 0x0202DDCC, gPlaySt = 0x0202BCF0, CanUnitUseWeaponNow = 1 }
+    local B = Board.bind(m, SYM)
+    local cellAt = laidBoard(m, SYM, 10, 10, { "gBmMapUnit" }, 0x02100000)
+    for k = 0, 0x3E do m.w32(SYM.gUnitLookup + (1 + k) * 4, BLUE + k * Board.UNIT_SIZE) end
+    local CHAR, CLASS, SWORD = 0x08801000, 0x08807000, 0x01
+    m.w8(CHAR + 4, 0x18)                                -- its character's number: Ewan's charId
+    m.w32(BLUE, 0x08802000)                             -- slot 1 holds a unit already
+    local words = {}
+    for k = 1, Board.UNIT_SIZE // 2 do words[k] = 0 end
+    words[1], words[2] = CHAR & 0xFFFF, CHAR >> 16
+    words[3], words[4] = CLASS & 0xFFFF, CLASS >> 16
+    words[0x12 // 2 + 1] = 17 | (15 << 8)               -- max HP 17, HP 15
+    words[0x1E // 2 + 1] = SWORD | (30 << 8)            -- an Iron Sword in its bag
+    local journal = {}
+    local function jw(w, rd)
+        return function(at, v) journal[#journal + 1] = { at, rd(at), w }; w(at, v) end
+    end
+    local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
+                  write32 = jw(m.w32, m.u32), board = B.read }
+    m.w8(cellAt(3, 4), 1)                               -- the remembered tile is held
+    local byId = {}
+    local out, missed = Sight.standLoads(api, byId, { { charId = 0x18, x = 3, y = 4, words = words },
+                                                      { charId = 0x19, x = 6, y = 6 } })
+    local a = out[1] or {}
+    local addr = BLUE + Board.UNIT_SIZE
+    check(string.format("%X %X %X %d,%d %X %d", a.id or 0, m.u32(addr), m.u8(addr + 0x0B), a.x or -1,
+                        a.y or -1, m.u8(cellAt(a.x or 0, a.y or 0)), a.hp or -1), "2 8801000 2 2,3 2 15",
+          "standLoads: the first free blue slot, its index, the nearest free tile, the unit map, its HP")
+    check(byId[2] and byId[2].faction, "blue", "standLoads: it joins the phase's units as a blue unit")
+    -- the whole unit, read off memory (#849: Ch12, s4007 attempt 3 crashed in the army's reply,
+    -- whose s.weapons read the bag of a stand-in record that had none): its HP and class, and
+    -- its weapon as the reply's weapon read lists it
+    local u2 = byId[2] or {}
+    check(string.format("%s %s %X %s,%s", tostring(u2.hp), tostring(u2.maxhp), u2.charId or 0,
+                        tostring(u2.x), tostring(u2.y)), "15 17 18 2,3",
+          "standLoads: its record is the unit's own read, HP and character, on the tile it stands")
+    local sws = Sight.weapons(api, u2, function(fn)
+        return fn(function(fnAddr) return fnAddr == SYM.CanUnitUseWeaponNow and 1 or 0 end)
+    end)
+    check(#sws == 1 and sws[1].slot, 0, "standLoads: the army's reply reads its weapon (its bag's sword)")
+    check(out[2] == nil and missed == 1, true, "standLoads: one with no struct is not stood, and counted")
+    -- stepLoaded (#849, PR 858 re-review): it arrived on (2,3), two reds reach it there; of its
+    -- reach, (2,4) is out of every red's. It moves there before the phase: its struct and its
+    -- unit-map cell (what the phase's AI strikes) and the phase's record of it (out[1])
+    local readAt
+    Sight.stepLoaded(api, byId, out, function(u, x, y)
+        readAt = string.format("%X@%d,%d", u.id, x, y)
+        return { tiles = { { x = 2, y = 3 }, { x = 2, y = 4 }, { x = 1, y = 3 } },
+                 danger = { [3] = { [1] = 1, [2] = 2 }, [4] = { [2] = 0 } } }
+    end)
+    check(readAt, "2@2,3", "stepLoaded: its reach and danger are read from where it arrived")
+    check(out[1].choices, 3, "stepLoaded: its shortlist's length, for the planner's other picks")
+    check(string.format("%d,%d %d,%d %X %X", a.x, a.y, m.u8(addr + 0x10), m.u8(addr + 0x11),
+                        m.u8(cellAt(2, 4)), m.u8(cellAt(2, 3))), "2,4 2,4 2 0",
+          "stepLoaded: it stands on the tile no red reaches, struct and unit map, the cell left")
+    -- nowhere safer: it holds
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 4 }, { x = 2, y = 5 } }, danger = { [5] = { [2] = 1 } } }
+    end)
+    check(a.x .. "," .. a.y, "2,4", "stepLoaded: no safer tile, it holds")
+    -- the planner's second pick: the shortlist's second tile
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 4 }, { x = 2, y = 5 } }, danger = { [5] = { [2] = 1 } } }
+    end, { 2 })
+    check(a.x .. "," .. a.y .. "/" .. m.u8(cellAt(2, 5)), "2,5/2", "stepLoaded: a pick stands it on that tile")
+    Sight.stepLoaded(api, byId, out, function()
+        return { tiles = { { x = 2, y = 5 } }, danger = {} }
+    end, { 3 })
+    check(a.x .. "," .. a.y, "2,5", "stepLoaded: a pick past the shortlist takes its last")
+    for k = #journal, 1, -1 do journal[k][3](journal[k][1], journal[k][2]) end
+    check(m.u32(addr) .. " " .. m.u8(cellAt(2, 3)), "0 0", "standLoads: the journal empties the slot and the cell")
+    check(m.u8(cellAt(2, 4)) .. m.u8(cellAt(2, 5)), "00", "stepLoaded: and its moves")
+    local none, n = Sight.standLoads(api, {}, nil)
+    check(next(none) == nil and n == 0, true, "standLoads: no loads, none stood")
+end
+
+-- safestTiles (#849, PR 858 review): the shortlist a just-arrived unit is judged on, fewest reds
+-- reaching first, then nearest, then row order, at most k.
+do
+    local reach = { { x = 5, y = 11 }, { x = 4, y = 11 }, { x = 5, y = 10 }, { x = 3, y = 11 },
+                    { x = 6, y = 11 } }
+    local danger = { ["5,11"] = 2, ["4,11"] = 1, ["5,10"] = 1, ["3,11"] = 0, ["6,11"] = 0 }
+    local function d(x, y) return danger[x .. "," .. y] or 0 end
+    local function keys(l)
+        local out = {}
+        for _, t in ipairs(l) do out[#out + 1] = t.x .. "," .. t.y end
+        return table.concat(out, " ")
+    end
+    check(keys(Sight.safestTiles(reach, d, 5, 11, 3)), "6,11 3,11 5,10",
+          "safestTiles: out of every reach first, nearest, then fewest reds, nearest, row order")
+    check(keys(Sight.safestTiles(reach, d, 5, 11, 9)), "6,11 3,11 5,10 4,11 5,11", "safestTiles: all, ranked")
+    check(#Sight.safestTiles({}, d, 5, 11, 3), 0, "safestTiles: no reach, none")
+    check(Sight.LOAD_SHORTLIST, 3, "safestTiles: the planner judges three")
+end
+
 -- standArrivals (ADR 0525), on a board the test sets: a wave due lands in the first free red slot
 -- (the one BuildAiUnitList walks), under that slot's index, on its load tile in the unit map, and
 -- plays in the phase without asking the memory (M.plays); a second one on the same tile lands on
@@ -2651,14 +2757,18 @@ do
     for id = 3, 0x3F do m.w32(slotOf(id), 0x08AA0000 + id) end
     m.w8(0x300, 0x10); m.w8(0x301, 0x3E)   -- gSummonConfig row 0: summoner 0x10 calls Phantom 0x3E
     local kept, calls = {}, {}
+    S.gUnitArrayBlue = slotOf(1)
     local api = { mem = m, SYM = S,
-                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys },
+                  Board = { UNIT_SIZE = SIZE, sortedKeys = Board.sortedKeys,
+                            -- the slot's own read: blue slot 1 is id 2 (gUnitArrayBlue + 1 * SIZE)
+                            unitAt = function(base, slot)
+                                if base == S.gUnitArrayBlue and slot == 1 then
+                                    return { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E,
+                                             level = 7, x = 0, y = 0 }
+                                end
+                            end },
                   write8 = m.w8, write32 = m.w32,
                   keep16 = function(a, n) kept[#kept + 1] = string.format("%X:%d", a, n) end }
-    api.board = function()
-        local u = { id = 2, addr = slotOf(2), faction = "blue", charId = 0x3E, level = 7 }
-        return { units = { u } }
-    end
     local call = function(fn)
         calls[#calls + 1] = string.format("%X", fn)
         local to = slotOf(2)
@@ -2675,6 +2785,8 @@ do
     local ph = out[0x01]
     check(ph and string.format("%d|%X|%d|%d,%d|%d", ph.id, ph.charId, ph.hp, ph.x, ph.y, ph.level),
           "2|3E|1|3,2|7", "summonPhantoms: the Phantom the game loaded, stood on its tile")
+    check(byId[0x02] and (byId[0x02].x .. "," .. byId[0x02].y), "3,2",
+          "summonPhantoms: its record on the tile it stands, not the one the load wrote")
     check(calls[1], "800CCCC", "summonPhantoms: the game's own GenerateSummonUnitDef")
     check(table.concat(kept, ","), "5090:36,110:2,132:2", "summonPhantoms: slot, summoner and tile kept first")
     check(m.u8(S.gActionData + 0x13) .. "," .. m.u8(S.gActionData + 0x14) .. "|" .. m.u32(S.gActiveUnit)

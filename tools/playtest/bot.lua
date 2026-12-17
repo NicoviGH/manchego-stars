@@ -2896,6 +2896,28 @@ local function recruitsOf(ctx)
     return out, talkers, pending, loose, unlocks
 end
 
+-- The blue units an earlier attempt saw our own act load (Timeline.joins, #849), by the act's
+-- trigger key ("visit:5,12", Timeline.triggerKey): the planner stands each in the judged phase of
+-- a plan that makes that act (its loadsIn). One whose character stands on the board now (on the
+-- field or carried, any side) has come, or is someone else's to read: it is left out. No memory,
+-- or none our acts loaded: {}, and no plan stands anyone.
+local function loadsOf(ctx)
+    local memory = ctx.style and ctx.style.memory
+    if not memory then return {} end
+    local here, out = {}, {}
+    for _, u in ipairs(ctx.board and ctx.board.units or {}) do
+        if u.charId and not u.dead and (u.onField or u.carriedBy) then here[u.charId] = true end
+    end
+    for k, list in pairs(Timeline.joins(memory)) do
+        local kept = {}
+        for _, j in ipairs(list) do
+            if not here[j.charId] then kept[#kept + 1] = j end
+        end
+        if #kept > 0 then out[k] = kept end
+    end
+    return out
+end
+
 -- The recruits a talker marches on: those on the field, then each pending one (ctx.pendingRecruits,
 -- at its meeting tile) in id order. A pending recruit our own act loads (`by`, #741) is no less a
 -- recruit to march on: the talker that waits for it to appear is a turn or two behind a unit that
@@ -5326,7 +5348,7 @@ turnsOn = function(ctx, walls, pos, gone)
         ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = walls, pos, sig, cleared
         -- cleared whatever happens: an error left inside it would key every later read as this
         -- plan's board
-        local ok, n = pcall(turnsFor, ctx, u, tile, from, nil, beside)
+        local ok, n = xpcall(turnsFor, Board.traced, ctx, u, tile, from, nil, beside)
         ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = nil, nil, nil, nil
         if not ok then error(n, 0) end
         return n
@@ -5484,6 +5506,7 @@ function M.candidates(board, sight, style, opts)
         return {}
     end
     ctx.pending = opts and opts.pending
+    ctx.loads = loadsOf(ctx)
     ctx.owedRecruits = opts and opts.owedRecruits   -- a set of charIds (botrun's owed), Goals.scriptedCloses'
     ctx.recruits, ctx.recruitTalkers, ctx.pendingRecruits, ctx.looseRecruits, ctx.recruitUnlocks =
         recruitsOf(ctx)
