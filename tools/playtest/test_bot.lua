@@ -4501,12 +4501,12 @@ do
     }
     local before = boardOf(K, D, E, R, Z)
     local _, plan = Planner.plan(B, before, sightOf(o), style("careful"))
-    check(plan and plan.brings and plan.brings[0x82], true, "brings: the plan's door brings R out")
-    check(plan and plan.brings and plan.brings[0x83], nil, "brings: Z, under no roof it opens, is not")
     local k
     for i, a in ipairs(plan and plan.acts or {}) do
         if a.act == "door" then k = i end
     end
+    check(plan and plan.brings and plan.brings[0x82], k, "brings: the door's act brings R out")
+    check(plan and plan.brings and plan.brings[0x83], nil, "brings: Z, under no roof it opens, is not")
     -- the board after the door act: R out from under the roof, as the game brings him
     local function after(extra)
         local units = {}
@@ -4524,6 +4524,14 @@ do
           "brings: the reds the plan's own door brings out are no surprise")
     check(k and Planner.surprise(plan, k, before, after(0x83)), "an enemy came into sight",
           "brings: a red the plan did not bring still is one")
+    -- R is the plan's only from the act that opens its door: out before it, a surprise; and
+    -- absent after it, the kill the plan never expected
+    local early = { acts = plan.acts, expect = plan.expect, enemies = plan.enemies,
+                    brings = { [0x82] = k + 1 } }
+    check(k and Planner.surprise(early, k, before, after()), "an enemy came into sight",
+          "brings: R out before the act that opens its door is a surprise")
+    check(k and Planner.surprise(plan, k, before, before), "an unexpected kill",
+          "brings: R still under the roof after its door act is not as planned")
 end
 
 -- test_a_plan_steps_through_the_door_it_opens (#661): K, beside the door at (2,0), holds the
@@ -4906,9 +4914,10 @@ do
     local beam = Planner.BEAM
     Planner.BEAM = 1
     -- one plan wide, the beam holds D's strike only; the rest is D's step onto E1's tile
-    local _, plan = Planner.plan(B, boardOf(K, D, E1, E2), sightOf(o), style("careful"),
-                                 { rest = { "1>attack@1,1>129", "2>wait@1,0>nil" } })
-    Planner.BEAM = beam
+    local ok, err, plan = pcall(Planner.plan, B, boardOf(K, D, E1, E2), sightOf(o), style("careful"),
+                              { rest = { "1>attack@1,1>129", "2>wait@1,0>nil" } })
+    Planner.BEAM = beam   -- restored on an error too, so the next case plans at the full beam
+    if not ok then error(err, 0) end
     local rest
     for _, c in ipairs(plan and plan.considered or {}) do
         if c.kind == "rest" then rest = table.concat(c.acts, " ") end

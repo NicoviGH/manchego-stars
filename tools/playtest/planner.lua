@@ -85,13 +85,13 @@
 -- api: Planner.plan(Bot, board, sight, style, opts) -> the first act of the best plan
 -- (bot.lua's action shape) or nil when no unit can act, and the plan's record { score, acts
 -- (an attack act carries `die`: its counter's chance to kill the attacker),
--- expect, enemies, brings (the reds its own doors and walls bring out from under a roof, by id:
--- M.surprise expects them), judged, predict (each blue and green unit's phase; `green` marks one, `fog`
--- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead; its
--- protected entry's `die` holds it, this entry's `die` is the phase's alone, ADR 0529); and
--- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
--- recruit our counter may kill: `recruit` marks one, `die` that chance, `struck` the ids of
--- player units it strikes, sorted),
+-- expect, enemies, brings (the reds its own doors and walls bring out from under a roof: id ->
+-- the index of the act that opens it; M.surprise expects each from that act on), judged,
+-- predict (each blue and green unit's phase; `green` marks one, `fog` the fog read's chance to
+-- kill a blue one, on the played plan only (Bot.fogRead; its protected entry's `die` holds it,
+-- this entry's `die` is the phase's alone, ADR 0529); and `strikers` the ids of the enemies
+-- that strike it in the judged phase, sorted; and each recruit our counter may kill: `recruit`
+-- marks one, `die` that chance, `struck` the ids of player units it strikes, sorted),
 -- kind = "beam"|"assault"|"bait"|"advance"|"seize"|"goal"|"lone"|"nowin"|"nofell"|"shut"|"unstall"|"mend"|"rest"|"heal"|"spare",
 -- considered = every plan judged, best first: { judged, acts (its key list, M.keysOf), kind, rank,
 -- seizes, extended (it met the lookahead's second phase), lookWin (that phase's win, below),
@@ -2493,7 +2493,7 @@ function M.plan(Bot, board, sight, style, opts)
         n.acts[#n.acts + 1] = a
         -- what the board should show after it (M.surprise): a Talk or a kill takes its target
         -- off the enemy side (score's fx.gone)
-        n.expect[#n.acts] = { hp = fx.hp, gone = fx.gone,
+        n.expect[#n.acts] = { hp = fx.hp, gone = fx.gone, opened = fx.opened,
                               targetHp = fx.enemyHp and fx.enemyHp.hp, heals = fx.heals }
         n.used[uid], n.tiles[tile] = true, true
         n.hp[who] = fx.hp
@@ -5216,11 +5216,19 @@ function M.plan(Bot, board, sight, style, opts)
     -- phase played them (sight.unroof), so their coming is the plan's, never a surprise
     -- (M.surprise; ADR 0543: vanilla Ch14's (22,17) door brings Rennac and four Fighters, and
     -- the plan that struck three and talked him over was dropped as soon as its door opened)
+    -- by the index of the act that opens the door (expect[i].opened), so M.surprise expects each
+    -- only from that act on. Only where the sight reads the change (sight.mapChange gives the
+    -- terrain each tile takes): the door's own tile alone says what the tile BECOMES nowhere, so
+    -- without the read (test fakes) nothing is known to come out and `brings` is empty.
     best.brings = {}
-    local _, terrainAfter = changeOf(best.opened or {})
-    for _, u in ipairs(next(terrainAfter) and board.units or {}) do
-        local _, out = leftBy(u, terrainAfter)
-        if out and u.faction == "red" then best.brings[u.id] = true end
+    for i, x in ipairs(best.expect) do
+        if x.opened then
+            local _, terrainAfter = changeOf({ [x.opened] = true })
+            for _, u in ipairs(next(terrainAfter) and board.units or {}) do
+                local _, out = leftBy(u, terrainAfter)
+                if out and u.faction == "red" and not best.brings[u.id] then best.brings[u.id] = i end
+            end
+        end
     end
     best.talks = {}
     for c in pairs(talks) do best.talks[#best.talks + 1] = c end
@@ -5319,23 +5327,23 @@ function M.surprise(plan, k, before, after, legal)
     for i = 1, k do
         if plan.expect[i].gone then gone[plan.expect[i].gone] = true end
     end
-    -- a red the plan's own change brings out (plan.brings) is expected once its act is played,
-    -- and absent before it
-    local brings = plan.brings or {}
+    -- a red the plan's own door brings out (plan.brings: the index of the act that opens it) is
+    -- one of the plan's enemies from that act on, and a surprise before it
+    local expected = {}
+    for id in pairs(plan.enemies) do expected[id] = true end
+    for id, at in pairs(plan.brings or {}) do
+        if at <= k then expected[id] = true end
+    end
     for _, u in pairs(now) do
-        if u.faction == "red" and not plan.enemies[u.id] and not brings[u.id] and not u.fogged then
+        if u.faction == "red" and not expected[u.id] and not u.fogged then
             return "an enemy came into sight"
         end
     end
-    for id in pairs(plan.enemies) do
+    for id in pairs(expected) do
         local e = now[id]
         local alive = e ~= nil and e.faction == "red"
         if gone[id] and alive then return "the kill missed" end
         if not gone[id] and not alive then return "an unexpected kill" end
-    end
-    for id in pairs(brings) do
-        local e = now[id]
-        if gone[id] and e ~= nil and e.faction == "red" then return "the kill missed" end
     end
     local t = a.act == "attack" and now[a.targetId]
     if t and x.targetHp and t.hp > x.targetHp + 0.5 then return "a blow missed" end
