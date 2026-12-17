@@ -85,7 +85,8 @@
 -- api: Planner.plan(Bot, board, sight, style, opts) -> the first act of the best plan
 -- (bot.lua's action shape) or nil when no unit can act, and the plan's record { score, acts
 -- (an attack act carries `die`: its counter's chance to kill the attacker),
--- expect, enemies, judged, predict (each blue and green unit's phase; `green` marks one, `fog`
+-- expect, enemies, brings (the reds its own doors and walls bring out from under a roof, by id:
+-- M.surprise expects them), judged, predict (each blue and green unit's phase; `green` marks one, `fog`
 -- the fog read's chance to kill a blue one, on the played plan only (Bot.fogRead; its
 -- protected entry's `die` holds it, this entry's `die` is the phase's alone, ADR 0529); and
 -- `strikers` the ids of the enemies that strike it in the judged phase, sorted; and each
@@ -2189,6 +2190,9 @@ function M.plan(Bot, board, sight, style, opts)
     -- changed one (botrun's DIAG `relisted` says so), and a sight without the read (test fakes)
     -- has none: both keep the board's menus.
     local relisted = {}
+    -- each re-listing's every act by its key (offeredByKey), before the PER_UNIT cut: a replan's
+    -- rest (opts.rest) names acts the cut may have left out of the menus
+    local relistedOffers = {}
     -- The enemies a plan's changes count dead: the reds of its `gone` (a Talk's recruit is one
     -- too, red until it joins); the board's units are looked up here for both menusFor and
     -- extend's key.
@@ -2239,17 +2243,13 @@ function M.plan(Bot, board, sight, style, opts)
         if next(opened) == nil and next(dead) == nil then return nil end
         return table.concat(sortedKeys(opened), ";") .. "|" .. table.concat(sortedKeys(dead), ";")
     end
-    local function menusFor(st)
-        if offer or not sight.changed or not st.changeKey then return menus end
-        local mk = st.changeKey
-        if relisted[mk] then return relisted[mk] end
-        local gone = deadReds(st.gone, st.acts)
-        -- the changed tiles: each door's or wall's whole change where the sight says
-        -- (sight.mapChange: a gate two tiles deep), else its own tile; each dead enemy's
-        -- `terrainAfter`: the terrain each tile of a door's or wall's change takes (the roof
-        -- read, Board.unroofed: a dead enemy's tile is no map change)
+    -- What a plan's doors and walls (`opened`) change: `changed`, each one's whole change where
+    -- the sight says (sight.mapChange: a gate two tiles deep), else its own tile; `terrainAfter`,
+    -- the terrain each tile of a change takes (the roof read, Board.unroofed). The one read
+    -- menusFor's re-listing and the plan's `brings` share.
+    local function changeOf(opened)
         local changed, terrainAfter = {}, {}
-        for k in pairs(st.opened) do
+        for k in pairs(opened) do
             changed[k] = true
             local x, y = k:match("^(%d+),(%d+)$")
             for _, t in ipairs(sight.mapChange and sight.mapChange(tonumber(x), tonumber(y)) or {}) do
@@ -2257,6 +2257,27 @@ function M.plan(Bot, board, sight, style, opts)
                 terrainAfter[t.x .. "," .. t.y] = t.terrain
             end
         end
+        return changed, terrainAfter
+    end
+    -- Board unit `u` as a plan's changes leave it (`terrainAfter`, changeOf's): a unit hidden under
+    -- a roof the change removes is on the field (TriggerMapChange's UpdateRoofedUnits:
+    -- Board.unroofed, as sight.unroof applies it in the judged phase), a copy; else `u` itself.
+    -- Second answer: whether the change brought it out.
+    local function leftBy(u, terrainAfter)
+        local out = u.onMap and Board.unroofed(u.state, terrainAfter[u.x .. "," .. u.y])
+        if not out then return u, false end
+        u = copy(u)
+        u.state, u.onField = out, Board.onFieldState(out, u.x, u.y)
+        return u, true
+    end
+    local function menusFor(st)
+        if offer or not sight.changed or not st.changeKey then return menus end
+        local mk = st.changeKey
+        if relisted[mk] then return relisted[mk] end
+        local gone = deadReds(st.gone, st.acts)
+        -- the changed tiles (changeOf) and each dead enemy's (a dead enemy's tile is no map
+        -- change: no terrain of its own)
+        local changed, terrainAfter = changeOf(st.opened)
         for id in pairs(gone) do changed[byId[id].x .. "," .. byId[id].y] = true end
         -- each unit's board reach, and whether it comes beside a changed tile
         local shut, near = {}, {}
@@ -2290,14 +2311,7 @@ function M.plan(Bot, board, sight, style, opts)
             for k, v in pairs(board) do b[k] = v end
             b.units = {}
             for _, u in ipairs(board.units) do
-                if not gone[u.id] then
-                    local out = u.onMap and Board.unroofed(u.state, terrainAfter[u.x .. "," .. u.y])
-                    if out then
-                        u = copy(u)
-                        u.state, u.onField = out, Board.onFieldState(out, u.x, u.y)
-                    end
-                    b.units[#b.units + 1] = u
-                end
+                if not gone[u.id] then b.units[#b.units + 1] = (leftBy(u, terrainAfter)) end
             end
             -- what each act of this read needs of the plan: all of its changes
             local needs = { opened = copy(st.opened), gone = gone }
@@ -2349,7 +2363,7 @@ function M.plan(Bot, board, sight, style, opts)
                 out[#out + 1] = m
             end
         end
-        relisted[mk] = out
+        relisted[mk], relistedOffers[mk] = out, offeredByKey(list)
         return out
     end
 
@@ -3926,12 +3940,21 @@ function M.plan(Bot, board, sight, style, opts)
     -- could lose a plan already found and judge only worse ones (vanilla Ch6 seed 1001 turn 4:
     -- a counter hit Eirika, the replan judged 4 plans, every one 30.8% or more to end the
     -- game; the rest of the plan in hand, replayed on that board, lost no lord).
+    -- An act the rest's own earlier acts make possible (a tile a kill frees, a room a door
+    -- opens) is offered on the board those acts leave (menusFor's re-listing), as the beam
+    -- offers it: read off the board's menus alone, every act past the rest's first kill was
+    -- dropped (vanilla Ch14 s4002 attempt 2, turn 5: the replan's rest kept 6 of 12 acts, losing
+    -- the strike that freed L'Arachel's Talk tile and the Talk itself; ADR 0543).
     local rest = opts and opts.rest
     if rest and #rest > 0 then
         local byKey = offeredByKey(cands)
         local st, kept = start, 0
         for _, k in ipairs(rest) do
             local o = byKey[k]
+            if not o and st.changeKey then
+                menusFor(st)
+                o = (relistedOffers[st.changeKey] or {})[k]
+            end
             if o then readied(o.a) end   -- a spare is read only once a plan takes it
             local n = o and extend(st, o.a, o.uid, true)
             if n then st, kept = n, kept + 1 end
@@ -5189,6 +5212,16 @@ function M.plan(Bot, board, sight, style, opts)
     -- ADR 0399), so a death by a remembered one is never graded `fog` (botrun.grade)
     best.enemies = {}
     for _, e in ipairs(ctx.threats) do best.enemies[e.id] = true end
+    -- and the reds its own doors and walls bring out from under a roof (leftBy): the judged
+    -- phase played them (sight.unroof), so their coming is the plan's, never a surprise
+    -- (M.surprise; ADR 0543: vanilla Ch14's (22,17) door brings Rennac and four Fighters, and
+    -- the plan that struck three and talked him over was dropped as soon as its door opened)
+    best.brings = {}
+    local _, terrainAfter = changeOf(best.opened or {})
+    for _, u in ipairs(next(terrainAfter) and board.units or {}) do
+        local _, out = leftBy(u, terrainAfter)
+        if out and u.faction == "red" then best.brings[u.id] = true end
+    end
     best.talks = {}
     for c in pairs(talks) do best.talks[#best.talks + 1] = c end
     table.sort(best.talks)
@@ -5286,8 +5319,11 @@ function M.surprise(plan, k, before, after, legal)
     for i = 1, k do
         if plan.expect[i].gone then gone[plan.expect[i].gone] = true end
     end
+    -- a red the plan's own change brings out (plan.brings) is expected once its act is played,
+    -- and absent before it
+    local brings = plan.brings or {}
     for _, u in pairs(now) do
-        if u.faction == "red" and not plan.enemies[u.id] and not u.fogged then
+        if u.faction == "red" and not plan.enemies[u.id] and not brings[u.id] and not u.fogged then
             return "an enemy came into sight"
         end
     end
@@ -5296,6 +5332,10 @@ function M.surprise(plan, k, before, after, legal)
         local alive = e ~= nil and e.faction == "red"
         if gone[id] and alive then return "the kill missed" end
         if not gone[id] and not alive then return "an unexpected kill" end
+    end
+    for id in pairs(brings) do
+        local e = now[id]
+        if gone[id] and e ~= nil and e.faction == "red" then return "the kill missed" end
     end
     local t = a.act == "attack" and now[a.targetId]
     if t and x.targetHp and t.hp > x.targetHp + 0.5 then return "a blow missed" end

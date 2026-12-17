@@ -974,7 +974,10 @@ function M.grade(d, plan, action, cap, lords, board, diedAt, admits, mover)
         if u.faction == "blue" then berserk = true end
     end
     for _, u in ipairs(killers) do
-        if plan.enemies and plan.enemies[u.id] then hidden = false end
+        -- one the plan's own door brought out (plan.brings) was played in its judged phase too
+        if (plan.enemies and plan.enemies[u.id]) or (plan.brings and plan.brings[u.id]) then
+            hidden = false
+        end
     end
     -- what the plan read of it: a player-phase death the counter to its own act; an enemy-phase
     -- one, or one in the berserk phase that ends the player phase (the game counts it the

@@ -4467,6 +4467,65 @@ do
     check(struck, "2,1", "unroofed: D strikes the unit the door brings out, from inside the room")
 end
 
+-- test_a_plan_expects_the_reds_its_door_brings_out (ADR 0543): the room of the unroof case above.
+-- The plan that opens the door and has D strike R was judged with R out (sight.unroof), so R on
+-- the board after the door act is no surprise: the plan plays on to D's strike. Read as "an enemy
+-- came into sight", the plan was dropped at its own door (vanilla Ch14 s4002 attempt 2, turn 5:
+-- the door brought Rennac and four Fighters; the plan that struck three and talked him over was
+-- dropped, and the replan judged every Talk over the cap). An enemy the plan did not bring is
+-- still one.
+do
+    local K = blue(0x01, 0, 1, 0)
+    local D = blue(0x02, 1, 1, 1)
+    local E = red(0x81, 3, 0, { isBoss = true })
+    local R = red(0x82, 3, 1, { hp = 5 })
+    local Z = red(0x83, 9, 9)
+    R.onField, R.state = false, Board.US_HIDDEN | Board.US_UNDER_A_ROOF
+    Z.onField = false
+    local shut = { [0x01] = tiles({ 1, 0 }, { 0, 0 }), [0x02] = tiles({ 1, 1 }, { 0, 1 }) }
+    local open = { [0x01] = shut[0x01], [0x02] = tiles({ 1, 1 }, { 0, 1 }, { 2, 0 }, { 2, 1 }) }
+    local o = {
+        objective = { kind = "boss" }, reach = shut,
+        field = fieldsOf { ["3,0"] = { ["3,0"] = 0 },
+                           ["2,0"] = { ["0,0"] = 2, ["1,0"] = 1, ["2,0"] = 0, ["3,0"] = 1,
+                                       ["0,1"] = 3, ["1,1"] = 2 } },
+        obstacles = {}, doors = { { x = 2, y = 0 } }, openers = { [0x01] = true },
+        changes = { ["2,0"] = { { x = 2, y = 0, terrain = 1 }, { x = 2, y = 1, terrain = 1 },
+                                { x = 3, y = 1, terrain = 1 } } },
+        talk = {},
+        change = function(c)
+            if c.opened["2,0"] then return { reach = open, doors = {}, mapKey = "open" } end
+            return {}
+        end,
+        fc = { [0x02] = { [0x82] = { ["2,1"] = fc { hit = 100, dmg = 9, hits = 1, killsTarget = true } } } },
+    }
+    local before = boardOf(K, D, E, R, Z)
+    local _, plan = Planner.plan(B, before, sightOf(o), style("careful"))
+    check(plan and plan.brings and plan.brings[0x82], true, "brings: the plan's door brings R out")
+    check(plan and plan.brings and plan.brings[0x83], nil, "brings: Z, under no roof it opens, is not")
+    local k
+    for i, a in ipairs(plan and plan.acts or {}) do
+        if a.act == "door" then k = i end
+    end
+    -- the board after the door act: R out from under the roof, as the game brings him
+    local function after(extra)
+        local units = {}
+        for _, u in ipairs(before.units) do
+            u = Board.copy(u)
+            if u.id == 0x82 or u.id == extra then u.onField, u.state = true, 0 end
+            units[#units + 1] = u
+        end
+        local b = boardOf()
+        b.units = units
+        return b
+    end
+    check(k and plan.acts[k + 1] and plan.acts[k + 1].unitId, 0x02, "brings: D acts after the door")
+    check(k and Planner.surprise(plan, k, before, after()), nil,
+          "brings: the reds the plan's own door brings out are no surprise")
+    check(k and Planner.surprise(plan, k, before, after(0x83)), "an enemy came into sight",
+          "brings: a red the plan did not bring still is one")
+end
+
 -- test_a_plan_steps_through_the_door_it_opens (#661): K, beside the door at (2,0), holds the
 -- key; the boss E stands behind it at (3,0). D, at (1,1), can reach the doorway only once it is
 -- open. A plan that opens the door and leaves the doorway empty lets E strike K dead; one where
@@ -4817,6 +4876,45 @@ do
     local kill, step = order:find("1>attack@1,1", 1, true), order:find("2>attack@2,0", 1, true)
     check(kill ~= nil and step ~= nil and kill < step, true,
           "relist: K kills E1, then D strikes the boss through its tile (" .. order .. ")")
+end
+
+-- test_a_replans_rest_keeps_an_act_its_own_kill_made_possible (ADR 0543): the board of the case
+-- above. The plan in hand has K kill E1 and D step through E1's tile to (2,0); a replan hands the
+-- planner its acts (opts.rest). D's act was listed on the board K's kill leaves (menusFor's
+-- re-listing), never on the board's own menus: read off those alone, the rest kept K's kill and
+-- dropped D's act (vanilla Ch14 s4002 attempt 2, turn 5: the rest kept 6 of 12 acts, losing the
+-- strike that freed L'Arachel's Talk tile and the Talk).
+do
+    local K = blue(0x01, 0, 1, 1)
+    local D = blue(0x02, 1, 0, 0)
+    local E1 = red(0x81, 1, 0)
+    local E2 = red(0x82, 3, 0, { isBoss = true, minRange = false })
+    local o = {
+        objective = { kind = "boss" },
+        reach = { [0x01] = tiles({ 1, 1 }), [0x02] = tiles({ 0, 0 }, { 0, 1 }) },
+        fc = { [0x01] = { [0x81] = { ["1,1"] = fc { hit = 100, dmg = 99, hits = 1 } } },
+               [0x02] = { [0x82] = { ["2,0"] = fc { hit = 100, dmg = 8, hits = 1 } } } },
+        change = function(c)
+            if c.gone[0x81] then
+                return { reach = { [0x01] = tiles({ 1, 1 }),
+                                   [0x02] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }, { 2, 0 }) } }
+            end
+            return {}
+        end,
+        enemyPhase = function() return {} end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 1
+    -- one plan wide, the beam holds D's strike only; the rest is D's step onto E1's tile
+    local _, plan = Planner.plan(B, boardOf(K, D, E1, E2), sightOf(o), style("careful"),
+                                 { rest = { "1>attack@1,1>129", "2>wait@1,0>nil" } })
+    Planner.BEAM = beam
+    local rest
+    for _, c in ipairs(plan and plan.considered or {}) do
+        if c.kind == "rest" then rest = table.concat(c.acts, " ") end
+    end
+    check(rest, "1>attack@1,1>129 2>wait@1,0>nil",
+          "rest: D's act on the tile K's kill frees is kept")
 end
 
 -- test_a_missed_kill_leaves_the_unit_that_needed_it_where_it_stands (#670 review): K's blow
