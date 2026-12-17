@@ -20,7 +20,7 @@ Right after the door act botrun replanned with "an enemy came into sight". `M.su
 any red not in `plan.enemies` as new, and `plan.enemies` was the board's threats before the
 plan. The five reds the door brings out (unit ids 137, 141, 155, 157, 166) were not in it,
 though the judged phase had played them (`sight.unroof`). The replan judged every Talk plan
-over the cap (0.49), and Rennac's one-phase window closed. The replan's `rest` plan kept only
+over ADR 0470's cap (0.49), and Rennac's one-phase window closed. The replan's `rest` plan kept only
 6 of the 12 acts. It dropped the strike that freed the Talk tile and the Talk itself. Those acts
 were listed on the board the rest's own kills leave (ADR 0431's re-listing), and the rest only
 looked them up in the board's own menus.
@@ -29,13 +29,20 @@ looked them up in the board's own menus.
 1. **`plan.brings`.** These are the reds the plan's own doors and walls bring out from under a
    roof. It uses the same read the re-listing uses (`changeOf`: the change's tiles and their
    terrain; `leftBy`: `Board.unroofed`, the game's UpdateRoofedUnits rule), extracted from
-   `menusFor` so both share one owner. `M.surprise` accepts a red in `brings`: it is absent
-   before its act and present after. "The kill missed" still applies to a brought red the plan
+   `menusFor` so both share one owner. `brings` maps each such red to the index of the act that opens its door
+   (`expect[i].opened`), so `M.surprise` expects it only from that act on: before it, a red on
+   the board is still a surprise; from it, the red is one of the plan's enemies, and the same
+   alive/gone checks as any other apply (a kill that missed, or an unexpected one). The read
+   needs `sight.mapChange` (the terrain each tile takes): a door's own tile says nothing of what
+   it becomes, so a sight without it gives `brings = {}`. "The kill missed" still applies to a brought red the plan
    kills. An enemy the plan did not bring still triggers a surprise. `botrun.grade` does not
    grade a death by a brought red as `fog`.
 2. **The rest reads re-listed acts.** When a key of `opts.rest` is not on the board's menus, it
    is looked up among the acts re-listed for the board the rest has built so far
    (`menusFor(st)`, kept uncut as `relistedOffers`). The beam offers those acts the same way.
+   The cost is bounded: `menusFor` memoises per change key (`relisted`), and this path runs
+   only on a replan with `opts.rest`, so at most once per distinct door/kill set the rest
+   passes through, not once per missing key.
    Nothing new is judged: the rest is still one plan, and the rank decides.
 
 **Why the board, not the memory.** The door's reds are on the board before the door opens,
