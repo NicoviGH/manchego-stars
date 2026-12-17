@@ -2498,10 +2498,10 @@ function M.run(api)
                 end
                 -- the watch comes off however the decision ends: a timeout (or any error)
                 -- left on the sight would police the next game call outside any decision
-                local ran, got = pcall(function()
+                local ran, got = xpcall(function()
                     if sight.batch and not pinNow() then return sight.batch(decide) end
                     return decide()
-                end)
+                end, Board.traced)   -- the decision's own traceback, not the rethrow's (#849)
                 if sight.watch then sight.watch(nil) end
                 if not ran then
                     -- the outer handler reads where the decision was; it is cleared here
@@ -2744,7 +2744,9 @@ function M.run(api)
         end
     end
 
-    local ok, outcome, why, fault = pcall(play)
+    -- a Lua error keeps its traceback: "attempt to index a nil value" alone named no line (#849,
+    -- the Ch12 replay that crashed on turn 3); the watch's timeout table passes through as is
+    local ok, outcome, why, fault = xpcall(play, Board.traced)
     if not ok and type(outcome) == "table" and outcome.timeout then
         -- the watch's (above): where the decision was when its budget ran out
         local at = outcome.deciding

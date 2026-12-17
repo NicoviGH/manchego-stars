@@ -5348,7 +5348,7 @@ turnsOn = function(ctx, walls, pos, gone)
         ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = walls, pos, sig, cleared
         -- cleared whatever happens: an error left inside it would key every later read as this
         -- plan's board
-        local ok, n = pcall(turnsFor, ctx, u, tile, from, nil, beside)
+        local ok, n = xpcall(turnsFor, Board.traced, ctx, u, tile, from, nil, beside)
         ctx.wallHp, ctx.wallPos, ctx.wallSig, ctx.cleared = nil, nil, nil, nil
         if not ok then error(n, 0) end
         return n

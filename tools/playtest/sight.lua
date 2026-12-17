@@ -542,6 +542,8 @@ local BU = { weapon = 0x48, weaponBefore = 0x4A, weaponAttributes = 0x4C, weapon
 -- board.lua's status reads (Board.statusStone, the petrified statuses), loaded as planner.lua does
 local Board = dofile(PLAYTEST_DIR and (PLAYTEST_DIR .. "/board.lua")
     or ((debug.getinfo(1, "S").source:match("^@(.*/)") or "./") .. "board.lua"))
+-- the error handler every rethrowing xpcall here keeps its traceback with (Board.traced, #849)
+local traced = Board.traced
 -- struct BattleUnit is 0x80 bytes; its word at +0x10 holds xPos, yPos (the low half), maxHP
 -- and curHP. struct BattleStats: +00 config and +02 range share its first word.
 local BU_SIZE, BU_POSITION, POSITION_BITS = 0x80, 0x10, 0xFFFF
@@ -1097,7 +1099,7 @@ function M.machine(cpu, keep)
         end
         -- Everything after the save is inside the pcall, the mode switch included: whatever
         -- raises, the state is loaded back.
-        local ok, a, b = pcall(function()
+        local ok, a, b = xpcall(function()
             cpsr = cpu.read("cpsr")
             cpu.write("cpsr", (cpsr & ~0xFF) | SYSTEM_THUMB_NOIRQ)
             top = M.top(cpu.read("sp"))
@@ -1111,7 +1113,7 @@ function M.machine(cpu, keep)
                 cpu.write("cpsr", (cpsr & ~0xFF) | SYSTEM_THUMB_NOIRQ)
             end
             return fn(call, scratch)
-        end)
+        end, traced)
         if keep then
             writeRegisters(cpu, state)
         else
@@ -1141,10 +1143,10 @@ end
 -- -> what body returns. (INSPECT.breakWhile is the live game's: held frame by frame.)
 function M.withBreaks(cpu, holds, body)
     local ids = {}
-    local out = table.pack(pcall(function()
+    local out = table.pack(xpcall(function()
         for _, h in ipairs(holds) do ids[#ids + 1] = cpu.breakpoint(h[1], h[2]) end
         return body()
-    end))
+    end, traced))
     for _, id in ipairs(ids) do cpu.unbreak(id) end
     if not out[1] then error(out[2], 0) end
     return table.unpack(out, 2, out.n)
@@ -2992,6 +2994,14 @@ function M.summonChars(mem, S)
     end
     return out
 end
+-- The blue unit of `charId` in slot `id`, read fresh off memory a game call or a write just
+-- filled: the whole record a phase's unit is (bag, HP, class, state: the reply's weapons and the
+-- wear read them), nil when the slot holds no such unit. summonPhantoms' and standLoads' one read.
+function M.freshUnit(api, id, charId)
+    for _, u in ipairs(api.board().units) do
+        if u.id == id and u.faction == "blue" and u.charId == charId then return u end
+    end
+end
 -- Inside a sandbox: every Summon the plan makes (`plan.summons` = { { id = the summoner's unit
 -- id, x, y } }, in the plan's order) played as the game plays it: GenerateSummonUnitDef with the
 -- summoner active and the tile in gActionData (SummonSelection_OnSelect), which loads the
@@ -3017,13 +3027,12 @@ function M.summonPhantoms(api, call, S, byId, plan)
             api.write8(S.gActionData + ACTION_Y_OTHER, sm.y)
             call(S.GenerateSummonUnitDef, {})
             -- read fresh, off the memory the call wrote: the Phantom's record as a phase's unit
-            for _, u in ipairs(api.board().units) do
-                if u.id == slot.id and u.faction == "blue" and u.charId == phantom then
-                    byId[u.id] = u
-                    M.standOn(api, u, sm.x, sm.y)
-                    out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
-                                   x = sm.x, y = sm.y, level = u.level }
-                end
+            local u = M.freshUnit(api, slot.id, phantom)
+            if u then
+                byId[u.id] = u
+                M.standOn(api, u, sm.x, sm.y)
+                out[sm.id] = { id = u.id, charId = u.charId, hp = mem.u8(u.addr + UNIT_HP),
+                               x = sm.x, y = sm.y, level = u.level }
             end
         end
     end
@@ -3045,11 +3054,14 @@ function M.standLoads(api, byId, loads)
     local io = { grid = function(x, y) return grid(mem, S.gBmMapUnit, x, y) end }
     for i, l in ipairs(loads) do
         local f = l.words and M.freeSlots(mem, S, BLUE_FIRST, BLUE_LAST)[1]
-        local x, y
+        local x, y, u
         if f then x, y = M.arrivalTile(io, l.x, l.y, w, h, Board) end
         if x then
             M.standIn(api, { id = f.id, addr = f.addr, words = l.words })
-            local u = { id = f.id, addr = f.addr, faction = "blue", charId = l.charId, x = x, y = y }
+            -- the whole unit, as every other blue of the phase is (the army's reply reads its bag)
+            u = M.freshUnit(api, f.id, l.charId)
+        end
+        if u then
             M.standOn(api, u, x, y)
             byId[f.id] = u
             out[i] = { id = f.id, charId = l.charId, hp = mem.u8(f.addr + UNIT_HP), x = x, y = y }
@@ -3551,7 +3563,8 @@ function M.batching(outer, guarded, log)
     local function sandbox(fn)
         if depth == 0 then
             depth, journal, kept = 1, {}, { {} }
-            local ok, a, b = pcall(machine, function(call, scratch)
+            -- the sandboxed call's own traceback survives the rethrow below (#849)
+            local ok, a, b = xpcall(machine, traced, function(call, scratch)
                 outerCall, outerScratch = call, scratch
                 return fn(call, scratch)
             end)
@@ -3563,7 +3576,7 @@ function M.batching(outer, guarded, log)
         local was = guarded and M.spanWords(mem0, guarded())
         depth = depth + 1
         kept[depth] = {}
-        local ok, a, b = pcall(fn, outerCall, outerScratch)
+        local ok, a, b = xpcall(fn, traced, outerCall, outerScratch)
         kept[depth] = nil
         depth = depth - 1
         for k = #journal, mark + 1, -1 do
@@ -4563,7 +4576,7 @@ end
 -- kept for the board as it is. fullInfo's and Sight.changed's one shape.
 function M.isolated(sandbox, isolate, fn)
     local restore = isolate()
-    local ok, a, b = pcall(sandbox, fn)
+    local ok, a, b = xpcall(sandbox, traced, fn)
     restore()
     if not ok then error(a, 0) end
     return a, b
@@ -5350,7 +5363,7 @@ function M.new(outer)
         return function(call, proc)
             if ghosts ~= nil then return fn(call, proc) end
             ghosts, ghostLevel = false, level()
-            local ok, a, b = pcall(fn, call, proc)
+            local ok, a, b = xpcall(fn, traced, call, proc)
             ghosts, ghostLevel = nil, nil
             if not ok then error(a, 0) end
             return a, b

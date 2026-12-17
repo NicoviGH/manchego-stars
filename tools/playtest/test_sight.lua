@@ -2255,24 +2255,28 @@ end
 -- one; one with no words is not stood and is counted; the journal undoes it all. No loads: none.
 do
     local m = fakeMem()
-    local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
-                  gBmMapSize = 0x03006000, gItemData = 0x08840000 }
     local BLUE = 0x0202BE4C
+    local SYM = { gUnitArrayRed = 0x0202CFBC, gUnitLookup = 0x03004000, gBmMapUnit = 0x03005000,
+                  gBmMapSize = 0x03006000, gItemData = 0x08840000, gUnitArrayBlue = BLUE,
+                  gUnitArrayGreen = 0x0202DDCC, gPlaySt = 0x0202BCF0, CanUnitUseWeaponNow = 1 }
     local B = Board.bind(m, SYM)
     local cellAt = laidBoard(m, SYM, 10, 10, { "gBmMapUnit" }, 0x02100000)
     for k = 0, 0x3E do m.w32(SYM.gUnitLookup + (1 + k) * 4, BLUE + k * Board.UNIT_SIZE) end
-    local CHAR = 0x08801000
-    m.w32(BLUE, CHAR)                                   -- slot 1 holds a unit already
+    local CHAR, CLASS, SWORD = 0x08801000, 0x08807000, 0x01
+    m.w8(CHAR + 4, 0x18)                                -- its character's number: Ewan's charId
+    m.w32(BLUE, 0x08802000)                             -- slot 1 holds a unit already
     local words = {}
     for k = 1, Board.UNIT_SIZE // 2 do words[k] = 0 end
     words[1], words[2] = CHAR & 0xFFFF, CHAR >> 16
+    words[3], words[4] = CLASS & 0xFFFF, CLASS >> 16
     words[0x12 // 2 + 1] = 17 | (15 << 8)               -- max HP 17, HP 15
+    words[0x1E // 2 + 1] = SWORD | (30 << 8)            -- an Iron Sword in its bag
     local journal = {}
     local function jw(w, rd)
         return function(at, v) journal[#journal + 1] = { at, rd(at), w }; w(at, v) end
     end
     local api = { mem = m, SYM = SYM, Board = B, write8 = jw(m.w8, m.u8), write16 = jw(m.w16, m.u16),
-                  write32 = jw(m.w32, m.u32) }
+                  write32 = jw(m.w32, m.u32), board = B.read }
     m.w8(cellAt(3, 4), 1)                               -- the remembered tile is held
     local byId = {}
     local out, missed = Sight.standLoads(api, byId, { { charId = 0x18, x = 3, y = 4, words = words },
@@ -2283,6 +2287,16 @@ do
                         a.y or -1, m.u8(cellAt(a.x or 0, a.y or 0)), a.hp or -1), "2 8801000 2 2,3 2 15",
           "standLoads: the first free blue slot, its index, the nearest free tile, the unit map, its HP")
     check(byId[2] and byId[2].faction, "blue", "standLoads: it joins the phase's units as a blue unit")
+    -- the whole unit, read off memory (#849: Ch12, s4007 attempt 3 crashed in the army's reply,
+    -- whose s.weapons read the bag of a stand-in record that had none): its HP and class, and
+    -- its weapon as the reply's weapon read lists it
+    local u2 = byId[2] or {}
+    check(string.format("%s %s %X", tostring(u2.hp), tostring(u2.maxhp), u2.charId or 0), "15 17 18",
+          "standLoads: its record is the unit's own read, HP and character")
+    local sws = Sight.weapons(api, u2, function(fn)
+        return fn(function(fnAddr) return fnAddr == SYM.CanUnitUseWeaponNow and 1 or 0 end)
+    end)
+    check(#sws == 1 and sws[1].slot, 0, "standLoads: the army's reply reads its weapon (its bag's sword)")
     check(out[2] == nil and missed == 1, true, "standLoads: one with no struct is not stood, and counted")
     -- stepLoaded (#849, PR 858 re-review): it arrived on (2,3), two reds reach it there; of its
     -- reach, (2,4) is out of every red's. It moves there before the phase: its struct and its
