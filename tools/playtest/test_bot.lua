@@ -787,6 +787,47 @@ do
     check(at(bold), "2,0", "bold: strikes from (2,0)")
 end
 
+-- test_a_berserked_ally_is_a_threat_to_the_menus (ADR 0544): C, our own unit, is berserked and
+-- moves in the berserk phase after this player phase; it reaches (1,0) and (2,0) and strikes
+-- one tile away, so A's own tile (0,0) is in its reach and (0,1), (0,2) are not. The game's danger map
+-- counts reds only (sight.danger 0 everywhere here), and no red is near. Careful A steps out of
+-- C's reach to (0,1), and the wait on its own tile names C's strike in its exposure. Read as no threat,
+-- A held on (0,0) (vanilla Ch14 s4002 a4, turn 10: L'Arachel offered only tiles a berserked
+-- Cormag reached). C not berserked, or asleep, strikes no one.
+do
+    local function run(status)
+        local A = blue(0x01, 0, 0, 0, { hp = 20 })
+        local C = blue(0x02, 1, 2, 0, { held = status ~= nil or nil })
+        C.status = status
+        -- the march's goal on A's own row: unthreatened, A would hold on (0,0), the nearest
+        local Z = red(0x81, 9, 0)
+        local sight = sightOf {
+            reach = { [0x01] = tiles({ 0, 0 }, { 0, 1 }, { 0, 2 }),
+                      [0x02] = tiles({ 1, 0 }, { 2, 0 }) },
+            fc = { [0x01] = { [0x02] = {
+                ["0,0"] = fc { takenHit = 100, takenDmg = 30, takenHits = 1 },
+            } } },
+        }
+        local a = B.decide(boardOf(A, C, Z), sight, style("careful"))
+        local held
+        for _, c in ipairs(B.candidates(boardOf(A, C, Z), sight, style("careful"))) do
+            for _, x in ipairs(c.unit.id == 0x01 and c.acts or {}) do
+                if x.act == "wait" and at(x) == "0,0" then held = x end
+            end
+        end
+        local by = {}
+        for _, e in ipairs(held and held.exposure or {}) do by[#by + 1] = e.id end
+        return at(a), table.concat(by, ",")
+    end
+    local tile, by = run(Board.STATUS_BERSERK | (2 << 4))
+    check(tile, "0,1", "berserker: careful A steps out of a berserked ally's reach")
+    check(by, "2", "berserker: the wait on A's own tile is exposed to C")
+    tile, by = run(nil)
+    check(tile .. " " .. by, "0,0 ", "berserker: C not berserked strikes no one, and A holds")
+    tile, by = run(Board.STATUS_SLEEP | (2 << 4))
+    check(by, "", "berserker: C asleep strikes no one")
+end
+
 -- A unit that cannot Seize, boxed in ON the seize tile, still has its own tile: it waits there
 -- rather than finding no tile at all.
 do
@@ -15483,6 +15524,66 @@ local function looksAhead(boss, replyPhase, holdHit)
         replyPhase = replyPhase,
     }
     return boardOf(A, X, K), sightOf(o), gifted("careful", 1000)
+end
+
+-- test_a_berserk_the_phase_lands_is_read_in_the_phase_after (ADR 0544): A at (0,0) is pulled to
+-- (1,0) toward a village. The next enemy phase strikes no one, but on (1,0) a Bishop's Berserk
+-- lands on A (sight's .casts: the hit at `p`), and in the phase after A, berserked, strikes C
+-- dead. The landed cast triggers the lookahead ("status") and the cap reads C's death there, so
+-- A holds where no staff reaches it. A cast that misses on the expected way (under even odds)
+-- triggers nothing and the march goes as before; a Silence is no status the cap reads. Read on
+-- the next phase alone (ADR 0470), A walked into the staff (vanilla Ch14 s4002 a4, turn 9:
+-- Cormag stood within the Bishop's reach, every unit read at 0, and he killed L'Arachel).
+do
+    local function run(p, status)
+        local A = blue(0x01, 0, 0, 0, { minRange = false })
+        local C = blue(0x02, 1, 3, 3, { minRange = false })
+        local X = red(0x81, 0, 9, { minRange = false })
+        local o = {
+            reach = { [0x01] = tiles({ 0, 0 }, { 1, 0 }), [0x02] = tiles({ 3, 3 }) },
+            field = function(t)
+                return t.x == 9 and t.y == 0 and { [0] = { [0] = 40, [1] = 20 } } or nil
+            end,
+            explorable = { { x = 9, y = 0, kind = "visit" } },
+            canExplore = { [0x01] = { ["9,0"] = "visit" } },
+            enemyPhase = function(plan)
+                for _, b in ipairs(plan.blues) do
+                    if b.unit.id == 0x01 and b.x == 1 then
+                        return { casts = { { by = 0x81, target = 0x01, p = p,
+                                             status = status or Board.STATUS_BERSERK } } }
+                    end
+                end
+                return {}
+            end,
+            -- the phase after, as the lookahead plays it with A berserked: its strike kills C
+            nextPhase = function()
+                return { { enemy = 0x01, target = 0x02, berserk = true, takenHit = 100,
+                           takenDmg = 99, takenHits = 1, takenCrit = 0 } }
+            end,
+        }
+        local a, plan = Planner.plan(B, boardOf(A, C, X), sightOf(o), gifted("careful", 1000))
+        local trig = plan.lookahead.trigger and table.concat(plan.lookahead.trigger, ",") or "none"
+        return at(a) .. " " .. trig
+    end
+    check(run(0.8), "0,0 status", "status: a Berserk the phase lands triggers the read, and A holds")
+    check(run(0.3), "1,0 none", "status: a Berserk that misses on the expected way, the march as before")
+    check(run(0.8, Board.STATUS_SILENCED), "1,0 none", "status: a Silence is no trigger")
+    -- the pure read: only the strikes the statused unit takes part in
+    local live = { { id = 1, charId = 1 }, { id = 2, charId = 2 }, { id = 3, charId = 3 } }
+    local r = { hp = { [1] = 10, [2] = 10, [3] = 10 },
+                { enemy = 1, target = 2 }, { enemy = 0x81, target = 3 }, { enemy = 0x82, target = 1 } }
+    local seen = {}
+    local got = Planner.statusRead(r, live, function(strikes, units)
+        local res = {}
+        for _, u in ipairs(units) do res[u.id] = { d = 0 } end
+        for _, t in ipairs(strikes) do
+            seen[#seen + 1] = t.enemy .. ">" .. t.target
+            res[t.target].d = 1
+        end
+        return res
+    end, { [1] = true })
+    check(table.concat(seen, " ") .. " | " .. got[1] .. got[2] .. got[3], "1>2 130>1 | 110",
+          "statusRead: the statused unit's own strikes and those on it, no other")
 end
 
 -- test_a_due_wave_moves_a_unit_from_where_it_lands (#764, ADR 0525): A holds at (0,0) or steps to

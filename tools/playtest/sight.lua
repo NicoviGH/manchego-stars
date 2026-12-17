@@ -5684,7 +5684,14 @@ function M.new(outer)
             (mem.u16(e.addr + UNIT_AI_CONFIG) & AI_WEIGHT_MASK) >> AI_WEIGHT_SHIFT)
         api.write8(S.gAiState + AI_DANGER_FILLED, 0)
         local setup, decide
-        if starts then
+        if starts and e.faction == "blue" then
+            -- our berserked unit's strike (Bot's exposure reads it as a threat, ADR 0544): the
+            -- berserk phase's own start (M.berserkPhaseStart: the player's faction,
+            -- AI_FLAG_BERSERKED), as the judged phase starts it, then its decision's setup
+            setup, decide = M.decisionCalls(S, e.addr, false, true)
+            M.berserkPhaseStart(api, call, S, all)
+            call(setup)
+        elseif starts then
             -- the phase start as the two calls leave it on these HPs and states, read once
             -- for them (M.phaseKey) on a board (`seen`, dropped by refresh()): the setup's
             -- three calls write no aiFlags and no bestBlueMov
@@ -6121,6 +6128,9 @@ function M.new(outer)
     -- board. `order` = stagePhase's, and `cast` (a status staff's, #674).
     local function playPhase(call, proc, byId, berserkFirst, after, order, decides, strike, remove,
                              mass0, cast, pilfer)
+        -- each status staff the phase casts, once per caster and target, at its hit's chance:
+        -- the planner's read of what the cast leaves (Planner.statusLands, ADR 0544)
+        local casts, cast1 = {}, {}
         local function ways(list, mass, tail, done0)
             return M.phaseWays(#list, function(k, done)
                 local id = list[k]
@@ -6136,6 +6146,11 @@ function M.new(outer)
                     -- a status staff (#674): no strike, its hit a way of its own
                     staff = function()
                         local q, land = cast(e, act)
+                        local k = id .. ">" .. act.target
+                        if not cast1[k] then
+                            cast1[k] = true
+                            casts[#casts + 1] = { by = id, target = act.target, status = act.status, p = q }
+                        end
                         return { lands = q }, done, land
                     end,
                     strike = function()
@@ -6165,7 +6180,9 @@ function M.new(outer)
         for _, o in ipairs(outcomes) do
             if o.p > top.p then top = o end
         end
-        return M.phaseList(top, outcomes, unsplit, unprobed, probes)
+        local out = M.phaseList(top, outcomes, unsplit, unprobed, probes)
+        out.casts = casts
+        return out
     end
 
     function s.enemyPhase(plan)
@@ -6389,7 +6406,7 @@ function M.new(outer)
                             -- is even odds or better, as a counter kill is taken
                             staff = function()
                                 local q, land = cast(e, act)
-                                if q >= 0.5 then land() end
+                                if Board.castLands(q) then land() end
                                 moved[#moved + 1] = { id = id, x = act.tile.x, y = act.tile.y }
                             end,
                             strike = function()

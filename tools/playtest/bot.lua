@@ -782,7 +782,11 @@ local function context(board, sight, opts)
     local ctx = { sight = sight, map = board.map, actors = {}, enemies = {}, blues = {}, standing = {},
                   onField = {}, attacks = cache.attacks, strikes = cache.strikes, reaches = {},
                   worsts = {}, exposures = {}, routeLosses = {}, jobPrices = {}, options = {}, priced = {}, breaches = {}, keyed = {}, talks = {},
-                  talkTiles = {}, openers = {}, scopes = {}, floods = {}, rescueTiles = {}, carried = {} }
+                  talkTiles = {}, openers = {}, scopes = {}, floods = {}, rescueTiles = {}, carried = {},
+                  -- our units the berserk phase after this player phase moves (Board.berserksNext),
+                  -- each a threat to a tile as a red is (exposure, ADR 0544), and the tiles each
+                  -- strikes (M.berserkReaches' memo)
+                  berserkers = {}, berserkReach = {} }
     local o = sight.objective
     if o and o.kind == "seize" and o.tile then ctx.seizeTile = o.tile end
     -- the map the phase memos are kept on (sight.mapKey): a door or wall the phase opened
@@ -809,6 +813,7 @@ local function context(board, sight, opts)
             if u.faction == "blue" and Board.canAct(u) then
                 ctx.actors[#ctx.actors + 1] = u
             end
+            if Board.berserksNext(u) then ctx.berserkers[#ctx.berserkers + 1] = u end
         end
     end
     table.sort(ctx.actors, function(a, b) return a.slot < b.slot end)
@@ -1004,7 +1009,35 @@ end
 
 local function canSeize(ctx, u) return ctx.sight.canSeize(u) end
 
-local function reaches(ctx, e, x, y) return ctx.sight.threat(e)(x, y) > 0 end
+-- Whether threat `e` can strike (x, y) next phase: a red by the game's own danger zone for it
+-- (sight.threat); our berserked unit (ctx.berserkers) by its own reach and weapons
+-- (M.berserkReaches), as the game's danger zone counts the other faction's units only
+-- (bmidoten.c GenerateDangerZoneRange).
+local function reaches(ctx, e, x, y)
+    if e.faction == "blue" then return M.berserkReaches(ctx, e, x, y) end
+    return ctx.sight.threat(e)(x, y) > 0
+end
+
+-- Whether our berserked unit `e` strikes (x, y) in the berserk phase: some tile it may end on
+-- (sight.reach) has a weapon of its in range of it (Board.weaponFor, the game's range test).
+-- Memoised per unit and tile on ctx (berserkReach). A bound, as the danger zone is: the AI's
+-- own pick of target and tile is the judged phase's (ADR 0432), which confirms the plan.
+function M.berserkReaches(ctx, e, x, y)
+    local memo = ctx.berserkReach[e.id] or {}
+    ctx.berserkReach[e.id] = memo
+    local k = tileKey(x, y)
+    if memo[k] == nil then
+        local weapons, hit = ctx.sight.weapons(e) or {}, false
+        for _, t in ipairs(ctx.sight.reach(e) or {}) do
+            if Board.weaponFor(weapons, t.x, t.y, x, y) then
+                hit = true
+                break
+            end
+        end
+        memo[k] = hit
+    end
+    return memo[k]
+end
 
 -- The charIds whose death ends the game, as a set (charId -> true): the game's own list,
 -- sight.objective.gameOver (a lord's death quote sets EVFLAG_GAMEOVER). The planner and botrun
@@ -1158,7 +1191,11 @@ local function sameUnit(a, b) return b ~= nil and a ~= nil and a.id == b.id end
 -- What can strike `u` next enemy phase if it ends on (x, y): per enemy seen or remembered
 -- (ctx.threats) that reaches
 -- the tile, that enemy (`by`) and its own strike there (sight.strike: the AI's weapon), `u`
--- holding the weapon in `slot` when it struck with that one.
+-- holding the weapon in `slot` when it struck with that one. And per unit of the army the berserk
+-- phase before it moves (ctx.berserkers), its strike there too (ADR 0544): the game's danger
+-- map counts reds only, so a tile it reaches is read whatever sight.danger says. Without it no
+-- menu saw a berserked ally, and every tile a unit was offered was in its reach (vanilla Ch14
+-- s4002 a4, turn 10: L'Arachel's two tiles, both beside a berserked Cormag).
 local function exposure(ctx, u, x, y, slot)
     local k = u.id .. "@" .. tileKey(x, y) .. "/" .. (slot or "-")
     local list = ctx.exposures[k]
@@ -1169,6 +1206,11 @@ local function exposure(ctx, u, x, y, slot)
             if reaches(ctx, e, x, y) then
                 list[#list + 1] = { by = e, f = strike(ctx, u, e, x, y, slot) }
             end
+        end
+    end
+    for _, e in ipairs(ctx.berserkers) do
+        if e.id ~= u.id and reaches(ctx, e, x, y) then
+            list[#list + 1] = { by = e, f = strike(ctx, u, e, x, y, slot) }
         end
     end
     ctx.exposures[k] = list
