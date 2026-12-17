@@ -15563,11 +15563,15 @@ do
         }
         local a, plan = Planner.plan(B, boardOf(A, C, X), sightOf(o), gifted("careful", 1000))
         local trig = plan.lookahead.trigger and table.concat(plan.lookahead.trigger, ",") or "none"
-        return at(a) .. " " .. trig
+        return at(a) .. " " .. trig, plan
     end
-    check(run(0.8), "0,0 status", "status: a Berserk the phase lands triggers the read, and A holds")
-    check(run(0.3), "1,0 none", "status: a Berserk that misses on the expected way, the march as before")
-    check(run(0.8, Board.STATUS_SILENCED), "1,0 none", "status: a Silence is no trigger")
+    check((run(0.8)), "0,0 status", "status: a Berserk the phase lands triggers the read, and A holds")
+    local _, missed = run(0.3)
+    check((run(0.3)), "1,0 none", "status: a Berserk that misses on the expected way, the march as before")
+    local c = missed.castList and missed.castList[1]
+    check(c and (c.target .. " " .. c.status .. " " .. c.p), "1 4 0.3",
+          "status: the played plan's record lists its phase's casts")
+    check((run(0.8, Board.STATUS_SILENCED)), "1,0 none", "status: a Silence is no trigger")
     -- the pure read: only the strikes the statused unit takes part in
     local live = { { id = 1, charId = 1 }, { id = 2, charId = 2 }, { id = 3, charId = 3 } }
     local r = { hp = { [1] = 10, [2] = 10, [3] = 10 },

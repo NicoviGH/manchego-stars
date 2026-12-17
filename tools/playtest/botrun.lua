@@ -2463,6 +2463,7 @@ function M.run(api)
                                 nearest = plan and plan.nearest,
                                 march = plan and plan.march,
                                 lookahead = plan and plan.lookahead,
+                                casts = plan and plan.castList,
                                 win_fell = plan and plan.winFell,
                                 look_win = plan and plan.lookWin,
                                 probes = cost and { n = cost.probes, max = cost.probe_max,

@@ -75,5 +75,9 @@ the replay, reported on the PR.
 - `test_sight.lua` (source): `playPhase` returns its casts; the berserk phase starts in
   `berserkFirst` and in a blue striker's `strike`.
 
-`sight.strike`'s berserk-phase start for a blue striker runs only in the emulator. The replay
-exercises it.
+- `berserkprobe` (emulator, `PT_VANILLA=1 PT_LEAKGUARD=1 tools/playtest/run.sh berserkprobe`):
+  `sight.strike` with a berserked Seth as the striker reads the judged phase's own blow on Eirika
+  (hit 59, damage 24 on the retail Prologue), and leaves the faction byte as it was. It fails
+  with the blue striker's berserk-phase start reverted (hit 0, damage 0).
+- The played plan's trace record lists its judged phase's casts (`casts`: target, status, hit
+  chance), so a replay shows what the `status` trigger read.

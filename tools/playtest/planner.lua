@@ -5287,6 +5287,13 @@ function M.plan(Bot, board, sight, style, opts)
         local _, out = leftBy(u, terrainAfter)
         if out and u.faction == "red" then best.brings[u.id] = true end
     end
+    -- the status staves its judged phase casts on units (st.casts), as a list for the trace:
+    -- what the status trigger read (M.statusLands, ADR 0544)
+    best.castList = {}
+    for _, id in ipairs(sortedKeys(best.casts or {})) do
+        local c = best.casts[id]
+        best.castList[#best.castList + 1] = { target = id, status = c.status, p = c.p }
+    end
     best.talks = {}
     for c in pairs(talks) do best.talks[#best.talks + 1] = c end
     table.sort(best.talks)
