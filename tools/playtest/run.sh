@@ -106,7 +106,9 @@
 #                           for a check by eye: danger grid, objective, reach, a forecast
 #   berserkprobe         -- PT_VANILLA=1: the judged enemy phase plays the berserk phase
 #                           (#660): a berserked Seth strikes Eirika, and not unberserked; the
-#                           menus' read of his strike (sight.strike, ADR 0544) is the same blow
+#                           menus' read of his strike (sight.strike, ADR 0544) is the same blow, and
+#                           the bot's threat of him (Bot.berserkReaches) reaches the tile
+#                           beside her and not the map's far corner
 #   staffprobe           -- PT_VANILLA=1: the judged enemy phase plays an enemy's status
 #                           staff (#674): a Berserk staff splits the phase on its hit, and a
 #                           sure one berserks Eirika for the lookahead's second phase

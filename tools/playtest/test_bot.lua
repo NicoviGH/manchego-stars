@@ -281,7 +281,7 @@ local function unit(o)
         minRange = o.minRange == nil and 1 or o.minRange or nil,
         maxRange = o.maxRange == nil and 1 or o.maxRange or nil,
         isBoss = o.isBoss or false, classId = o.classId, weapons = o.weapons, level = o.level,
-        state = o.state,   -- the game's unit-state bits (board.lua)
+        state = o.state or 0,   -- the game's unit-state bits (board.lua)
         items = o.items,   -- { { id, uses } }: what a weapon use costs is read by its id (#642)
         mov = o.mov,   -- the fake sight's MOV (turnsTo, mov); 5 when unset
         itemReach = o.itemReach,   -- the widest weapon in the bag when it is wider than `weapons` lists
@@ -15588,12 +15588,12 @@ do
     local seen = {}
     local got = Planner.statusRead(r, live, function(strikes, units)
         local res = {}
-        for _, u in ipairs(units) do res[u.id] = { d = 0 } end
+        for _, u in ipairs(units) do res[u.id] = { d = 0, t = 0 } end
         for _, t in ipairs(strikes) do
             seen[#seen + 1] = t.enemy .. ">" .. t.target
             res[t.target].d = 1
         end
-        return res
+        return res, 1
     end, { [1] = true })
     check(table.concat(seen, " ") .. " | " .. got[1] .. got[2] .. got[3], "1>2 130>1 | 110",
           "statusRead: the statused unit's own strikes and those on it, no other")

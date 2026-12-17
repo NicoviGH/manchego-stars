@@ -1169,7 +1169,8 @@ do
     local pp = src:find("local function playPhase(", 1, true)
     local ppBody = pp and src:sub(pp, src:find("\n    end\n", pp, true)) or ""
     check(ppBody:find("out.casts = casts", 1, true) ~= nil
-          and ppBody:find("casts[#casts + 1] = { by = id, target = act.target", 1, true) ~= nil
+          and ppBody:find("casts[#casts + 1] = cast1[k]", 1, true) ~= nil
+          and ppBody:find("cast1[k].p = math.max(cast1[k].p, q)", 1, true) ~= nil
 , true,
           "casts: playPhase returns each status cast")
     -- the berserk phase starts in two places: stagePhase's berserkFirst, which both judged
@@ -1183,7 +1184,7 @@ do
     check(first:find("if #ids == 0 then return ids end", 1, true) ~= nil
           and first:find("M.berserkPhaseStart(api, call, S, byId)", 1, true) ~= nil
           and blueStart ~= nil
-          and src:find("M.berserkPhaseStart(api, call, S, all)", blueStart, true) ~= nil and bany, 3,
+          and src:find("M.berserkPhaseStart(api, call, S, all, known)", blueStart, true) ~= nil and bany, 3,
           "berserkPhaseStart: by berserkFirst when a unit berserks, and by a blue striker's strike")
     local _, firsts = src:gsub("local berserk = berserkFirst%(after%)", "")
     local _, inNext = src:gsub("decideAll%(berserkFirst%(0%)%)%s+decideAll%(order%(%)%)", "")
@@ -4695,6 +4696,15 @@ do
           S.UpdateAllPhaseHealingAIStatus .. "," .. S.SetupUnitInventoryAIFlags,
           "berserkPhaseStart: the heal statuses, then the inventory flags")
     check(kept, 4, "berserkPhaseStart: each unit's AI bytes kept for the sandbox to put back")
+    -- a kept start (M.phaseStarted) is written back in place of the two calls
+    ran = {}
+    m.w8(AI + 0x7B, 0)
+    Sight.berserkPhaseStart(api, function(list)
+        for _, c in ipairs(list) do ran[#ran + 1] = c[1] end
+    end, S, { units[1], units[2] }, { mov = 7, flags = { [units[1].addr] = 3, [units[2].addr] = 5 } })
+    check(#ran .. "," .. m.u8(AI + 0x7B) .. "," .. m.u8(AI + 0x85) .. "," ..
+          m.u8(units[1].addr + Sight.UNIT_AI_FLAGS) .. m.u8(units[2].addr + Sight.UNIT_AI_FLAGS),
+          "0,4,7,35", "berserkPhaseStart: a kept start makes no calls and writes the kept bytes back")
 
     -- the enemy order reads the red units' fog bits as the phase found them: the berserk
     -- decisions' refreshes under the player's faction rewrite them (review of PR #673)

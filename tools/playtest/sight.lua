@@ -4002,14 +4002,19 @@ local function phaseFields(api, S, units, faction, flags, after)
     return list
 end
 
+-- A kept phase start's (M.phaseStarted) writes, put back in place of the two calls.
+local function putKnown(api, S, units, known)
+    api.write8(S.gAiState + AI_BEST_MOV, known.mov)
+    for _, o in pairs(units) do api.write8(o.addr + M.UNIT_AI_FLAGS, known.flags[o.addr]) end
+end
+
 function M.aiPhaseStart(api, call, S, units, after, known)
     local A = S.gAiState
     local list = phaseFields(api, S, units, M.PHASES[3], AI_FLAG_0, after)
     api.write8(A + AI_ORDER_STATE, 0)
     api.write16(A + AI_UNK84, 0)
     if known then
-        api.write8(A + AI_BEST_MOV, known.mov)
-        for _, o in pairs(units) do api.write8(o.addr + M.UNIT_AI_FLAGS, known.flags[o.addr]) end
+        putKnown(api, S, units, known)
         return call(after)
     end
     return call(list)
@@ -4018,21 +4023,16 @@ end
 -- Our units the game's berserk phase moves after our player phase (#660): bm.c runs
 -- gProcScr_BerserkCpPhase right after each phase, before the next faction's, and
 -- cp_order.c CpOrderBerserkInit lists the phase faction's units whose status is BERSERK and
--- whose state is none of US_HIDDEN, US_UNSELECTABLE, US_DEAD, US_RESCUED, US_HAS_MOVED_AI, in
--- unit-index order (no sort). `units` = Board.read's, `after` = the player phases that start
+-- whose state is none of the skipped bits (Board.berserks), in unit-index order (no sort). `units` = Board.read's, `after` = the player phases that start
 -- before the one this phase follows (0: this turn's; 1: the lookahead's second phase): each
 -- start ticks the status down once and clears it at 0 (bmunit.c TickActiveFactionTurn), so a
 -- unit berserks then only while its duration is above `after`. `Board` = api.Board (its
 -- status and state bits). -> the ids, in the game's order
 function M.berserkers(mem, Board, units, after)
-    local skips = Board.US_HIDDEN | Board.US_UNSELECTABLE | Board.US_DEAD | Board.US_RESCUED
-        | Board.US_HAS_MOVED_AI
     local out = {}
     for _, o in pairs(units) do
-        if o.faction == "blue"
-                and Board.statusAfter(mem.u8(o.addr + Board.UNIT_STATUS), after)
-                    == Board.STATUS_BERSERK
-                and (mem.u32(o.addr + UNIT_STATE) & skips) == 0 then
+        if o.faction == "blue" and Board.berserks(mem.u8(o.addr + Board.UNIT_STATUS),
+                                                  mem.u32(o.addr + UNIT_STATE), after) then
             out[#out + 1] = o.id
         end
     end
@@ -4044,9 +4044,12 @@ end
 -- AiPhaseBerserkInit): the fields both starts write (phaseFields), the faction the player's (the
 -- phase runs inside the player phase) and AI_FLAG_BERSERKED, then its two calls. Unlike
 -- AiPhaseInit it leaves orderState and unk84 alone. What follows is the berserked units'
--- decisions; the enemy phase after starts anew (aiOrder).
-function M.berserkPhaseStart(api, call, S, units)
-    call(phaseFields(api, S, units, M.PHASES[1], AI_FLAG_BERSERKED))
+-- decisions; the enemy phase after starts anew (aiOrder). `known` = what the two calls wrote on
+-- this very board (M.phaseStarted), written back in their place as M.aiPhaseStart does.
+function M.berserkPhaseStart(api, call, S, units, known)
+    local list = phaseFields(api, S, units, M.PHASES[1], AI_FLAG_BERSERKED)
+    if known then return putKnown(api, S, units, known) end
+    call(list)
 end
 
 -- The red units' fog bits (US_BIT9, and US_BIT8 the refresh clears) as they stand, which the
@@ -5689,7 +5692,13 @@ function M.new(outer)
             -- berserk phase's own start (M.berserkPhaseStart: the player's faction,
             -- AI_FLAG_BERSERKED), as the judged phase starts it, then its decision's setup
             setup, decide = M.decisionCalls(S, e.addr, false, true)
-            M.berserkPhaseStart(api, call, S, all)
+            -- kept per board like the enemy's start below, under a key of its own: the player's
+            -- faction leaves other heal flags than the enemy's
+            seen.phaseStart = seen.phaseStart or {}
+            local key = "berserk:" .. M.phaseKey(mem, all)
+            local known = seen.phaseStart[key]
+            M.berserkPhaseStart(api, call, S, all, known)
+            seen.phaseStart[key] = known or M.phaseStarted(mem, S, all)
             call(setup)
         elseif starts then
             -- the phase start as the two calls leave it on these HPs and states, read once
@@ -6128,7 +6137,7 @@ function M.new(outer)
     -- board. `order` = stagePhase's, and `cast` (a status staff's, #674).
     local function playPhase(call, proc, byId, berserkFirst, after, order, decides, strike, remove,
                              mass0, cast, pilfer)
-        -- each status staff the phase casts, once per caster and target, at its hit's chance:
+        -- each status staff the phase casts, once per caster and target, at its best hit's chance:
         -- the planner's read of what the cast leaves (Planner.statusLands, ADR 0544)
         local casts, cast1 = {}, {}
         local function ways(list, mass, tail, done0)
@@ -6147,9 +6156,12 @@ function M.new(outer)
                     staff = function()
                         local q, land = cast(e, act)
                         local k = id .. ">" .. act.target
+                        -- the likeliest way's hit: a way where it lands better stands for the cast
                         if not cast1[k] then
-                            cast1[k] = true
-                            casts[#casts + 1] = { by = id, target = act.target, status = act.status, p = q }
+                            cast1[k] = { by = id, target = act.target, status = act.status, p = q }
+                            casts[#casts + 1] = cast1[k]
+                        else
+                            cast1[k].p = math.max(cast1[k].p, q)
                         end
                         return { lands = q }, done, land
                     end,

@@ -1363,8 +1363,10 @@ end
 -- or a counter counts only as far as its unit lives the first phase (`alive`, the judge's:
 -- nextPhase plays that phase along its expected way, so a unit it leaves standing may still
 -- die there). `struckIn` is the judge's; `worn` the units the wear read (ADR 0421), whose
--- later phases are its reading. Pure given struckIn and ends.
-function M.secondRead(r, hit, struckIn, worn, ends, alive)
+-- later phases are its reading. `keep` (optional, strike -> bool) narrows the strikes struckIn
+-- reads to those it keeps (M.statusRead's); the kills and the win read the whole phase. Pure
+-- given struckIn and ends.
+function M.secondRead(r, hit, struckIn, worn, ends, alive, keep)
     worn = worn or {}
     ends = ends or function() return false end
     local live, unworn = {}, {}
@@ -1392,12 +1394,19 @@ function M.secondRead(r, hit, struckIn, worn, ends, alive)
     end
     local fell = 0
     for _, o in ipairs(r.outcomes or { { p = 1, strikes = r } }) do
-        local res, none = struckIn(o.strikes, live)
+        local read = o.strikes
+        if keep then
+            read = {}
+            for _, t in ipairs(o.strikes) do
+                if keep(t) then read[#read + 1] = t end
+            end
+        end
+        local res, none = struckIn(read, live)
         for _, u in ipairs(live) do
             second[u.id] = (second[u.id] or 0) + o.p * res[u.id].d
             lost[u.id] = (lost[u.id] or 0) + o.p * res[u.id].t
         end
-        if #unworn < #live then none = select(2, struckIn(o.strikes, unworn)) end
+        if #unworn < #live then none = select(2, struckIn(read, unworn)) end
         over = over + o.p * (1 - none)
         fell = fell + o.p * M.fellBy(o.strikes, ends, gone, alive)
     end
@@ -1430,21 +1439,10 @@ end
 -- alive at the HP r.hp gives it. The cap reads it for the "status" trigger (ADR 0544); the
 -- rest of the second phase stays out of the cap (ADR 0470). Pure given struckIn.
 function M.statusRead(r, hit, struckIn, statused)
-    local live = {}
-    for _, u in ipairs(hit) do
-        local hp = r.hp and r.hp[u.id] or 0
-        if hp > 0 then live[#live + 1] = { id = u.id, charId = u.charId, hp = hp } end
-    end
-    local out = {}
-    for _, o in ipairs(r.outcomes or { { p = 1, strikes = r } }) do
-        local kept = {}
-        for _, t in ipairs(o.strikes) do
-            if statused[t.enemy] or statused[t.target] then kept[#kept + 1] = t end
-        end
-        local res = struckIn(kept, live)
-        for _, u in ipairs(live) do out[u.id] = (out[u.id] or 0) + o.p * res[u.id].d end
-    end
-    return out
+    local second = M.secondRead(r, hit, struckIn, nil, nil, nil, function(t)
+        return statused[t.enemy] or statused[t.target]
+    end)
+    return second
 end
 
 -- What makes a decision irreversible enough to look a second enemy phase ahead (FR-017), over
@@ -1460,8 +1458,9 @@ end
 -- may). The second phase places the wave where the game lands it (sight.nextPhase), which ADR
 -- 0389 dropped this trigger for lacking; the next phase's own arrivals are in the judged phase
 -- already. A Berserk or Sleep a finalist's judged phase lands on one of our units ("status",
--- M.statusLands, ADR 0544): what it costs is played only in the phase after. `enemies` are the ones in sight and those a retry remembers (Bot.candidates'
--- ctx.threats, ADR 0399): a remembered boss in fog is a boss whose reach a unit steps into.
+-- M.statusLands, ADR 0544): what it costs is played only in the phase after. `enemies` are the
+-- ones in sight and those a retry remembers (Bot.candidates' ctx.threats, ADR 0399): a
+-- remembered boss in fog is a boss whose reach a unit steps into.
 -- -> the kinds, sorted, or nil.
 function M.triggers(fin, byId, enemies, sight)
     local hit = {}
@@ -4968,19 +4967,20 @@ function M.plan(Bot, board, sight, style, opts)
                         protected[pr.id] = true
                         pr.second = second[pr.id] or 0
                         -- the cap's reading stays the next phase's (ADR 0470, 0515), but for a
-                        -- unit the retry remembers losing, whose cap reads both phases (ADR 0514)
-                        if remembered and remembered[pr.charId] then
-                            pr.capWear = M.either(Board.capDieWear(pr), pr.second)
-                            pr.capDie = M.either(capDieOf(pr), pr.second)
-                            pr.remembered = true
-                        elseif (statusDie[pr.id] or 0) > 0 then
-                            -- and, a narrow amendment of ADR 0470, the death a status the first
-                            -- phase lands brings in the second (ADR 0544): a cast is no
-                            -- irreversible step the plan takes, and without it the plan that walked a
-                            -- unit into a Bishop's staff read 0 (vanilla Ch14 s4002 a4, turn 9)
-                            pr.capWear = M.either(Board.capDieWear(pr), statusDie[pr.id])
-                            pr.capDie = M.either(capDieOf(pr), statusDie[pr.id])
-                            pr.statusDie = statusDie[pr.id]
+                        -- unit the retry remembers losing, whose cap reads both phases (ADR
+                        -- 0514), and, a narrow amendment of ADR 0470, for the death a status the
+                        -- first phase lands brings in the second (ADR 0544): a cast is no
+                        -- irreversible step the plan takes, and without it the plan that walked a
+                        -- unit into a Bishop's staff read 0 (vanilla Ch14 s4002 a4, turn 9). A
+                        -- unit both remembered and statused reads both.
+                        local remember = remembered and remembered[pr.charId]
+                        local sd = statusDie[pr.id] or 0
+                        if sd > 0 then pr.statusDie = sd end
+                        if remember or sd > 0 then
+                            local more = remember and M.either(pr.second, sd) or sd
+                            pr.capWear = M.either(Board.capDieWear(pr), more)
+                            pr.capDie = M.either(capDieOf(pr), more)
+                            pr.remembered = remember or nil
                         end
                         if not wornRead[pr.id] then pr.die = M.either(pr.die, pr.second) end
                         rank.hp_left = rank.hp_left - (lost[pr.id] or 0)

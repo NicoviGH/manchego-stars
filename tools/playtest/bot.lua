@@ -783,7 +783,7 @@ local function context(board, sight, opts)
                   onField = {}, attacks = cache.attacks, strikes = cache.strikes, reaches = {},
                   worsts = {}, exposures = {}, routeLosses = {}, jobPrices = {}, options = {}, priced = {}, breaches = {}, keyed = {}, talks = {},
                   talkTiles = {}, openers = {}, scopes = {}, floods = {}, rescueTiles = {}, carried = {},
-                  -- our units the berserk phase after this player phase moves (Board.berserksNext),
+                  -- our units the berserk phase after this player phase moves (Board.berserks),
                   -- each a threat to a tile as a red is (exposure, ADR 0544), and the tiles each
                   -- strikes (M.berserkReaches' memo)
                   berserkers = {}, berserkReach = {} }
@@ -813,7 +813,8 @@ local function context(board, sight, opts)
             if u.faction == "blue" and Board.canAct(u) then
                 ctx.actors[#ctx.actors + 1] = u
             end
-            if Board.berserksNext(u) then ctx.berserkers[#ctx.berserkers + 1] = u end
+            if u.faction == "blue" and u.status and Board.berserks(u.status, u.state, 0) then
+                ctx.berserkers[#ctx.berserkers + 1] = u end
         end
     end
     table.sort(ctx.actors, function(a, b) return a.slot < b.slot end)

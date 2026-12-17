@@ -6151,6 +6151,27 @@ scenarios.berserkprobe = function()
             table.concat(out.fell or {}, ",")))
         return first == seth.id, out.hp[eirika.id], blueFell
     end
+    -- the bot's threat of a berserked unit on a real board (ADR 0544): Board.berserks reads the
+    -- board's own unit (its +30 byte and state), and Bot.berserkReaches (sight.reach, the weapons
+    -- in the bag) reaches the tile beside its victim, not one the map's far corner away
+    local function berserkReach()
+        sapi.write8(seth.addr + BOARD.UNIT_STATUS, 0x54)
+        sight.refresh()
+        local live
+        for _, u in ipairs(BOARD.live(BOARD.read(), "blue")) do
+            if u.charId == 2 then live = u end
+        end
+        local ctx = { sight = sight, berserkReach = {} }
+        local w, h = mapSize()
+        local far = { x = seth.x < w // 2 and w - 1 or 0, y = seth.y < h // 2 and h - 1 or 0 }
+        local flagged = live and BOARD.berserks(live.status, live.state, 0)
+        local beside = live and BOT.berserkReaches(ctx, live, side.x, side.y)
+        local away = live and BOT.berserkReaches(ctx, live, far.x, far.y)
+        log(string.format("berserk reach: berserker=%s beside the victim=%s far corner %d,%d=%s",
+            tostring(flagged), tostring(beside), far.x, far.y, tostring(away)))
+        return flagged and beside and not away
+    end
+    local reachBeside = berserkReach()
     local berserked = sethStrikes(0x54)
     local control = sethStrikes(0x00)
     local leads, hp, blueFell = lookahead(0x54)
@@ -6158,16 +6179,18 @@ scenarios.berserkprobe = function()
     log(string.format("berserkprobe: Seth strikes Eirika berserked=%d control=%d; lookahead: "
         .. "Seth first=%s (control %s), Eirika hp=%s, a blue in fell=%s", berserked, control,
         tostring(leads), tostring(leadsCtl), tostring(hp), tostring(blueFell)))
-    local function blow(b) return b and (b.hit .. "/" .. b.dmg) or "none" end
+    local function blow(b) return b and (tostring(b.hit) .. "/" .. tostring(b.dmg)) or "none" end
     log(string.format("berserkprobe: menu strike %s, judged %s (hit/dmg), faction kept=%s",
         blow(menu), blow(judged), tostring(factionKept)))
     if berserked == 1 and control == 0 and leads and not leadsCtl and hp < 5 and hpCtl == 5
-            and not blueFell and menu and menu.hit > 0 and blow(menu) == blow(judged) and factionKept then
+            and not blueFell and menu and (menu.hit or 0) > 0 and blow(menu) == blow(judged)
+            and factionKept and reachBeside then
         return result("PASS", "the berserk phase is judged, in both judged phases")
     end
     return result("FAIL", string.format("berserked=%d control=%d lookahead first=%s/%s hp=%s/%s "
-        .. "blueFell=%s menu=%s judged=%s", berserked, control, tostring(leads), tostring(leadsCtl), tostring(hp),
-        tostring(hpCtl), tostring(blueFell), blow(menu), blow(judged)))
+        .. "blueFell=%s menu=%s judged=%s reachBeside=%s", berserked, control, tostring(leads),
+        tostring(leadsCtl), tostring(hp), tostring(hpCtl), tostring(blueFell), blow(menu), blow(judged),
+        tostring(reachBeside)))
 end
 
 -- staffprobe (#674): the judged enemy phase plays an enemy's status staff. On the retail
