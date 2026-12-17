@@ -1684,6 +1684,12 @@ function M.plan(Bot, board, sight, style, opts)
     -- the completion ledger (FR-014): what is still to get at this decision, for the rank's
     -- forfeits and botrun's seize skips
     local ledger = Goals.ledger(goals, sight, style, ctx, open)
+    -- whether a goal's ledger row is feasible: only such a row's chain holds the units it unlocks
+    -- (ADR 0541), for the owed set and the win's pricing both
+    local function feasibleRow(g)
+        local row = Goals.rowsById(ledger)[g.id]
+        return row ~= nil and row.status == "feasible"
+    end
     -- the chance of each dated, feasible ledger goal (the only rows `forfeited` reads this for) on
     -- the board a plan leaves, by reaching it alone: no unit's survival, no win, no opener's
     -- chance (a chest opener's death or theft is the cap's and the theft price's, ADR 0384, 0442;
@@ -1977,8 +1983,18 @@ function M.plan(Bot, board, sight, style, opts)
         -- the lookahead only (`rows`): a menu's or the beam's partial score that pre-pays it
         -- prunes the plan the rank would pick (a kill that is the one admitted plan; #722's
         -- lesson). The rank orders by what the game forbids, and its forfeit already counts it
+        -- A loose unit an untaken recruit goal unlocks pays the win's cost through that goal's
+        -- own (1 - pWin) discount on its worth (Goals.worth counts it, ADR 0541): here only the
+        -- blows, so a win is charged once. A taken goal's chance is 1, and a goal whose row is
+        -- not feasible holds nothing (Goals.forfeited), so those pay here
+        local viaGoal = {}
+        for _, g in ipairs(rows and goals or {}) do
+            if not st.took[g.id] and feasibleRow(g) then
+                for _, id in ipairs(g.unlocks or {}) do viaGoal[id] = true end
+            end
+        end
         for _, id in ipairs(rows and sortedKeys(st.loose) or {}) do
-            v = v + W.death * (sparedOf(st, felled, id, 1 - pWin) - 1)
+            v = v + W.death * (sparedOf(st, felled, id, viaGoal[id] and 1 or 1 - pWin) - 1)
         end
         -- the win now rather than a turn later: one death's worth x (1 - GAMMA). With nothing
         -- left to get, a unit beside the boss whose way there is already sure would otherwise
@@ -3675,6 +3691,14 @@ function M.plan(Bot, board, sight, style, opts)
         local owed = {}
         for _, set in ipairs({ st.loose, st.recruits }) do
             for id in pairs(set) do
+                if byId[id] and not winByDeath(st, id) then owed[id] = true end
+            end
+        end
+        -- and each one a FEASIBLE recruit row unlocks (a green no blue may Talk yet too: ADR
+        -- 0541's chain, which Goals.forfeited loses with its row; a stalled or lost row's chain
+        -- holds nothing there, so its unlocked units stay out of the set as there)
+        for _, g in ipairs(goals) do
+            for _, id in ipairs(feasibleRow(g) and g.unlocks or {}) do
                 if byId[id] and not winByDeath(st, id) then owed[id] = true end
             end
         end

@@ -12393,6 +12393,148 @@ do
     check(a and a.act, "seize", "already on the board: a goal of the board's own unit, not a pending one")
 end
 
+-- test_a_recruit_is_worth_the_owed_units_it_unlocks (ADR 0541, #849; vanilla Ch10: Innes unlocks
+-- Gerik and Tethys, Gerik unlocks Marisa, whom only Gerik may Talk). The lord L may Talk the
+-- green I; only I may Talk the green G, and only G the red M; all three are owed. Recruiting I is
+-- the way to G and, through G, to M: I's goal, his Talk job and the planner's worth row are each
+-- three units' worth. With M and G not owed (no chain), I is worth one unit, as before. I need
+-- not be owed himself: a Talkable recruit that alone opens the way to an owed unit chains too.
+-- The next block: the win's cost to the units a chain holds is charged once, and the planner
+-- takes only a FEASIBLE row's unlocked units into the owed set. The block after it: the Seize
+-- forfeits what its chain leaves unrecruited.
+do
+    local function scene(chain, owedAll, quiet, owedI, noM)
+        local L = blue(0x01, 0, 4, 3, { charId = 0x0F, minRange = false })
+        local I = blue(0x40, 0, 9, 9, { faction = "green", minRange = false })
+        local G = blue(0x41, 0, 9, 3, { faction = "green", minRange = false })
+        local M = red(0x81, 12, 8, { minRange = false })
+        local Z = red(0x83, 14, 9, { minRange = false })
+        local talk = { [0x01] = { [0x40] = true } }
+        if chain then talk[0x40], talk[0x41] = { [0x41] = true }, { [0x81] = true } end
+        local o = {
+            objective = { kind = "seize", tile = { x = 4, y = 4 }, lord = 0x0F },
+            reach = { [0x01] = tiles({ 4, 3 }, { 4, 4 }, { 4, 2 }) },
+            talk = talk,
+            field = function(t)
+                local f = {}
+                for y = 0, 15 do
+                    f[y] = {}
+                    for x = 0, 15 do f[y][x] = math.abs(x - t.x) + math.abs(y - t.y) end
+                end
+                return f
+            end,
+            enemyPhase = function() return {} end,
+        }
+        local owed = owedAll and { [0x40] = true, [0x41] = true, [0x81] = true } or { [0x40] = true }
+        if owedI == false then owed[0x40] = nil end
+        if noM then owed[0x81] = nil end
+        local opts = { owedRecruits = owed, quietGoals = quiet }
+        return boardOf(L, I, G, M, Z), o, opts
+    end
+    local W = Planner.WEIGHTS.bold
+    local function planOf(chain, owedAll, quiet, owedI, noM)
+        local board, o, opts = scene(chain, owedAll, quiet, owedI, noM)
+        local _, plan = Planner.plan(B, board, sightOf(o), gifted("bold", 100), opts)
+        return plan, board, o, opts
+    end
+    local function rowAndJob(plan)
+        local row, job
+        for _, g in ipairs(plan and plan.goalWorth or {}) do if g.id == "recruit:64" then row = g end end
+        for _, j in ipairs(plan and plan.jobs or {}) do
+            if j.id == 0x01 and j.goal == 0x40 then job = j end
+        end
+        return row, job
+    end
+    local function seizeOf(plan)
+        local seize
+        for _, c in ipairs(plan and plan.considered or {}) do
+            if c.seizes then seize = c end
+        end
+        return seize
+    end
+    do
+        local plan, board, o, opts = planOf(true, true)
+        local _, ctx = B.candidates(board, sightOf(o), gifted("bold", 100), opts)
+        check(table.concat((ctx.recruitUnlocks or {})[0x40] or {}, ","), "65,129",
+              "chain: I's recruit unlocks G and, through G, M")
+        check(ctx.looseRecruits[0x81] and not ctx.recruits[0x81], true,
+              "chain: M is still loose (no blue may Talk her yet)")
+        local row, job = rowAndJob(plan)
+        check(row and row.worth, 3 * W.death, "chain: I's goal is worth three units (his, G's, M's)")
+        check(job and job.worth, 3 * W.death, "chain: L's Talk job on I is worth three units")
+        -- a recruit that is not owed himself but alone opens the way to owed units chains too
+        board, o, opts = scene(true, true, nil, false)
+        _, ctx = B.candidates(board, sightOf(o), gifted("bold", 100), opts)
+        check(table.concat((ctx.recruitUnlocks or {})[0x40] or {}, ","), "65,129",
+              "chain: a Talkable recruit that is not owed still unlocks the owed units behind him")
+    end
+    do
+        -- no chain (only I owed, or nobody unlocks M): the same board prices I as one unit
+        local plan, board, o, opts = planOf(true, false)
+        local _, ctx = B.candidates(board, sightOf(o), gifted("bold", 100), opts)
+        check(next(ctx.recruitUnlocks or {}), nil, "no chain: nothing unlocked when G and M are not owed")
+        local row, job = rowAndJob(plan)
+        check(row and job and row.worth == W.death and job.worth == W.death, true,
+              "no chain: I is worth one unit, as before")
+    end
+    -- test_a_win_forfeits_an_owed_unit_whose_chain_is_open: the Seize ends the chapter with M
+    -- unrecruited while I's row is feasible: G and M are forfeit ("owed:65", "owed:129") beside
+    -- I's row. With I's row stalled (no chain left to complete) it forfeits only what it did before.
+    do
+        local seize = seizeOf(planOf(true, true))
+        check(seize and seize.rank.forfeits, 3,
+              "chain: the Seize forfeits G and M (owed:65, owed:129) beside I's row")
+        seize = seizeOf(planOf(false, true))
+        check(seize and seize.rank.forfeits, 1,
+              "no chain: M no one could ever Talk is no forfeit of the Seize (ADR 0452)")
+        seize = seizeOf(planOf(true, true, { ["recruit:64"] = true }))
+        check(seize and seize.rank.forfeits, 0,
+              "chain stalled: the Seize forfeits nothing of it, as before")
+    end
+    -- test_a_win_is_charged_once_to_a_unit_a_feasible_row_unlocks: M's loss to the win is paid
+    -- through I's goal (its worth counts M, discounted by (1 - pWin)), not again by M's own loose
+    -- term. Against the same board with M not owed (I worth one unit less, M no loose term), the
+    -- Seize's value falls by I's extra unit's worth times the chance I's goal was still ahead
+    -- (under one W.death); charged twice it fell by that and a whole W.death more.
+    do
+        local with = seizeOf(planOf(true, true))
+        local without = seizeOf(planOf(true, true, nil, nil, true))
+        check(with and without and with.rank.value - without.rank.value > -W.death, true,
+              "chain: a win's cost to the loose unit a feasible row unlocks is charged once")
+    end
+    -- and only a FEASIBLE row's chain pays it through the goal: with I's row stalled the goal's
+    -- discount holds nothing of M (nor the forfeit), so M's own term still charges the win, a
+    -- whole W.death more than the board without M owed
+    do
+        local quiet = { ["recruit:64"] = true }
+        local with = seizeOf(planOf(true, true, quiet))
+        local without = seizeOf(planOf(true, true, quiet, nil, true))
+        check(with and without and with.rank.value - without.rank.value < -W.death, true,
+              "chain stalled: a win still costs the loose unit its own term")
+    end
+    -- test_the_planner_owes_only_what_a_feasible_row_unlocks: the owed set Goals.forfeited reads
+    -- holds G (a green no blue may Talk, so in no other set) only while I's row is feasible
+    do
+        local _, G = nil, nil
+        for i = 1, 200 do
+            local name, v = debug.getupvalue(Planner.plan, i)
+            if not name then break end
+            if name == "Goals" then G = v end
+        end
+        local forfeited, owedSeen = G.forfeited, nil
+        G.forfeited = function(ledger, goals, closes)
+            owedSeen = closes.owed
+            return forfeited(ledger, goals, closes)
+        end
+        planOf(true, true)
+        check(owedSeen and owedSeen[0x41], true, "chain: G is owed while I's row is feasible")
+        owedSeen = nil
+        planOf(true, true, { ["recruit:64"] = true })
+        check(owedSeen and owedSeen[0x41], nil, "chain stalled: G is not owed through a stalled row")
+        G.forfeited = forfeited
+    end
+end
+
 -- A pending recruit whose only talker the jobs refuse (the hire costs more than the style rates a
 -- unit: the Talk job's net is below 0) stays in the ledger and still holds the win (ADR 0521,
 -- 0436): the gate is the planner's worth and forfeit read, not whether the goal can be had. A

@@ -1066,5 +1066,48 @@ do
         "refused: a dated recruit read through refused talkers only is 0")
 end
 
+-- A chain (ADR 0541): owed unit 129, whom no blue may Talk yet, is unlocked by recruit 64's
+-- feasible row. A win ends it with 129 unrecruited (forfeit "owed:129" beside the row); so does a
+-- plan that shuts the row (64's death); a plan that takes 64 and does not win keeps it; another
+-- open row that unlocks 129 keeps it too. With 64's row stalled the chain cannot complete: only
+-- 129's death counts, as before (ADR 0452). 129 is forfeit once, also when it dies.
+do
+    local function rec(id, unlocks)
+        return { id = "recruit:" .. id, kind = "recruit", unitId = id, gold = 0, unlocks = unlocks }
+    end
+    local goals = { rec(64, { 129 }), rec(70, { 129 }) }
+    local both = { { id = "recruit:64", kind = "recruit", status = "feasible" },
+                   { id = "recruit:70", kind = "recruit", status = "feasible" } }
+    local one = { both[1], { id = "recruit:70", kind = "recruit", status = "stalled" } }
+    local owed = { [129] = true }
+    local function ids(t) return table.concat(t, " ") end
+    check(ids(Goals.forfeited(one, goals, { win = 1, owed = owed })), "owed:129 recruit:64",
+          "chain: a win forfeits the unit the feasible row unlocks")
+    check(ids(Goals.forfeited(one, goals, { win = 0, owed = owed, lost = { [64] = 1 } })),
+          "owed:129 recruit:64", "chain: the death of its only unlocking recruit forfeits it")
+    check(ids(Goals.forfeited(both, goals, { win = 0, owed = owed, lost = { [64] = 1 } })),
+          "recruit:64", "chain: another feasible row still unlocks it")
+    check(ids(Goals.forfeited(one, goals, { win = 0, owed = owed, took = { ["recruit:64"] = true } })),
+          "", "chain: taking the unlocking recruit keeps it")
+    check(ids(Goals.forfeited(one, goals, { win = 1, owed = owed, took = { ["recruit:64"] = true } })),
+          "owed:129", "chain: a win the same plan takes its unlocker in still ends it unrecruited")
+    check(ids(Goals.forfeited(one, goals, { win = 1, owed = owed, lost = { [129] = 1 } })),
+          "owed:129 recruit:64", "chain: forfeit once, dead or not")
+    local stalled = { { id = "recruit:64", kind = "recruit", status = "stalled" } }
+    check(ids(Goals.forfeited(stalled, goals, { win = 1, owed = owed })), "",
+          "chain: a stalled row completes no chain; the win forfeits nothing of it")
+    check(ids(Goals.forfeited(stalled, goals, { win = 1, owed = owed, lost = { [129] = 1 } })),
+          "owed:129", "chain: with no chain its death still counts")
+    -- a row is gone when a goal it needs is shut, as the ledger loop reads it: the chain ends
+    -- with it, not only when its own goal is shut (here the visit it needs closes this turn)
+    local needy = { { id = "recruit:64", kind = "recruit", status = "feasible",
+                      needs = { "visit:4,0" } } }
+    local needGoals = { rec(64, { 129 }), { id = "visit:4,0", kind = "visit", closes = 1 } }
+    check(ids(Goals.forfeited(needy, needGoals, { win = 0, owed = owed })),
+          "owed:129 recruit:64", "chain: a row shut through a goal it needs ends the chain too")
+    check(Goals.worth(rec(64, { 129, 130 }), { gold = 0.04, death = 1000 }), 3000,
+          "chain: a recruit is worth each unit it unlocks")
+end
+
 print(string.format("%d tests, %d failures", tests, fails))
 if fails > 0 then os.exit(1) end

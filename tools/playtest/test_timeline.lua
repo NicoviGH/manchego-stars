@@ -61,6 +61,32 @@ do
     check(gone and gone.gone and gone.gone.how, "left", "a red with no one of its character on our side left")
 end
 
+-- A green recruit whose own blue entry loads in another slot (vanilla Ch10's Innes: green 65 to
+-- blue 20) is turned too (ADR 0541): read as left, a retry dated his recruit goal to close on the
+-- turn an earlier attempt Talked him over (Timeline.deadlines' gone, Goals.scriptedCloses).
+do
+    local tl = Timeline.of({
+        phase(6, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(65, 11, 4, "green", 6, 22, 20) }),
+        phase(6, "enemy", { u(1, 1, 2, "blue", 0, 0, 20), u(20, 11, 4, "blue", 6, 22, 20) }),
+    })
+    local innes = unitOf(tl, 11)
+    check(innes and innes.gone and innes.gone.how, "turned", "a green recruit's new slot is no departure")
+    check(next(Timeline.deadlines({ attempts = { tl } }).gone), nil,
+          "and a retry remembers no departure for him")
+end
+
+-- But a green that truly walks off the frame another same-character unit joins in a slot of its
+-- own side is still `left`: only a red's (any side) or a green's (to a blue slot) is a change of
+-- side, so a green whose character joins as another green is no recruit.
+do
+    local tl = Timeline.of({
+        phase(6, "player", { u(1, 1, 2, "blue", 0, 0, 20), u(65, 11, 4, "green", 6, 22, 20) }),
+        phase(6, "enemy", { u(1, 1, 2, "blue", 0, 0, 20), u(66, 11, 4, "green", 6, 22, 20) }),
+    })
+    local g = unitOf(tl, 11)
+    check(g and g.gone and g.gone.how, "left", "a green that walks off as a same-character green joins is left")
+end
+
 -- An ally of the same character already on the field is no recruit: a red that leaves while a
 -- blue of its character stood there the frame before is `left`, and one felled the same frame is
 -- `killed` even with the blue slot newly loaded.

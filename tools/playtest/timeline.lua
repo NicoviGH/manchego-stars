@@ -307,10 +307,16 @@ function M.recorder()
             if not u or u.charId ~= s.charId or u.faction ~= s.faction then
                 local k = killed[id]
                 local last = s.last or {}
-                -- the same character on another side: a recruit (or a turncoat), not a loss
-                if not (u and u.charId == s.charId) and not k and s.faction == "red"
-                    and joined[s.charId] then
-                    u = joined[s.charId]
+                -- the same character on another side: a recruit (or a turncoat), not a loss. A
+                -- green's too (vanilla Ch10's Innes, green 65 to blue 20): read as left, a retry
+                -- dated his recruit goal to close on the turn an earlier attempt Talked him over
+                -- (ADR 0541)
+                -- only a red's (to any side we hold) or a green's (to a blue slot): a green that
+                -- walks off the frame another same-character unit joins is still `left`
+                local j = joined[s.charId]
+                if not (u and u.charId == s.charId) and not k and j
+                    and (s.faction == "red" or (s.faction == "green" and j.faction == "blue")) then
+                    u = j
                 end
                 local how = (u and u.charId == s.charId and "turned") or (k and "killed") or "left"
                 s.gone = { how = how, boardTurn = boardTurnOf(ev.turn, ev.phase),

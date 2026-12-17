@@ -35,7 +35,8 @@
 -- the game's AI escapes with the recruit (Goals.closings), or a turn event removes it (Goals.scriptedCloses,
 -- #724).
 --
--- Goals.worth(goal, W) -> points: gold x W.gold, plus W.death for a recruit (a unit), and for
+-- Goals.worth(goal, W) -> points: gold x W.gold, plus W.death for a recruit (a unit) and one
+-- more for each owed unit his recruit unlocks (goal.unlocks, ADR 0541), and for
 -- the objective's way there one W.death shared over the army (`share`): no style walks into a
 -- death for it, and each unit is pulled forward as the old flat ground term pulled it (careful:
 -- ~111 a unit of nine, a turn closer ~9 against the old 8). The win itself is the planner's W.win.
@@ -79,7 +80,8 @@
 -- stall above bounds its hold on the win, ADR 0504.)
 -- Goals.forfeited(ledger, goals, closes) -> the sorted ids of the feasible rows a plan loses
 -- for good (FR-011's forfeits), "owed:<unit id>" for each owed recruit with no feasible row
--- whose death it risks, and "stolen:<unit id>" for each unit a spoiling theft robs: what the
+-- whose death it risks or whose chain (a feasible row that unlocks it, ADR 0541) it ends, and
+-- "stolen:<unit id>" for each unit a spoiling theft robs: what the
 -- record's clean clear loses (ADR 0475). `closes` is what the plan does in the judged phase,
 -- each a chance over its judged branches: { win (the chapter ends), took = { [goal id] = true },
 -- lost = { [recruit unit id] = chance it dies }, owed = { [unit id] = true } (every owed recruit
@@ -523,7 +525,8 @@ end
 
 -- Each recruit a unit may Talk over (ctx.recruitTalkers, a pending one ctx.pendingRecruits'),
 -- as a goal: worth the gold he carries, taken by his talkers, closing when he is removed, met on
--- his path (runOn). `byId` holds the board's units by id.
+-- his path (runOn), and `unlocks` the owed units no blue may Talk yet that his recruit opens the
+-- way to (ctx.recruitUnlocks, Bot's recruitsOf; ADR 0541). `byId` holds the board's units by id.
 local function recruitGoals(byId, closings, paths, cost, style, ctx)
     local out = {}
     for id, talkers in pairs(ctx.recruitTalkers or {}) do
@@ -536,7 +539,7 @@ local function recruitGoals(byId, closings, paths, cost, style, ctx)
                 if byId[uid] then us[#us + 1] = byId[uid] end
             end
             out[#out + 1] = { id = "recruit:" .. id, kind = "recruit", unitId = id,
-                              charId = t.charId,
+                              charId = t.charId, unlocks = (ctx.recruitUnlocks or {})[id],
                               tile = { x = t.x, y = t.y }, gold = gold, takerUnits = us,
                               closes = closings["unit:" .. id],
                               path = runOn(paths[id], closings["unit:" .. id], t, style.memory, ctx) }
@@ -731,6 +734,16 @@ function M.released(g, stakes)
     return false
 end
 
+-- The ledger's rows by id, built once and kept on the list (`byId`): what Goals.forfeited and the
+-- planner's owed set and win pricing read a row's status and needs through.
+function M.rowsById(ledger)
+    if not ledger.byId then
+        ledger.byId = {}
+        for _, r in ipairs(ledger) do ledger.byId[r.id] = r end
+    end
+    return ledger.byId
+end
+
 function M.forfeited(ledger, goals, closes)
     local took, lost, shut = closes.took or {}, closes.lost or {}, {}
     local wins = (closes.win or 0) > M.DUST
@@ -749,30 +762,57 @@ function M.forfeited(ledger, goals, closes)
                 or M.released(g, closes.released)
         end
     end
+    -- a row is gone when the plan shuts its own goal or any goal it needs (a reward's): the one
+    -- reading both loops here share, so a chain's unlocker row ends as its ledger row does
+    local function rowGone(id, needs)
+        local gone = shut[id]
+        for _, n in ipairs(needs or {}) do gone = gone or shut[n] end
+        return gone
+    end
     local out = {}
     for _, r in ipairs(ledger) do
-        local gone = shut[r.id]
-        for _, id in ipairs(r.needs or {}) do gone = gone or shut[id] end
-        if r.status == "feasible" and gone then out[#out + 1] = r.id end
+        if r.status == "feasible" and rowGone(r.id, r.needs) then out[#out + 1] = r.id end
     end
     -- What the record's clean clear loses whatever the ledger says (ADR 0475, #730, #711): an
     -- owed recruit's death (closes.owed, a set of unit ids: every owed recruit on the field, one
     -- no player unit may Talk yet included, less the ones whose death is the win itself: the
     -- Defeat-boss boss, a Rout's last red, which the planner leaves out). Its feasible row counts
     -- it above, once; one with no feasible row (none may Talk it yet, ADR 0452; its Talk has no
-    -- chance this turn; its row stalled) is "owed:<unit id>". Its death only: a win does not
-    -- close it (an unrelated one, a Seize, does not release it either), or a row nobody can take
-    -- would hold the Seize for good. And a theft the game ranks as spoiling (closes.stolen, a
-    -- set of the robbed units' ids: sight.pilfer's `spoils`) is "stolen:<unit id>".
+    -- chance this turn; its row stalled) is "owed:<unit id>". Its death only, unless a chain
+    -- holds it (below): a win does not close it (an unrelated one, a Seize, does not release it
+    -- either), or a row nobody can take would hold the Seize for good. And a theft the game
+    -- ranks as spoiling (closes.stolen, a set of the robbed units' ids: sight.pilfer's `spoils`)
+    -- is "stolen:<unit id>".
     local counted = {}
     for _, r in ipairs(ledger) do
         if r.kind == "recruit" and r.status == "feasible" then counted[r.id] = true end
     end
-    for id in pairs(closes.owed or {}) do
-        if not counted["recruit:" .. id] and (lost[id] or 0) > M.DUST then
-            out[#out + 1] = "owed:" .. id
+    local owed, owes = closes.owed or {}, {}
+    for id in pairs(owed) do
+        if not counted["recruit:" .. id] and (lost[id] or 0) > M.DUST then owes[id] = true end
+    end
+    -- A chain (ADR 0541, amending 0452 and 0475): an owed unit no blue may Talk yet that a
+    -- feasible recruit row unlocks (its goal's `unlocks`) can still be had, so it is lost as a
+    -- row's goal is: when the plan wins, or when it shuts every feasible row that unlocks it.
+    -- ADR 0452's worry, a row nobody can take holding the Seize for good, is not this: the
+    -- unlocking row can be taken, and it stalls as any row does (ctx.quietGoals), which ends the
+    -- chain's hold too. With no feasible row unlocking it, only its death counts (above).
+    local chained, open = {}, {}
+    local rowOf = M.rowsById(ledger)
+    for _, g in ipairs(goals) do
+        if g.unlocks and counted[g.id] then
+            for _, id in ipairs(g.unlocks) do
+                chained[id] = true
+                if not rowGone(g.id, rowOf[g.id].needs) then open[id] = true end
+            end
         end
     end
+    for id in pairs(chained) do
+        if owed[id] and not counted["recruit:" .. id] and (wins or not open[id]) then
+            owes[id] = true
+        end
+    end
+    for id in pairs(owes) do out[#out + 1] = "owed:" .. id end
     for id in pairs(closes.stolen or {}) do out[#out + 1] = "stolen:" .. id end
     table.sort(out)
     return out
@@ -793,7 +833,10 @@ function M.beside(kind) return BESIDE[kind] or false end
 
 function M.worth(goal, W)
     local v = goal.gold * W.gold
-    if goal.kind == "recruit" then v = v + W.death end
+    -- a recruit is a unit, and so is each owed unit only his recruit lets us Talk over (his
+    -- `unlocks`, ADR 0541): getting him is the way to them. Their items are not read, as a loose
+    -- unit's are not (ADR 0452)
+    if goal.kind == "recruit" then v = v + W.death * (1 + #(goal.unlocks or {})) end
     if goal.kind == "objective" then v = v + W.death * goal.share end
     return v
 end
