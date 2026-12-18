@@ -4508,6 +4508,58 @@ do
     check(struck, "2,1", "unroofed: D strikes the unit the door brings out, from inside the room")
 end
 
+-- test_the_planner_keeps_the_kill_that_opens_a_talk (ADR 0545): the cut's wiring through
+-- Planner.plan. E1 holds (1,0), the one tile beside the green recruit R at (2,0) that D can reach,
+-- and K's blow on E1 lands at 60%; K's sure kill on E3 and J's on E4 or E5 score higher. Two
+-- plans wide, the beam kept K's kill on E3 with each of J's, and D's Talk, offered only on the board E1's death leaves, was
+-- never in a plan (vanilla Ch14 s4005: the strike on the Shaman holding L'Arachel's Talk tile).
+do
+    local K = blue(0x01, 0, 1, 1)
+    local D = blue(0x02, 1, 0, 0, { minRange = false })
+    local E1 = red(0x81, 1, 0, { minRange = false })
+    local E3 = red(0x83, 2, 1, { minRange = false })
+    local Bs = red(0x82, 5, 5, { isBoss = true, minRange = false })
+    local R = blue(0x30, 2, 2, 0, { faction = "green" })
+    local J = blue(0x03, 3, 4, 3)
+    local E4 = red(0x84, 4, 4, { minRange = false })
+    local E5 = red(0x85, 5, 3, { minRange = false })
+    local o = {
+        objective = { kind = "boss" },
+        reach = { [0x01] = tiles({ 1, 1 }), [0x02] = tiles({ 0, 0 }, { 0, 1 }), [0x03] = tiles({ 4, 3 }) },
+        talk = { [0x02] = { [0x30] = true } },
+        field = function(t)
+            local f = {}
+            for y = 0, 5 do
+                f[y] = {}
+                for x = 0, 5 do f[y][x] = math.abs(x - t.x) + math.abs(y - t.y) end
+            end
+            return f
+        end,
+        fc = { [0x01] = { [0x81] = { ["1,1"] = fc { hit = 60, dmg = 99, hits = 1 } },
+                          [0x83] = { ["1,1"] = fc { hit = 100, dmg = 99, hits = 1 } } },
+               [0x03] = { [0x84] = { ["4,3"] = fc { hit = 100, dmg = 99, hits = 1 } },
+                          [0x85] = { ["4,3"] = fc { hit = 100, dmg = 99, hits = 1 } } } },
+        change = function(c)
+            if c.gone[0x81] then
+                return { reach = { [0x01] = tiles({ 1, 1 }), [0x02] = tiles({ 0, 0 }, { 0, 1 }, { 1, 0 }),
+                                   [0x03] = tiles({ 4, 3 }) } }
+            end
+            return {}
+        end,
+        enemyPhase = function() return {} end,
+    }
+    local beam = Planner.BEAM
+    Planner.BEAM = 2
+    local ok, err, plan = pcall(Planner.plan, B, boardOf(K, D, J, E1, E3, E4, E5, Bs, R), sightOf(o), style("careful"))
+    Planner.BEAM = beam
+    if not ok then error(err, 0) end
+    local talked = false
+    for _, c in ipairs(plan and plan.considered or {}) do
+        talked = talked or table.concat(c.acts, " "):find("2>talk@1,0", 1, true) ~= nil
+    end
+    check(talked, true, "opens: a plan has K strike E1 and D Talk R from the tile it frees")
+end
+
 -- test_a_talk_on_a_remembered_recruit_takes_his_goal (ADR 0545): the room of the unroof case
 -- above, R now a recruit (charId 0x1C) an earlier attempt saw there: his goal is the remembered
 -- row, "recruit:arrival:28" (ctx.pending, ADR 0436), made while the roof hides him. Once K opens
@@ -4994,7 +5046,7 @@ do
     -- the same acts in another order are one plan: the better order alone is kept
     local swapped = plan(45, act(2, 4, 5, 0x90), s)
     kept = Planner.trim({ S, swapped, F1 }, 3, nil)
-    check(#kept, 2, "trim: one plan in two orders is kept once")
+    check(#kept == 2 and kept[2] == swapped, true, "trim: one plan in two orders is kept once, the better order")
 end
 
 -- test_a_replans_rest_keeps_an_act_its_own_kill_made_possible (ADR 0543): the board of the case

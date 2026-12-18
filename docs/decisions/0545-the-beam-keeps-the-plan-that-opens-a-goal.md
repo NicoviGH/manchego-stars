@@ -44,12 +44,19 @@ or forced: a kept plan is still ranked by the game's outcomes. (3) Every goal ki
 style. (4) No new ordering: the beam's slots are a search width, not a rank. (5) No unit, class,
 chapter or tile is named.
 
-**Cost.** `unoffered` is read once per decision. A plan's openings are read once per change key,
-on the re-listing `menusFor` already caches. No board has a second re-listing.
+**Cost.** `unoffered` is read once per decision, from the ledger's recruit, visit and chest rows
+only (a reward's or loot's row has no act to open), so a board with every such goal already
+offered asks nothing more. Otherwise each grown plan's change key is re-listed once
+(`menusFor`'s cache), where before only the beam's survivors were: more re-listings, never a
+second one of a key. Measured on the replay: 15.4 s of play per turn on `p545b` (2 attempts, 34
+turns, one worker), against 25.8 on `p354a` (the v354 bot, a different start of the same
+chapter, 67 turns): no sign of a slowdown, though not the same game.
 
 **Proof.** Each test fails on the code before its change (run once against the reverted lines).
 - `test_bot.lua` `test_the_beam_keeps_the_plan_whose_kill_opens_a_goal`: two wide, the cut keeps
   the best plan and the low-scoring plan that opens the goal, not the second-best kill.
+- `test_bot.lua` `test_the_planner_keeps_the_kill_that_opens_a_talk`: the same cut through
+  `Planner.plan`, two wide, with rival sure kills at every depth; the Talk is in a plan.
 - `test_bot.lua` `test_a_talk_on_a_remembered_recruit_takes_his_goal`: the door unroofs a
   remembered recruit, and D Talks him rather than strike the boss.
 - One replay of the start that showed it (`v354-cs-s4005`, Ch14), reported on the PR.
