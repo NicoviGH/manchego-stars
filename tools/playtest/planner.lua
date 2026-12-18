@@ -1507,6 +1507,48 @@ function M.triggers(fin, byId, enemies, sight)
     return #out > 0 and out or nil
 end
 
+-- The beam's cut at one depth: `nxt`, the grown plans best score first, down to `width`. The
+-- same acts in another order end on the same board: only the best order is kept, or the
+-- permutations of one plan fill the beam (ch02 turn 5: all four plans judged were one plan, and
+-- the only one left Marty to two Brigands). `opens(n)`, when given, names the ledger goal no act
+-- on the board takes yet that plan n's kills and doors offer an act for (M.plan's `unoffered`):
+-- after the best plan, the best that opens each such goal keeps a place, then the rest fill by
+-- score. Such a change is worth what it opens, scored a depth later on the re-listed menus, and
+-- scores low on its own (vanilla Ch14 s4005, lap v354: Rennac remembered on every door turn, the
+-- strike on the Shaman standing on L'Arachel's Talk tile in no plan, the four kept all killing
+-- the same two reds; he left the map in 12 of 12). Whether to take it stays the rank's call.
+-- One plan's acts as a key: in order (`set` false: a heal after a blow is not the heal before
+-- it), or as a set (the same acts in any order end on the same board)
+local function actsKey(acts, set)
+    local k = {}
+    for _, x in ipairs(acts) do k[#k + 1] = key(x) end
+    if set then table.sort(k) end
+    return table.concat(k, "|")
+end
+
+function M.trim(nxt, width, opens)
+    local seenSet, kept, opened, n = {}, {}, {}, 0
+    local function keep(st)
+        if not st or n == width or kept[st] then return end
+        local set = actsKey(st.acts, true)
+        if not seenSet[set] then
+            seenSet[set], kept[st], n = true, true, n + 1
+        end
+    end
+    keep(nxt[1])
+    for _, st in ipairs(opens and nxt or {}) do
+        local id = opens(st)
+        if id and not opened[id] then opened[id] = true; keep(st) end
+    end
+    for _, st in ipairs(nxt) do keep(st) end
+    -- in `nxt`'s own order, best score first: no sort, so ties stay as the grow loop left them
+    local beam = {}
+    for _, st in ipairs(nxt) do
+        if kept[st] then beam[#beam + 1] = st end
+    end
+    return beam
+end
+
 function M.plan(Bot, board, sight, style, opts)
     -- the greens whose death spoils the clear besides an escort and a recruit (botrun's read of
     -- the ending, #788): M.greenPaid's `gated`, one read for every place a green is charged
@@ -1640,6 +1682,30 @@ function M.plan(Bot, board, sight, style, opts)
     for _, g in ipairs(goals) do
         if g.kind == Goals.LOOT then start.loots[g.unitId] = g.id end
     end
+    -- A remembered recruit (a pending row, "recruit:arrival:<charId>", ADR 0436) is the unit of
+    -- its character on the board: one a roof hid when the row was made is Talked to by its own
+    -- id once a plan's door opens on it. `goalKey` names the row a Talk on it takes, and
+    -- `recruitOf` the unit whose blows spare or kill the row's recruit. Without it the Talk took
+    -- "recruit:<id>", no goal at all, and the plan that recruited him was worth nothing more
+    -- (vanilla Ch14 s4005, p545a attempt 2: the Talk on Rennac, charId 0x1C, in the beam and
+    -- outranked by 1.2).
+    -- The row exists only while no unit of that character is on the field or carried (Bot's
+    -- recruitsOf), so its unit is one off the field; were there two, the first in the board's
+    -- order is the row's, every read the same.
+    local alias, recruitOf = {}, {}
+    for _, g in ipairs(goals) do
+        if g.kind == "recruit" and type(g.unitId) == "string" then
+            for _, u in ipairs(board.units) do
+                if not recruitOf[g.id] and u.charId == g.charId and u.faction ~= "blue"
+                        and not u.dead then
+                    alias["recruit:" .. u.id], recruitOf[g.id] = g.id, u.id
+                end
+            end
+        end
+    end
+    local function goalKey(id) return id and (alias[id] or id) end
+    -- the ledger goal act `a` takes (takes, by the remembered row's key)
+    local function takesGoal(a) return goalKey(takes(a)) end
     -- the goals' turns: the game's own, through a door or wall where that is the shorter way
     local turnsTo = ctx.turnsTo
     -- the same read on the board plan `st` leaves, its units at `pos` (positions): a wall it
@@ -2015,7 +2081,7 @@ function M.plan(Bot, board, sight, style, opts)
             else
                 c = chanceOf(st, g, pos, read) * (1 - pWin)
                 if g.kind == "recruit" then
-                    c = sparedOf(st, felled, g.unitId, c)
+                    c = sparedOf(st, felled, recruitOf[g.id] or g.unitId, c)
                 end
             end
             v = v + Goals.worth(g, W) * (c - before[g.id])
@@ -2175,7 +2241,7 @@ function M.plan(Bot, board, sight, style, opts)
                                 recruitHit = fx.recruitHit and { [fx.recruitHit.id] = fx.recruitHit.p } or {},
                                 win = fx.win or 0, gone = gone }
                 for _, k in ipairs({ fx.took or false, fx.tookBack or false }) do
-                    if k then alone.took[k] = true end
+                    if k then alone.took[goalKey(k)] = true end
                 end
                 scored[#scored + 1] = { a = a, v = v - risk(a, fx.hp, gone) + goalTerm(alone) }
                 a.own = scored[#scored].v   -- the advance's tie-break
@@ -2571,8 +2637,8 @@ function M.plan(Bot, board, sight, style, opts)
         if fx.counter then
             n.fought[who] = { back = fx.counter, die = fx.die, exchange = fx.exchange }
         end
-        if fx.took then n.took[fx.took] = true end
-        if fx.tookBack then n.took[fx.tookBack] = true end
+        if fx.took then n.took[goalKey(fx.took)] = true end
+        if fx.tookBack then n.took[goalKey(fx.tookBack)] = true end
         if fx.recruitHit then
             n.recruitHit[fx.recruitHit.id] = math.max(n.recruitHit[fx.recruitHit.id] or 0,
                                                      fx.recruitHit.p)
@@ -2674,6 +2740,49 @@ function M.plan(Bot, board, sight, style, opts)
         return out
     end
 
+    -- The ledger goals no act on this board takes yet (`unoffered`): a Talk tile an enemy
+    -- stands on, a recruit a roof hides (its remembered row, "recruit:arrival:<charId>"), a
+    -- chest behind a door. The act that takes one is offered only on the board a plan's kills
+    -- and doors leave (menusFor's re-listing); M.trim keeps a place for the plan that opens it.
+    local unoffered = {}
+    do
+        local now = {}
+        for _, c in ipairs(cands) do
+            for _, x in ipairs(c.acts) do
+                local id = takesGoal(x)
+                if id then now[id] = true end
+            end
+        end
+        -- only the kinds an act takes (takes): a reward's or a loot's row has no act to open
+        local kinds = { recruit = true, visit = true, chest = true }
+        for _, r in ipairs(ledger) do
+            if kinds[r.kind] and not now[r.id] then unoffered[r.id], unoffered[0] = true, true end
+        end
+    end
+    -- the unoffered goal `a` takes, or nil
+    local function unofferedOf(a)
+        local id = takesGoal(a)
+        return id and unoffered[id] and id or nil
+    end
+    -- the unoffered goal plan `st`'s change offers an act for, read once per board
+    local opensOf = {}
+    local function opens(st)
+        local mk = st.changeKey
+        if not unoffered[0] or not mk then return nil end
+        if opensOf[mk] == nil then
+            opensOf[mk] = false
+            menusFor(st)
+            local ids = {}
+            for _, o in pairs(relistedOffers[mk] or {}) do
+                local id = unofferedOf(o.a)
+                if id then ids[#ids + 1] = id end
+            end
+            table.sort(ids)
+            opensOf[mk] = ids[1] or false
+        end
+        return opensOf[mk] or nil
+    end
+
     -- the beam: every depth, each plan extended by one more unit's act
     local beam = { start }
     for _ = 1, #menus do
@@ -2685,9 +2794,7 @@ function M.plan(Bot, board, sight, style, opts)
             -- depth, ADR 0469) goes on as it is: it would extend to nothing at the last depth
             -- and lose its place to plans one act behind it
             if placed then
-                local sig = {}
-                for _, x in ipairs(st.acts) do sig[#sig + 1] = key(x) end
-                sig = table.concat(sig, "|")
+                local sig = actsKey(st.acts)
                 if not seenSig[sig] then seenSig[sig] = true; nxt[#nxt + 1] = st end
             end
             for _, m in ipairs(placed and {} or menusNow) do
@@ -2698,10 +2805,7 @@ function M.plan(Bot, board, sight, style, opts)
                     for _, n in ipairs(dancePairs(st, m.unit)) do grown[#grown + 1] = n end
                 end
                 for _, n in ipairs(grown) do
-                    -- in order: a heal after a blow is not the heal before it
-                    local sig = {}
-                    for _, x in ipairs(n.acts) do sig[#sig + 1] = key(x) end
-                    sig = table.concat(sig, "|")
+                    local sig = actsKey(n.acts)
                     if not seenSig[sig] then
                         seenSig[sig] = true
                         nxt[#nxt + 1] = n
@@ -2714,22 +2818,7 @@ function M.plan(Bot, board, sight, style, opts)
             if x.score ~= y.score then return x.score > y.score end
             return key(x.acts[1]) < key(y.acts[1])
         end)
-        -- the same acts in another order end on the same board: only the best order is kept,
-        -- or the permutations of one plan fill the beam (ch02 turn 5: all four plans judged
-        -- were one plan, and the only one left Marty to two Brigands)
-        beam = {}
-        local seenSet = {}
-        for _, n in ipairs(nxt) do
-            if #beam == M.BEAM then break end
-            local set = {}
-            for _, x in ipairs(n.acts) do set[#set + 1] = key(x) end
-            table.sort(set)
-            set = table.concat(set, "|")
-            if not seenSet[set] then
-                seenSet[set] = true
-                beam[#beam + 1] = n
-            end
-        end
+        beam = M.trim(nxt, M.BEAM, unoffered[0] and opens or nil)
     end
 
     -- `st` with every unit it does not move holding: its safest hold tile still free
@@ -4047,7 +4136,7 @@ function M.plan(Bot, board, sight, style, opts)
         for _, c in ipairs(cands) do
             for _, x in ipairs(c.acts) do
                 -- a strike on a looter is its loot goal's act (score's fx.took, at a kill)
-                local id = takes(x) or (x.act == "attack" and start.loots[x.targetId])
+                local id = takesGoal(x) or (x.act == "attack" and start.loots[x.targetId])
                 if id and open[id] and not held[id] then
                     local b = bestFor[id]
                     if not b then ids[#ids + 1] = id end
@@ -4777,7 +4866,7 @@ function M.plan(Bot, board, sight, style, opts)
         local ends, forfeits = {}, {}
         for _, f in ipairs(best and best.forfeited or {}) do forfeits[f] = true end
         local function forfeited(id)
-            return forfeits["recruit:" .. id] or forfeits["owed:" .. id]
+            return forfeits[goalKey("recruit:" .. id)] or forfeits["owed:" .. id]
         end
         for _, p in ipairs(best and best.predict or {}) do
             if p.recruit and p.die > M.DUST and forfeited(p.id) then ends[p.id] = true end
