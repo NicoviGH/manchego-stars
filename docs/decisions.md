@@ -6,7 +6,7 @@
 > this is the index. Add or edit the ADR, then regenerate:
 > `python3 tools/gen_decisions_index.py`. `tools/check.py` fails if it is stale.
 
-539 decisions. Read this index, then open the two or three you need — the whole
+540 decisions. Read this index, then open the two or three you need — the whole
 set is ~197,000 tokens and no session has ever needed all of it at once.
 
 **Contents:** [Engine & Tech Stack](#engine-tech-stack) · [Documentation Model](#documentation-model) · [Working Conventions (Definition of Done)](#working-conventions-definition-of-done) · [Combat System](#combat-system) · [Weapon & Magic Systems](#weapon-magic-systems) · [Economy](#economy) · [Distribution & Scope](#distribution-scope) · [Art & Audio](#art-audio) · [Class Mapping & Promotions](#class-mapping-promotions) · [Story & Dialogue](#story-dialogue) · [Operational Gotchas (durable)](#operational-gotchas-durable) · [Open Questions (not yet decided)](#open-questions-not-yet-decided)
@@ -381,6 +381,7 @@ fresh. Don't leave it in chat or agent memory only.
 | `0542` | [A unit a remembered act loads stands in its plan's judged phase](decisions/0542-a-unit-a-remembered-act-loads-stands-in-its-plans-judged-phase.md) | 2026-12-16 | #849 #510 |
 | `0543` | [A plan is not dropped for what its own door brings out](decisions/0543-a-plan-is-not-dropped-for-what-its-own-door-brings-out.md) | 2026-12-17 | #849 #753 #510 |
 | `0544` | [A berserked ally is a threat to the menus, and a cast the phase lands is read one phase ahead](decisions/0544-a-berserked-ally-is-a-threat-and-a-landed-cast-is-read-ahead.md) | 2026-12-17 | #849 #510 |
+| `0545` | [The beam keeps the plan that opens a goal, and a Talk on a remembered recruit takes his row](decisions/0545-the-beam-keeps-the-plan-that-opens-a-goal.md) | 2026-12-17 | #849 #510 |
 
 ---
 
