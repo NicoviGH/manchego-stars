@@ -4508,6 +4508,48 @@ do
     check(struck, "2,1", "unroofed: D strikes the unit the door brings out, from inside the room")
 end
 
+-- test_a_talk_on_a_remembered_recruit_takes_his_goal (ADR 0545): the room of the unroof case
+-- above, R now a recruit (charId 0x1C) an earlier attempt saw there: his goal is the remembered
+-- row, "recruit:arrival:28" (ctx.pending, ADR 0436), made while the roof hides him. Once K opens
+-- the door, D may Talk him from (2,1) or strike the boss from (2,0). The Talk is on R's own id;
+-- it took "recruit:130", no goal, so it was worth nothing and the strike won (vanilla Ch14
+-- s4005, p545a attempt 2: the Talk on Rennac in the beam, outranked by 1.2).
+do
+    local K = blue(0x01, 0, 1, 0)
+    local D = blue(0x02, 1, 1, 1)
+    local E = red(0x81, 3, 0, { isBoss = true })
+    local R = red(0x82, 3, 1, { hp = 5 })
+    R.charId, R.onField, R.state = 0x1C, false, Board.US_HIDDEN | Board.US_UNDER_A_ROOF
+    local shut = { [0x01] = tiles({ 1, 0 }, { 0, 0 }), [0x02] = tiles({ 1, 1 }, { 0, 1 }) }
+    local open = { [0x01] = shut[0x01], [0x02] = tiles({ 1, 1 }, { 0, 1 }, { 2, 0 }, { 2, 1 }) }
+    local o = {
+        objective = { kind = "boss" }, reach = shut,
+        -- D's own field finds where he is met (meetingTile): beside R once the room is open
+        field = fieldsOf { ["3,0"] = { ["3,0"] = 0 },
+                           ["2,0"] = { ["0,0"] = 2, ["1,0"] = 1, ["2,0"] = 0, ["3,0"] = 1,
+                                       ["0,1"] = 3, ["1,1"] = 2 },
+                           ["1,1"] = { ["1,1"] = 0, ["0,1"] = 1, ["2,1"] = 1, ["2,0"] = 2 } },
+        obstacles = {}, doors = { { x = 2, y = 0 } }, openers = { [0x01] = true },
+        changes = { ["2,0"] = { { x = 2, y = 0, terrain = 1 }, { x = 2, y = 1, terrain = 1 },
+                                { x = 3, y = 1, terrain = 1 } } },
+        talk = { [0x02] = { [0x82] = true, ["arrival:28"] = true } },
+        change = function(c)
+            if c.opened["2,0"] then return { reach = open, doors = {}, mapKey = "open" } end
+            return {}
+        end,
+        fc = { [0x02] = { [0x81] = { ["2,0"] = fc { hit = 100, dmg = 9, hits = 1 } } } },
+        enemyPhase = function() return {} end,
+    }
+    local opts = { pending = { { charId = 0x1C, x = 3, y = 1, turn = 5 } },
+                   owedRecruits = { [0x1C] = true } }
+    local _, plan = Planner.plan(B, boardOf(K, D, E, R), sightOf(o), style("careful"), opts)
+    local acts = {}
+    for _, a in ipairs(plan and plan.acts or {}) do
+        if a.unitId == 0x02 then acts[#acts + 1] = a.act .. "@" .. at(a) end
+    end
+    check(table.concat(acts, " "), "talk@2,1", "remembered recruit: D Talks R, whose goal it takes")
+end
+
 -- test_a_plan_expects_the_reds_its_door_brings_out (ADR 0543): the room of the unroof case above.
 -- The plan that opens the door and has D strike R was judged with R out (sight.unroof), so R on
 -- the board after the door act is no surprise: the plan plays on to D's strike. Read as "an enemy
@@ -4925,6 +4967,34 @@ do
     local kill, step = order:find("1>attack@1,1", 1, true), order:find("2>attack@2,0", 1, true)
     check(kill ~= nil and step ~= nil and kill < step, true,
           "relist: K kills E1, then D strikes the boss through its tile (" .. order .. ")")
+end
+
+-- test_the_beam_keeps_the_plan_whose_kill_opens_a_goal (ADR 0545): at one depth the grown
+-- plans, best score first: Saleh's kill on the Armor Knight (S), then Seth's kill on a Fighter
+-- beside it, three ways from three tiles (F1-F3), and last Seth's weak blow on the Shaman on the
+-- Talk tile (W), the one whose board offers L'Arachel's Talk to the remembered recruit. Two wide,
+-- the cut kept S and F1 and lost W, so the Talk was never offered (vanilla Ch14 s4005, lap v354:
+-- Rennac left the map in 12 of 12). With the goal named, W keeps a place; without one, the cut
+-- is by score alone, as it was.
+do
+    local function act(u, x, y, t) return { unitId = u, act = "attack", move = { x = x, y = y }, targetId = t } end
+    local function plan(score, ...) return { score = score, acts = { ... } } end
+    local s = act(7, 3, 7, 0x8D)
+    local S = plan(50, s)
+    local F1 = plan(40, s, act(2, 4, 5, 0x90))
+    local F2 = plan(39, s, act(2, 2, 5, 0x8F))
+    local F3 = plan(38, s, act(2, 3, 4, 0x90))
+    local W = plan(10, s, act(2, 3, 4, 0x8E))
+    local nxt = { S, F1, F2, F3, W }
+    local function opens(n) return n == W and "recruit:arrival:28" or nil end
+    local kept = Planner.trim(nxt, 2, opens)
+    check(kept[1] == S and kept[2] == W, true, "trim: the best plan, then the one that opens the goal")
+    kept = Planner.trim(nxt, 2, nil)
+    check(kept[1] == S and kept[2] == F1, true, "trim: no goal to open, by score alone")
+    -- the same acts in another order are one plan: the better order alone is kept
+    local swapped = plan(45, act(2, 4, 5, 0x90), s)
+    kept = Planner.trim({ S, swapped, F1 }, 3, nil)
+    check(#kept, 2, "trim: one plan in two orders is kept once")
 end
 
 -- test_a_replans_rest_keeps_an_act_its_own_kill_made_possible (ADR 0543): the board of the case
